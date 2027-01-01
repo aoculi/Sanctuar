@@ -97,8 +97,8 @@ export function UnreadableVaultNotice() {
       The vault on the server was replaced by something that cannot be opened.{' '}
       {manifest
         ? 'Your bookmarks are still on this device, but changes cannot be saved.'
-        : 'Repair brings back the latest version that can be opened.'}{' '}
-      Someone else may have access to your account: first change your password
+        : 'Repair brings back the latest version that can be opened. If another device still shows your bookmarks, use Repair there.'}{' '}
+      Someone else may have access to your account, so also change your password
       in Settings, Security. This signs out all other devices.
     </Notice>
   )

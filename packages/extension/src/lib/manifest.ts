@@ -113,7 +113,9 @@ function normalizeManifest(data: unknown, version: number): ManifestV1 {
       ? manifest.collections
       : [],
     chain_head: manifest.chain_head,
-    ...(manifest.recovered ? { recovered: manifest.recovered } : {})
+    ...(Array.isArray(manifest.recovered)
+      ? { recovered: manifest.recovered }
+      : {})
   }
 }
 

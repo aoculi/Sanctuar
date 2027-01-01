@@ -161,6 +161,55 @@ describe('a vault that was overwritten with a stolen session', () => {
     expect(await content()).toEqual(['a', 'b'])
   })
 
+  describe('more than once', () => {
+    /** "b" is only on this device, which is offline during the first repair */
+    async function repairWithout(): Promise<StoredManifestData> {
+      await server.set(withItems('a'))
+      const device = await server.set(withItems('a', 'b'))
+      server.overwrite()
+      server.pruned.add(2)
+      await restore('latest')
+      return device
+    }
+
+    it('still gets back what only another device has', async () => {
+      const device = await repairWithout()
+      server.overwrite()
+      await restore('latest')
+      await server.save(device, { tags: [tag('t')] })
+      expect(await content()).toEqual(['a', 'b'])
+    })
+
+    it('merges the copy of that device when it does the repair', async () => {
+      const device = await repairWithout()
+      await server.save(await server.open(), {
+        items: [bookmark('a'), bookmark('c')]
+      })
+      server.overwrite()
+      await restore('latest', device)
+      expect(await content()).toEqual(['a', 'b', 'c'])
+    })
+  })
+
+  it.each([1, 3])(
+    'merges the copy on this device if the server also went back to a backup (%i saves)',
+    async (saves) => {
+      await server.set(withItems('a'))
+      await server.set(withItems('a', 'x'))
+      const device = await server.set(withItems('a', 'x', 'newer'))
+      server.rollBack(1)
+      let other = await server.open()
+      for (let i = 0; i < saves; i++) {
+        other = await server.set(withItems('a', `other ${i}`))
+      }
+      server.overwrite()
+
+      await restore('latest', device)
+      await server.save(other, { tags: [tag('t')] })
+      expect(await content()).toEqual(['a', 'newer', `other ${saves - 1}`, 'x'])
+    }
+  )
+
   it('first saves the copy on this device when going further back', async () => {
     await server.set(withItems('a'))
     const device = await server.set(withItems('a', 'b'))

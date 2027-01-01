@@ -220,7 +220,7 @@ Each period has one interval added, so 31 days at most. That is never more than 
 - What was current at a past hour or midnight stays so, whatever is saved later. The most that can be lost is what was saved in the last hour if it is noticed within a day, the last 6 hours within a week, or the last day within 30 days. After that the good versions are gone.
 - A manifest that was saved before is refused (400), so an old version cannot be passed off as the current one. Clients encrypt with a new nonce each time and never run into this. It does not cover versions from before the history existed.
 
-When the vault does not open after signing in, the extension says so and offers to repair it with the latest version that does. Change the password first: it ends the session of whoever did this.
+When the vault does not open after signing in, the extension says so and offers to repair it with the latest version that does, merged with the copy on the device if that has something else. Changing the password ends the session of whoever did this. Update the extension on all devices before repairing: an older one removes the note in the vault that tells other devices what the repaired version lacks, and a device that was offline can then lose what only it had.
 
 **After a password change** earlier versions still open, because the vault key stays the same.
 
@@ -259,7 +259,7 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 - **Body limits**: 16 KB on `/auth` endpoints with a body, 8 MB elsewhere, checked before parsing
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side
 - **Transport**: Loopback by default; adjust `HOST`/`PORT` to expose
-- **Rate limiting**: Per IP and per login on register/login; per IP on prelogin; per user on refresh, on saving the vault (120/min), and on upgrade, password change and account deletion together
+- **Rate limiting**: Per IP and per login on register/login; per IP on prelogin; per user on refresh; per session on saving the vault (120/min), and on upgrade, password change and account deletion together, so that a stolen session cannot use up what its owner needs to end it
 - **JWT**: HS256; access tokens verified strictly; refresh allows expired access tokens within server session window
 
 ## Example usage (manual)

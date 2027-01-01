@@ -153,7 +153,11 @@ async function replaceUnreadable(
         {
           manifest: {
             ...manifest,
-            recovered: { from, over: current.version }
+            // With those of earlier repairs: a device may not have seen them yet
+            recovered: [
+              ...(manifest.recovered ?? []),
+              { from, over: current.version }
+            ]
           },
           etag: current.etag,
           serverVersion: current.version
@@ -186,6 +190,56 @@ async function findLatest(api: HistoryApi): Promise<Target | null> {
     }
   }
   return null
+}
+
+/**
+ * Repair with the latest that is left: the version on the server or the open copy,
+ * or both if neither has all changes of the other, as after a restored backup or an
+ * earlier repair.
+ */
+async function repair(
+  local: StoredManifestData | null,
+  current: Current,
+  api: HistoryApi
+): Promise<SaveManifestResult> {
+  const latest = await findLatest(api)
+  const replaceWith = (manifest: ManifestV1, from: number) =>
+    replaceUnreadable(manifest, from, current, api)
+
+  if (!local) {
+    if (!latest) throw new NothingToRestoreError()
+    return replaceWith(latest.manifest, latest.version)
+  }
+  if (!latest) return replaceWith(local.manifest, local.serverVersion)
+
+  const known = { version: local.serverVersion, etag: local.etag }
+  if (await includesRevision(latest, known, api.fetchVersionEtag)) {
+    return replaceWith(latest.manifest, latest.version)
+  }
+  // A server with a history has a record of every version since its first entry, so
+  // without one the copy is from before a restored backup
+  const isFromThisServer =
+    local.etag !== null &&
+    (await api.fetchVersionEtag?.(known.version)) === local.etag
+  if (
+    isFromThisServer &&
+    (await includesRevision(
+      { ...known, manifest: local.manifest },
+      latest,
+      api.fetchVersionEtag
+    ))
+  ) {
+    return replaceWith(local.manifest, local.serverVersion)
+  }
+
+  const { threeWayMerge, undoRollback } =
+    await import('@/lib/conflictResolution')
+  const { merged } = threeWayMerge({
+    base: local.manifest,
+    local: local.manifest,
+    remote: undoRollback(local.manifest, latest.manifest)
+  })
+  return replaceWith(merged, latest.version)
 }
 
 /**
@@ -227,7 +281,7 @@ async function keepLocal(
  * older: the result is the earlier version, and not a mix with what other devices
  * saved since. What they save during the restore is merged.
  * @param version - 'latest' repairs a vault that does not open on the server, with
- *   the latest version that does: one of the server, or the open copy
+ *   the latest that does: a version of the server, the open copy, or both merged
  * @param local - The open vault, if any
  * @throws VaultChangedError, NothingToRestoreError, ManifestDecryptionError if the
  *   version does not open, or the error of the API. Nothing was restored then.
@@ -239,24 +293,12 @@ export async function restoreVersion(
 ): Promise<SaveManifestResult> {
   let current = await fetchCurrent(api)
 
-  let target: Target
   if (version === 'latest') {
     if (current.manifest) throw new VaultChangedError()
-    const latest = await findLatest(api)
-    if (local && (!latest || latest.version <= local.serverVersion)) {
-      return replaceUnreadable(
-        local.manifest,
-        local.serverVersion,
-        current,
-        api
-      )
-    }
-    if (!latest) throw new NothingToRestoreError()
-    target = latest
-  } else {
-    target = await openVersion(version, api)
+    return repair(local, current, api)
   }
 
+  const target = await openVersion(version, api)
   if (local) current = await keepLocal(local, target, current, api)
   if (!current.manifest) {
     return replaceUnreadable(target.manifest, target.version, current, api)

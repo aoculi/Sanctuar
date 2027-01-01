@@ -15,7 +15,7 @@ export interface ManifestV1 {
    * Set when version `from` was restored in place of `over`, which did not open:
    * what was saved between the two is not in here (see lib/lineage)
    */
-  recovered?: { from: number; over: number }
+  recovered?: { from: number; over: number }[]
 }
 
 /**

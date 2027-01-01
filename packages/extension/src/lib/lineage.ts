@@ -35,11 +35,10 @@ export async function includesRevision(
 
   // An old version took the place of one that nobody could open, by a device that
   // could not know what this one has
-  const { recovered } = server.manifest
   if (
-    recovered &&
-    known.version > recovered.from &&
-    known.version <= recovered.over
+    server.manifest.recovered?.some(
+      ({ from, over }) => known.version > from && known.version <= over
+    )
   ) {
     return false
   }
