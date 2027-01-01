@@ -76,6 +76,8 @@ ZIP outputs can be loaded directly into browsers for testing or side-loading.
 - **KDF**: Argon2id (512 MiB, 3 iterations) derives the User Encryption Key
 - **Sign-in**: the server gets a login key derived from the UEK, never the password. Accounts from older versions send their password at the next sign-in, which switches them automatically, but never over plain HTTP to another machine. Protocol: `packages/api/README.md`, "Login keys"
 - **Password change**: Settings → Security. Only the wrapped master key is replaced; the vault and the PIN stay, other devices must sign in again
+- **Active sessions**: Settings → Security lists the signed-in devices and signs them out. A device notices at its next request, which an open browser makes every 5 minutes (`lib/sessionCheck.ts`): it returns to the sign-in form, which says why, and erases its copy of the vault and its PIN (`lib/sessionEnd.ts`). Until then, while offline for example, that copy can still be opened with the PIN or if it was left unlocked
+- **Account deletion**: Settings → Security, with the password. Local data goes only after the server confirmed it (`lib/deleteAccount.ts`). A new storage key that holds something about an account must be added to `clearAccountStorage()` in `lib/vaultLock.ts`
 - **Master key**: Generated client-side, wrapped with UEK; only ciphertext/nonces sent to API
 - **Session handling**: JWT refresh with background scripts (`entrypoints/lib/background/`)
 

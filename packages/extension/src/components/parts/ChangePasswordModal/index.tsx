@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 
@@ -5,6 +6,7 @@ import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { changePassword } from '@/lib/changePassword'
 import { validateNewPassword } from '@/lib/registration'
 
+import { ACTIVE_SESSIONS_KEY } from '@/components/parts/ActiveSessions'
 import Button from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
 import ErrorMessage from '@/components/ui/ErrorMessage'
@@ -29,6 +31,7 @@ function ChangePasswordForm({
   onDone: () => void
 }) {
   const toast = useToast()
+  const queryClient = useQueryClient()
   const strengthId = useId()
   const [fields, setFields] = useState({
     currentPassword: '',
@@ -75,6 +78,8 @@ function ChangePasswordForm({
       await new Promise((resolve) => setTimeout(resolve, 50))
       await changePassword(fields.currentPassword, fields.password)
       toast.success('Password changed. Sign in again on your other devices.')
+      // The change ended all sessions but this one
+      void queryClient.invalidateQueries({ queryKey: ACTIVE_SESSIONS_KEY })
       onDone()
     } catch (err) {
       setError((err as Error).message)
