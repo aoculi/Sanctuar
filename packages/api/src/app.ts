@@ -1,5 +1,8 @@
 // API application: global middleware and routes, without the server
 import { Hono } from 'hono'
+import { config } from './config'
+import { rememberPeerAddress } from './libs/client-ip'
+import { limitBody } from './middleware/body-limit.middleware'
 import { cors } from './middleware/cors.middleware'
 import authRoutes from './routes/auth.routes'
 import bookmarkTagRoutes from './routes/bookmark-tag.routes'
@@ -10,8 +13,14 @@ import vaultRoutes from './routes/vault.routes'
 
 export const app = new Hono()
 
+app.use('*', async (c, next) => {
+  rememberPeerAddress(c)
+  await next()
+})
+
 // Applies to all routes, including 404s
 app.use('*', cors)
+app.use('*', limitBody(config.bodyLimit.default))
 
 // Mount routes
 app.route('/auth', authRoutes)

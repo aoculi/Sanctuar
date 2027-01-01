@@ -6,5 +6,8 @@ import { config } from './config'
 const server = Bun.serve({
   port: config.server.port,
   hostname: config.server.host,
+  // Backstop for the app's own body limit, which answers with a JSON error.
+  // Bun does not apply it to chunked requests.
+  maxRequestBodySize: 2 * config.bodyLimit.default,
   fetch: app.fetch
 })

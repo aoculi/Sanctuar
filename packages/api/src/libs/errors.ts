@@ -5,6 +5,7 @@ export const ERROR_MESSAGES = {
   LOGIN_EXISTS: 'Login already exists',
   WMK_EXISTS: 'Wrapped master key already set',
   SERVER_BUSY: 'Server is busy. Please try again in a moment.',
+  BODY_TOO_LARGE: 'Request body too large',
   INTERNAL_SERVER_ERROR: 'Internal server error',
   INVALID_SESSION: 'Invalid session',
   SESSION_REVOKED: 'Session has been revoked',

@@ -3,7 +3,20 @@ export const config = {
   // Server binding
   server: {
     host: process.env.HOST || '127.0.0.1', // Bind only to loopback by default
-    port: parseInt(process.env.PORT || '3500', 10)
+    port: parseInt(process.env.PORT || '3500', 10),
+    // Reverse proxies allowed to set X-Forwarded-For, as comma-separated IPs
+    // or CIDR ranges (e.g. "127.0.0.1" or "10.0.0.0/8"). Empty: the header is
+    // ignored and the address of the TCP connection is used.
+    trustedProxies: process.env.TRUSTED_PROXIES || ''
+  },
+
+  // Request body limits in bytes, checked before the JSON is parsed
+  bodyLimit: {
+    // Largest legitimate body is a manifest: 5 MB of ciphertext, ~6.7 MB as
+    // base64. Bigger ones up to this limit still get the manifest's own error.
+    default: 8 * 1024 * 1024,
+    // Register and login, which are reachable without a session
+    auth: 16 * 1024
   },
 
   // Database

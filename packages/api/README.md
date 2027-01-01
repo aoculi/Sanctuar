@@ -44,7 +44,10 @@ DATABASE_URL=sqlite.db
 JWT_SECRET=hex-encoded-32-bytes-secret   # use bun run generate:secret
 HOST=127.0.0.1                           # optional
 PORT=3500                                # optional
+TRUSTED_PROXIES=127.0.0.1                # optional, see below
 ```
+
+**Behind a reverse proxy, set `TRUSTED_PROXIES`** to the address the proxy connects from (comma-separated IPs or CIDR ranges, e.g. `127.0.0.0/8`). The proxy must add the client address to `X-Forwarded-For`. Without this setting the header is ignored, because any client can send it, and everyone behind the proxy shares one rate limit of 5 login attempts per minute.
 
 ## Scripts
 
@@ -76,6 +79,7 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 
 - **Auth hashing**: Server-side Argon2id (128 MiB, 3 iters) for password verification; older hashes are upgraded at login. At most 256 MiB is used by concurrent hashes (one 512 MiB hash at a time for accounts not upgraded yet), then requests wait, then get a 503
 - **Wrapped master key**: can be set once and is never replaced, because the vault cannot be decrypted without it
+- **Body limits**: 16 KB on register/login, 8 MB elsewhere, checked before parsing
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side
 - **Transport**: Loopback by default; adjust `HOST`/`PORT` to expose
 - **Rate limiting**: Per IP and per login on auth; refresh limited per user

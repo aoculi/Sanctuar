@@ -74,6 +74,7 @@ const authSchema = z.object({
  * Errors:
  *   - 400: Invalid input
  *   - 409: Login already exists
+ *   - 413: Request body too large
  *   - 429: Too many requests (rate limited)
  *   - 500: Server error
  *   - 503: Too many password checks in progress
@@ -141,6 +142,7 @@ auth.post(
  * Errors:
  *   - 400: Invalid input
  *   - 401: Invalid credentials
+ *   - 413: Request body too large
  *   - 429: Too many requests (rate limited)
  *   - 500: Server error
  *   - 503: Too many password checks in progress
