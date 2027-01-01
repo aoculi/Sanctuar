@@ -1,0 +1,3 @@
+[test]
+# Always load test env + in-memory DB before any test file imports application code
+preload = ["./tests/preload.ts"]

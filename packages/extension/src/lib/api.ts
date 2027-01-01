@@ -14,6 +14,8 @@ export type ApiClientOptions = {
   headers?: Record<string, string>
   body?: unknown
   signal?: AbortSignal
+  /** Let the request finish even if the page closes (the popup does on blur) */
+  keepalive?: boolean
 }
 
 export type ApiSuccess<T = unknown> = {
@@ -129,7 +131,7 @@ export async function apiClient<T = unknown>(
   path: string,
   options: ApiClientOptions = {}
 ): Promise<ApiSuccess<T>> {
-  const { method = 'GET', headers = {}, body, signal } = options
+  const { method = 'GET', headers = {}, body, signal, keepalive } = options
 
   const requestHeaders: Record<string, string> = {
     Accept: 'application/json',
@@ -137,9 +139,11 @@ export async function apiClient<T = unknown>(
     ...headers
   }
 
-  const authHeader = await getAuthHeader()
-  if (authHeader) {
-    requestHeaders['Authorization'] = authHeader
+  if (!requestHeaders['Authorization']) {
+    const authHeader = await getAuthHeader()
+    if (authHeader) {
+      requestHeaders['Authorization'] = authHeader
+    }
   }
 
   const requestBody = body !== undefined ? JSON.stringify(body) : undefined
@@ -151,6 +155,7 @@ export async function apiClient<T = unknown>(
       headers: requestHeaders,
       body: requestBody,
       signal,
+      keepalive,
       credentials: 'omit',
       mode: 'cors'
     })

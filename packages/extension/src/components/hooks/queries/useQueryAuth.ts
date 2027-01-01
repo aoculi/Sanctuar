@@ -15,18 +15,23 @@ import {
   fetchVaultManifest,
   putVaultManifest
 } from '@/api/vault-api'
-import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
+import {
+  useAuthSession,
+  type AuthSession
+} from '@/components/hooks/providers/useAuthSessionProvider'
 import {
   saveManifestData,
   useManifest
 } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { ApiError } from '@/lib/api'
+import { STORAGE_KEYS } from '@/lib/constants'
 import {
   createEmptyManifest,
   decryptManifest,
   encryptManifest
 } from '@/lib/manifest'
+import { getStorageItem } from '@/lib/storage'
 import { unlock } from '@/lib/unlock'
 
 export const QUERY_KEYS = {
@@ -181,21 +186,18 @@ export const useQueryAuth = () => {
       setFlash(null)
     },
     mutationFn: async () => {
-      try {
-        await fetchLogout()
-      } catch (err: unknown) {
-        // Ignore 401 errors during logout (already logged out server-side)
-        if (
-          err &&
-          typeof err === 'object' &&
-          'status' in err &&
-          err.status !== 401
-        ) {
-          throw err
-        }
+      const session = await getStorageItem<AuthSession>(
+        STORAGE_KEYS.SESSION
+      ).catch(() => null)
+
+      // Never wait for the server: logging out must work offline, and the popup
+      // can close at any moment
+      if (session?.token) {
+        fetchLogout(session.token).catch((error) => {
+          console.warn('Failed to revoke the server session:', error)
+        })
       }
-    },
-    onSettled: async () => {
+
       await clearSession('hard')
       clearManifest()
       queryClient.clear()

@@ -104,7 +104,8 @@ export const STORAGE_KEYS = {
   SETTINGS: 'settings',
   SESSION: 'session',
   KEYSTORE: 'keystore',
-  MANIFEST: 'manifest',
+  MANIFEST: 'manifest', // Decrypted manifest - only present while the vault is unlocked
+  ENCRYPTED_MANIFEST: 'encrypted_manifest', // Same manifest encrypted with the MAK - kept on lock for offline PIN unlock
   IS_SOFT_LOCKED: 'is_locked', // Soft lock flag - vault locked but can unlock with PIN (vs hard lock requiring password)
   API_URL: 'api_url', // Global API URL setting (not user-specific)
   LAST_COLLECTION: 'last_collection' // Collection id picked on the last save from the popup (an opaque id, no names)

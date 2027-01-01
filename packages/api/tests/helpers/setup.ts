@@ -1,30 +1,29 @@
 import { Database } from 'bun:sqlite'
 import { drizzle } from 'drizzle-orm/bun-sqlite'
+import type { BunSQLiteDatabase } from 'drizzle-orm/bun-sqlite'
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
-import { config } from '../../src/config'
 
-// Initialize JWT secret for tests (use a fixed test secret)
-if (!config.jwt.secret) {
-  config.jwt.secret =
-    'test-secret-for-jwt-signing-do-not-use-in-production-0123456789abcdef'
+import { isSafeTestDatabaseUrl } from '../../src/database/database-url'
+
+export type TestDatabase = {
+  db: BunSQLiteDatabase
+  sqlite: Database
 }
 
-// Use faster Argon2 parameters for tests (production uses 512MB which is too slow for tests)
-// Production: memoryCost: 524288 (512 MB)
-// Test: memoryCost: 65536 (64 MB) - 8x faster while still secure for testing
-config.argon2.auth.memoryCost = 65536 // 2^16 = 64 MB
-config.argon2.auth.timeCost = 2 // Reduced from 3
-config.argon2.kdf.memoryCost = 131072 // 2^17 = 128 MB (reduced from 512 MB)
+const TEST_DATABASE_URL = ':memory:'
 
 /**
- * Create an in-memory database for testing
- * @returns Drizzle database instance
+ * Create an isolated in-memory database for a test file.
+ * Each file should call installTestDatabase() (or mock db) — never sqlite.db.
  */
-export function createTestDatabase() {
-  const sqlite = new Database(':memory:')
+export function createTestDatabase(): TestDatabase {
+  if (!isSafeTestDatabaseUrl(TEST_DATABASE_URL)) {
+    throw new Error(`Invalid test database URL: ${TEST_DATABASE_URL}`)
+  }
+
+  const sqlite = new Database(TEST_DATABASE_URL)
   const db = drizzle(sqlite)
 
-  // Run migrations
   migrate(db, { migrationsFolder: './drizzle' })
 
   return { db, sqlite }
@@ -35,6 +34,9 @@ export function createTestDatabase() {
  * @param sqlite - SQLite database instance
  */
 export function clearDatabase(sqlite: Database) {
+  sqlite.run('DELETE FROM bookmark_tags')
+  sqlite.run('DELETE FROM bookmarks')
+  sqlite.run('DELETE FROM tags')
   sqlite.run('DELETE FROM manifests')
   sqlite.run('DELETE FROM vaults')
   sqlite.run('DELETE FROM sessions')
