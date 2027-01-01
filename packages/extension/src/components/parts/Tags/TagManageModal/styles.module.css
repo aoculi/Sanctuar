@@ -59,6 +59,21 @@
   gap: 8px;
 }
 
+.tagToggle {
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: var(--border-radius);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tagToggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
 .tagActions {
   display: flex;
   align-items: center;

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useIsMutating } from '@tanstack/react-query'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   AuthSessionProvider,
   useAuthSession
 } from '@/components/hooks/providers/useAuthSessionProvider'
+import { ConfirmProvider } from '@/components/hooks/providers/useConfirmProvider'
 import {
   ManifestProvider,
   useManifest
@@ -13,25 +15,34 @@ import {
   Route,
   useNavigation
 } from '@/components/hooks/providers/useNavigationProvider'
-import { SettingsProvider } from '@/components/hooks/providers/useSettingsProvider'
+import {
+  SettingsProvider,
+  useSettings
+} from '@/components/hooks/providers/useSettingsProvider'
+import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
 import {
   UnlockStateProvider,
   useUnlockState
 } from '@/components/hooks/providers/useUnlockStateProvider'
 import { useLockTimerReset } from '@/components/hooks/useLockTimerReset'
+import { recoverFocus } from '@/lib/focus'
 
 import BookmarksView from '@/components/parts/BookmarksView'
 import Help from '@/components/parts/Help'
 import HiddenToggle from '@/components/parts/HiddenToggle'
 import LockMessage from '@/components/parts/LockMessage'
-import { Notice, VaultSizeNotice } from '@/components/parts/Notices'
+import { VaultSizeNotice } from '@/components/parts/Notices'
 import Settings from '@/components/parts/Settings'
 import SmartHeader from '@/components/parts/SmartHeader'
 import Tags from '@/components/parts/Tags'
 import ThemeToggle from '@/components/parts/ThemeToggle'
 import Text from '@/components/ui/Text'
+import Toaster from '@/components/ui/Toaster'
 
 import styles from './styles.module.css'
+
+/** Pages other than the bookmark list; any other route shows the list */
+const PAGES: Route[] = ['/tags', '/settings', '/help']
 
 function getInitialTags(selectedTag: string | null): string[] {
   if (selectedTag) {
@@ -45,11 +56,22 @@ function getInitialTags(selectedTag: string | null): string[] {
   return []
 }
 
+/** Sign in, register or PIN unlock (see useQueryAuth and useQueryPin) */
+function isUnlockMutation(mutation: { options: { mutationKey?: unknown } }) {
+  const key = mutation.options.mutationKey
+  return (
+    Array.isArray(key) &&
+    (key[0] === 'pin' ||
+      (key[0] === 'auth' && (key[1] === 'login' || key[1] === 'register')))
+  )
+}
+
 function AppContent() {
   const { isLoading: authLoading, isAuthenticated } = useAuthSession()
-  const { isLocked, canUnlockWithPin, isLoading: unlockLoading } = useUnlockState()
-  const { isLoading: manifestLoading } = useManifest()
-  const { route, selectedTag, flash } = useNavigation()
+  const { isLocked, isLoading: unlockLoading } = useUnlockState()
+  const { manifest, isLoading: manifestLoading } = useManifest()
+  const { route, selectedTag, navigate } = useNavigation()
+  const { settings } = useSettings()
 
   const [isAppLoading, setIsAppLoading] = useState(true)
   const initialLoadComplete = useRef(false)
@@ -61,6 +83,27 @@ function AppContent() {
 
   // Reset lock timer on user interaction
   useLockTimerReset()
+
+  // Set here and not only in ThemeToggle, which the lock screen doesn't show
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', settings.theme)
+  }, [settings.theme])
+
+  // The PIN and auth hooks may have moved to a popup route such as /login
+  const handleUnlocked = useCallback(() => {
+    if (!PAGES.includes(route)) navigate('/app')
+  }, [route, navigate])
+
+  // The keys are stored a moment before the bookmarks are loaded. Keep the lock
+  // screen (and its progress or error) until there is something to show.
+  const needsUnlock = !isAuthenticated || isLocked
+  const wasLocked = useRef(false)
+  const isUnlocking = useIsMutating({ predicate: isUnlockMutation }) > 0
+  const showLockScreen =
+    needsUnlock || (wasLocked.current && (isUnlocking || !manifest))
+  useEffect(() => {
+    wasLocked.current = showLockScreen
+  }, [showLockScreen])
 
   // Track initial loading state
   useEffect(() => {
@@ -80,6 +123,19 @@ function AppContent() {
     }
   }, [selectedTag])
 
+  // The form that had the focus is gone once the library shows
+  const isLockScreenShown =
+    !isAppLoading && showLockScreen && route !== '/settings'
+  const wasLockScreenShown = useRef(false)
+  useEffect(() => {
+    if (wasLockScreenShown.current && !isLockScreenShown) {
+      recoverFocus(() =>
+        document.querySelector<HTMLElement>('[data-bookmarks-main]')
+      )
+    }
+    wasLockScreenShown.current = isLockScreenShown
+  }, [isLockScreenShown])
+
   if (isAppLoading) {
     return (
       <div className={styles.component}>
@@ -92,11 +148,11 @@ function AppContent() {
     )
   }
 
-  if ((!isAuthenticated || isLocked) && route !== '/settings') {
-    return <LockMessage canUnlockWithPin={canUnlockWithPin} />
+  if (isLockScreenShown) {
+    return <LockMessage onUnlocked={handleUnlocked} />
   }
 
-  const isBookmarksRoute = route === '/app' || route === undefined
+  const isBookmarksRoute = !PAGES.includes(route)
 
   const renderContent = () => {
     switch (route) {
@@ -111,33 +167,34 @@ function AppContent() {
     }
   }
 
+  // The dialogs are inside, so locking the vault also closes them
   return (
-    <div className={styles.component}>
-      <div className={styles.header}>
-        <SmartHeader />
-        <div className={styles.headerToggles}>
-          <HiddenToggle />
-          <ThemeToggle />
+    <ConfirmProvider>
+      <div className={styles.component}>
+        <div className={styles.header}>
+          <SmartHeader />
+          <div className={styles.headerToggles}>
+            <HiddenToggle />
+            <ThemeToggle />
+          </div>
+        </div>
+        <VaultSizeNotice />
+        <div className={styles.content}>
+          <div className={styles.container}>
+            {isBookmarksRoute ? (
+              <BookmarksView
+                searchQuery={searchQuery}
+                selectedTags={selectedTags}
+                onSearchChange={setSearchQuery}
+                onSelectedTagsChange={setSelectedTags}
+              />
+            ) : (
+              <div className={styles.main}>{renderContent()}</div>
+            )}
+          </div>
         </div>
       </div>
-      {/* Settings shows its own messages */}
-      {flash && route !== '/settings' && <Notice>{flash}</Notice>}
-      <VaultSizeNotice />
-      <div className={styles.content}>
-        <div className={styles.container}>
-          {isBookmarksRoute ? (
-            <BookmarksView
-              searchQuery={searchQuery}
-              selectedTags={selectedTags}
-              onSearchChange={setSearchQuery}
-              onSelectedTagsChange={setSelectedTags}
-            />
-          ) : (
-            <div className={styles.main}>{renderContent()}</div>
-          )}
-        </div>
-      </div>
-    </div>
+    </ConfirmProvider>
   )
 }
 
@@ -147,9 +204,12 @@ export default function App({ initialRoute = '/app' }: { initialRoute?: Route })
       <SettingsProvider>
         <UnlockStateProvider>
           <ManifestProvider>
-            <NavigationProvider initialRoute={initialRoute}>
-              <AppContent />
-            </NavigationProvider>
+            <ToastProvider>
+              <NavigationProvider initialRoute={initialRoute}>
+                <AppContent />
+                <Toaster />
+              </NavigationProvider>
+            </ToastProvider>
           </ManifestProvider>
         </UnlockStateProvider>
       </SettingsProvider>

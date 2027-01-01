@@ -1,11 +1,12 @@
 import { useMemo } from 'react'
 
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
+import { useBookmarkActions } from '@/components/hooks/useBookmarkActions'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useDragReorder, type SimpleDropZone } from '@/components/hooks/useDragReorder'
 import { useTags } from '@/components/hooks/useTags'
-import { compareManualOrder } from '@/lib/bookmarkUtils'
+import { sortBookmarks, type BookmarkSort } from '@/lib/bookmarkSort'
 import type { Bookmark } from '@/lib/types'
 import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
@@ -17,6 +18,8 @@ interface BookmarkListProps {
   searchQuery: string
   selectedTags: string[]
   selectedCollectionId: string | null
+  /** Rows can only be reordered by hand in 'manual' */
+  sort?: BookmarkSort
   onEdit?: (bookmark: Bookmark) => void
   onAddTags?: (bookmark: Bookmark) => void
   selectedIds?: Set<string>
@@ -27,16 +30,18 @@ export default function BookmarkList({
   searchQuery,
   selectedTags,
   selectedCollectionId,
+  sort = 'manual',
   onEdit,
   onAddTags,
   selectedIds = new Set(),
   onToggleSelect
 }: BookmarkListProps) {
-  const { bookmarks, updateBookmark, deleteBookmark, reorderBookmarks } =
-    useBookmarks()
+  const { bookmarks, reorderBookmarks } = useBookmarks()
+  const { togglePin, removeBookmark } = useBookmarkActions()
   const { tags } = useTags()
   const { settings } = useSettings()
-  const { setFlash } = useNavigation()
+  const toast = useToast()
+  const canReorder = sort === 'manual'
 
   const {
     draggedId,
@@ -59,35 +64,16 @@ export default function BookmarkList({
       showHidden: settings.showHiddenBookmarks
     }).filter((bookmark) => !bookmark.pinned)
 
-    return filtered.sort(compareManualOrder)
+    return sortBookmarks(filtered, sort)
   }, [
     bookmarks,
     tags,
     searchQuery,
     selectedTags,
     selectedCollectionId,
-    settings.showHiddenBookmarks
+    settings.showHiddenBookmarks,
+    sort
   ])
-
-  const handleTogglePin = async (bookmark: Bookmark) => {
-    try {
-      await updateBookmark(bookmark.id, { pinned: !bookmark.pinned })
-    } catch (error) {
-      setFlash(`Failed to update bookmark: ${(error as Error).message}`)
-      setTimeout(() => setFlash(null), 5000)
-    }
-  }
-
-  const handleDelete = async (id: string) => {
-    if (confirm('Are you sure you want to delete this bookmark?')) {
-      try {
-        await deleteBookmark(id)
-      } catch (error) {
-        setFlash(`Failed to delete bookmark: ${(error as Error).message}`)
-        setTimeout(() => setFlash(null), 5000)
-      }
-    }
-  }
 
   const handleDrop = async (e: React.DragEvent, targetId: string) => {
     e.preventDefault()
@@ -114,8 +100,7 @@ export default function BookmarkList({
     try {
       await reorderBookmarks(newIds)
     } catch (error) {
-      setFlash(`Failed to reorder: ${(error as Error).message}`)
-      setTimeout(() => setFlash(null), 5000)
+      toast.error(`Failed to reorder: ${(error as Error).message}`)
     }
     clearDragState()
   }
@@ -137,8 +122,8 @@ export default function BookmarkList({
           key={bookmark.id}
           className={`${styles.itemWrapper} ${isDragging(bookmark.id) ? styles.dragging : ''} ${getDropZoneClass(bookmark.id)}`}
           draggable
-          onDragStart={() => handleDragStart(bookmark.id)}
-          onDragOver={(e) => handleDragOver(e, bookmark.id)}
+          onDragStart={() => canReorder && handleDragStart(bookmark.id)}
+          onDragOver={(e) => canReorder && handleDragOver(e, bookmark.id)}
           onDragLeave={handleDragLeave}
           onDrop={(e) => handleDrop(e, bookmark.id)}
           onDragEnd={handleDragEnd}
@@ -146,10 +131,13 @@ export default function BookmarkList({
           <BookmarkRow
             bookmark={bookmark}
             tags={tags}
-            onTogglePin={() => handleTogglePin(bookmark)}
+            onTogglePin={() => togglePin(bookmark)}
             onEdit={onEdit ? () => onEdit(bookmark) : undefined}
-            onDelete={() => handleDelete(bookmark.id)}
+            onDelete={() => removeBookmark(bookmark)}
             onAddTags={onAddTags ? () => onAddTags(bookmark) : undefined}
+            getDragIds={() =>
+              selectedIds.has(bookmark.id) ? [...selectedIds] : [bookmark.id]
+            }
             selected={selectedIds.has(bookmark.id)}
             onToggleSelect={
               onToggleSelect ? () => onToggleSelect(bookmark.id) : undefined

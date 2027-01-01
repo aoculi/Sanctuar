@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useTags } from '@/components/hooks/useTags'
 
 import {
@@ -30,7 +30,7 @@ export function useBookmarkImport(
 ): UseBookmarkImportReturn {
   const { preserveFolderStructure, importDuplicates } = options
 
-  const { setFlash } = useNavigation()
+  const toast = useToast()
   const { tags } = useTags()
   const { manifest, reload: reloadManifest, save } = useManifest()
 
@@ -39,18 +39,18 @@ export function useBookmarkImport(
 
   const handleImport = async () => {
     if (!importFile) {
-      setFlash('Please select a bookmark file')
+      toast.error('Please select a bookmark file')
       return
     }
 
     // Check if manifest is loaded before proceeding
     if (!manifest) {
-      setFlash('Cannot import: manifest not loaded. Please try again.')
+      toast.error('Cannot import: manifest not loaded. Please try again.')
       return
     }
 
     setIsImporting(true)
-    setFlash(null)
+    toast.clear()
 
     try {
       // Step 1: Process the bookmark file
@@ -64,8 +64,15 @@ export function useBookmarkImport(
         console.warn('Import warnings:', processResult.errors)
       }
 
+      // Left out on purpose, and never a reason to refuse the whole file
+      const { bookmarkletCount } = processResult
+      const skippedNote =
+        bookmarkletCount > 0
+          ? `. Skipped ${bookmarkletCount} bookmarklet${bookmarkletCount === 1 ? '' : 's'} (javascript: links), which Sanctuar can't run`
+          : ''
+
       if (processResult.bookmarksWithPaths.length === 0) {
-        setFlash('No valid bookmarks found in the file')
+        toast.error('No valid bookmarks found in the file' + skippedNote)
         setIsImporting(false)
         return
       }
@@ -98,7 +105,7 @@ export function useBookmarkImport(
           prepareResult.duplicatesCount > 0
             ? `All ${prepareResult.totalBookmarks} bookmark${prepareResult.totalBookmarks !== 1 ? 's' : ''} are duplicates and were skipped`
             : 'No bookmarks to import'
-        setFlash(message)
+        toast.info(message + skippedNote)
         setImportFile(null)
         setIsImporting(false)
         return
@@ -115,6 +122,7 @@ export function useBookmarkImport(
       })
 
       const newBookmarks: Bookmark[] = []
+      let invalidCount = 0
       for (const bookmark of prepareResult.bookmarksToImport) {
         const validationError = validateBookmarkInput({
           url: bookmark.url,
@@ -124,9 +132,8 @@ export function useBookmarkImport(
           tags: bookmark.tags
         })
         if (validationError) {
-          throw new Error(
-            `Validation error for "${bookmark.title}": ${validationError}`
-          )
+          invalidCount++
+          continue
         }
 
         const path = urlToPath.get(bookmark.url.trim().toLowerCase()) || []
@@ -162,12 +169,17 @@ export function useBookmarkImport(
       if (newCollections.length > 0) {
         successMessage += `, ${newCollections.length} collection${newCollections.length !== 1 ? 's' : ''}`
       }
-      setFlash(successMessage)
+      if (invalidCount > 0) {
+        successMessage += `. ${invalidCount} invalid bookmark${invalidCount === 1 ? '' : 's'} left out`
+      }
+      toast.success(successMessage + skippedNote, {
+        // Enough to read what was left out
+        duration: skippedNote || invalidCount > 0 ? 15000 : undefined
+      })
       setImportFile(null)
     } catch (error) {
-      // API errors are plain objects, not Error instances
-      const errorMessage = `Import failed: ${(error as Error)?.message ?? 'Unknown error'}`
-      setFlash(errorMessage)
+      const errorMessage = `Import failed: ${(error as Error | undefined)?.message || 'Unknown error'}`
+      toast.error(errorMessage)
     } finally {
       setIsImporting(false)
     }

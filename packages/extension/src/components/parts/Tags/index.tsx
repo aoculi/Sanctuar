@@ -1,8 +1,11 @@
 import { Edit, Plus, Search, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
+import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
+import { useLatest } from '@/components/hooks/useLatest'
 import { useTags } from '@/components/hooks/useTags'
 import type { Tag } from '@/lib/types'
 
@@ -26,7 +29,10 @@ export default function Tags({
 }: TagsProps) {
   const { tags, createTag, deleteTag } = useTags()
   const { bookmarks } = useBookmarks()
-  const { setFlash, navigate } = useNavigation()
+  const { navigate } = useNavigation()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const latest = useLatest({ deleteTag })
 
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery)
   const [editingTag, setEditingTag] = useState<Tag | null>(null)
@@ -49,16 +55,19 @@ export default function Tags({
   const handleDelete = async (tag: Tag) => {
     const count = getBookmarkCount(tag.id)
 
-    const message =
-      count === 0
-        ? `Delete tag "${tag.name}"?`
-        : `Delete tag "${tag.name}"? It will be removed from ${count} bookmark${count === 1 ? '' : 's'}.`
-
-    if (confirm(message)) {
+    const confirmed = await confirm({
+      title: `Delete tag "${tag.name}"?`,
+      description:
+        count === 0
+          ? undefined
+          : `It will be removed from ${count} bookmark${count === 1 ? '' : 's'}.`,
+      confirmLabel: 'Delete tag'
+    })
+    if (confirmed) {
       try {
-        await deleteTag(tag.id)
+        await latest.current.deleteTag(tag.id)
       } catch (error) {
-        setFlash(`Failed to delete tag: ${(error as Error).message}`)
+        toast.error(`Failed to delete tag: ${(error as Error).message}`)
       }
     }
   }
@@ -72,7 +81,7 @@ export default function Tags({
     )
 
     if (existing) {
-      setFlash('A tag with this name already exists')
+      toast.error('A tag with this name already exists')
       return
     }
 
@@ -80,7 +89,7 @@ export default function Tags({
       await createTag({ name })
       setSearchQuery('')
     } catch (error) {
-      setFlash(`Failed to create tag: ${(error as Error).message}`)
+      toast.error(`Failed to create tag: ${(error as Error).message}`)
     }
   }
 
@@ -101,6 +110,7 @@ export default function Tags({
             <Input
               type='text'
               placeholder='Search or create tag...'
+              aria-label='Search or create tag'
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value)
@@ -162,6 +172,7 @@ export default function Tags({
                         size='sm'
                         onClick={() => setEditingTag(tag)}
                         title='Edit tag'
+                        aria-label={`Edit tag ${tag.name}`}
                       />
                       <ActionBtn
                         icon={Trash2}
@@ -169,6 +180,7 @@ export default function Tags({
                         danger
                         onClick={() => handleDelete(tag)}
                         title='Delete tag'
+                        aria-label={`Delete tag ${tag.name}`}
                       />
                     </div>
                   </div>

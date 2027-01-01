@@ -1,7 +1,7 @@
 import { Folder, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useCollections } from '@/components/hooks/useCollections'
 
 import ActionBtn from '@/components/ui/ActionBtn'
@@ -10,7 +10,7 @@ import styles from './styles.module.css'
 
 export default function CreateCollection() {
   const { createCollection } = useCollections()
-  const { setFlash } = useNavigation()
+  const toast = useToast()
   const [isCreating, setIsCreating] = useState(false)
   const [collectionName, setCollectionName] = useState('')
   const containerRef = useRef<HTMLDivElement>(null)
@@ -37,12 +37,13 @@ export default function CreateCollection() {
       setIsCreating(false)
       setCollectionName('')
     } catch (error) {
-      setFlash(`Failed to create collection: ${(error as Error).message}`)
-      setTimeout(() => setFlash(null), 5000)
+      toast.error(
+        `Failed to create collection: ${(error as Error).message ?? 'Unknown error'}`
+      )
       setIsCreating(false)
       setCollectionName('')
     }
-  }, [createCollection, setFlash])
+  }, [createCollection, toast])
 
   useEffect(() => {
     if (isCreating && inputRef.current) {
@@ -88,14 +89,12 @@ export default function CreateCollection() {
 
   if (!isCreating) {
     return (
-      <div className={styles.component}>
-        <ActionBtn
-          icon={Plus}
-          label='New collection'
-          size='lg'
-          onClick={handleStartCreating}
-        />
-      </div>
+      <ActionBtn
+        icon={Plus}
+        label='New collection'
+        size='lg'
+        onClick={handleStartCreating}
+      />
     )
   }
 
@@ -111,8 +110,15 @@ export default function CreateCollection() {
           onChange={(e) => setCollectionName(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder='Collection name'
+          aria-label='Collection name'
         />
-        <ActionBtn icon={X} size='sm' onClick={handleCancel} />
+        <ActionBtn
+          icon={X}
+          size='sm'
+          onClick={handleCancel}
+          title='Cancel'
+          aria-label='Cancel'
+        />
       </div>
     </div>
   )

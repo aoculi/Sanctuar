@@ -26,6 +26,18 @@
   min-height: 0;
 }
 
+.sidebarActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* Side by side in the width of the sidebar */
+.sidebarActions > button {
+  padding: 0 10px;
+}
+
 .main {
   display: flex;
   flex-direction: column;
@@ -33,4 +45,26 @@
   min-width: 0;
   overflow-y: auto;
   min-height: 0;
+}
+
+/* Only focused by script, when what had the focus is gone */
+.main:focus {
+  outline: none;
+}
+
+/* One column: the page scrolls as a whole (see Screens/App) */
+@media (max-width: 800px) {
+  .twoColumns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    overflow: visible;
+  }
+
+  .sidebar {
+    max-height: 220px;
+  }
+
+  .main {
+    overflow: visible;
+  }
 }

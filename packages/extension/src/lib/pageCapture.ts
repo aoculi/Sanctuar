@@ -22,7 +22,12 @@ export type MetadataResponse =
 /**
  * Internal URLs that cannot be bookmarked
  */
-const BLOCKED_URL_PREFIXES = ['chrome://', 'chrome-extension://', 'about:']
+const BLOCKED_URL_PREFIXES = [
+  'chrome://',
+  'chrome-extension://',
+  'moz-extension://',
+  'about:'
+]
 
 /**
  * Check if a URL is bookmarkable

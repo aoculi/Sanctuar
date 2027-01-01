@@ -137,7 +137,10 @@ export default function CollectionSelect({
 
   return (
     <DropdownMenuPrimitive.Root open={open} onOpenChange={setOpen}>
-      <DropdownMenuPrimitive.Trigger className={styles.trigger}>
+      <DropdownMenuPrimitive.Trigger
+        className={styles.trigger}
+        aria-label={`Collection: ${selected ? selected.name : 'No collection'}`}
+      >
         {selected ? (
           <Folder size={14} className={styles.triggerIcon} />
         ) : (

@@ -1,28 +1,13 @@
-.container {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  overflow: hidden;
-  position: relative;
-}
-
-.content {
-  position: relative;
-  flex: 1;
+.component {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 30px;
-  margin: 0 auto;
-  padding: 0 50px;
-  z-index: 2;
-  height: auto;
+  width: 100%;
 }
 
-.pageTitle {
-  /* Add styles if needed */
+.register {
+  gap: 16px;
 }
 
 .form {
@@ -30,21 +15,62 @@
   flex-direction: column;
   gap: 10px;
   width: 100%;
-  z-index: 2;
-  position: relative;
 }
-.form button {
+
+.submit {
   margin-top: 20px;
   cursor: pointer;
 }
 
-.authLink {
-  margin-top: 20px;
-  text-align: center;
+.register .submit {
+  margin-top: 6px;
 }
 
-.authLink button:hover {
-  cursor: pointer !important;
+.warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--border-radius);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.warningIcon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--secondary);
+}
+
+.strength {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-light);
+}
+
+.strengthBar {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+}
+
+.strengthStep {
+  flex: 1;
+  height: 3px;
+  border-radius: var(--border-radius);
+  background-color: var(--border);
+}
+
+.strengthStepOn {
+  background-color: var(--primary);
+}
+
+.authLink {
+  text-align: center;
 }
 
 .spinner {

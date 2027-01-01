@@ -1,0 +1,23 @@
+.container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Centred when there is room, scrollable when there isn't */
+.content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 50px 16px;
+  overflow-y: auto;
+}
+
+.content > * {
+  margin: auto 0;
+}

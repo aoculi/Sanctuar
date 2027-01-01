@@ -29,7 +29,7 @@ export default function ErrorMessage({ message, type }: ErrorMessageProps) {
   const Icon = isConfigIssue ? Info : AlertCircle
 
   return (
-    <div className={styles.root}>
+    <div className={styles.root} role='alert'>
       <div className={styles.icon}>
         <Icon size={16} />
       </div>

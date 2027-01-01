@@ -16,20 +16,22 @@ import {
   UnlockStateProvider,
   useUnlockState
 } from '@/components/hooks/providers/useUnlockStateProvider'
+import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
 import { useRouteGuard } from '@/components/hooks/useRouteGuard'
 
 import Bookmark from '@/components/Screens/Bookmark'
 import Login from '@/components/Screens/Login'
 import PinUnlock from '@/components/Screens/PinUnlock'
 import Register from '@/components/Screens/Register'
-import { Notice, VaultSizeNotice } from '@/components/parts/Notices'
+import { VaultSizeNotice } from '@/components/parts/Notices'
 import LoadingScreen from '@/components/ui/LoadingScreen'
+import Toaster from '@/components/ui/Toaster'
 
 import styles from './styles.module.css'
 
 function RootContent() {
   useRouteGuard()
-  const { route, flash } = useNavigation()
+  const { route } = useNavigation()
   const { isLoading: authLoading } = useAuthSession()
   const { isLoading: unlockLoading } = useUnlockState()
   const { isLoading: manifestLoading } = useManifest()
@@ -63,9 +65,7 @@ function RootContent() {
 
   return (
     <div className={styles.container}>
-      {flash && (route !== '/login' && route !== '/register') && (
-        <Notice>{flash}</Notice>
-      )}
+      <Toaster placement='inline' />
       {route === '/bookmark' && <VaultSizeNotice />}
       {renderRoute()}
     </div>
@@ -78,9 +78,11 @@ export default function Root() {
       <SettingsProvider>
         <UnlockStateProvider>
           <ManifestProvider>
-            <NavigationProvider>
-              <RootContent />
-            </NavigationProvider>
+            <ToastProvider>
+              <NavigationProvider>
+                <RootContent />
+              </NavigationProvider>
+            </ToastProvider>
           </ManifestProvider>
         </UnlockStateProvider>
       </SettingsProvider>

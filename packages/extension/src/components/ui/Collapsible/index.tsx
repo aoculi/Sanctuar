@@ -97,7 +97,8 @@ export default function Collapsible({
 
       <div
         className={`${styles.content} ${isOpen ? styles.contentOpen : ''}`}
-        aria-hidden={!isOpen}
+        // Also keeps the keyboard out of what can't be seen
+        inert={!isOpen}
       >
         <div className={styles.contentInner}>{children}</div>
       </div>

@@ -1,4 +1,4 @@
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import type { Bookmark } from '@/lib/types'
 
@@ -19,7 +19,7 @@ export default function BookmarkEditModal({
   onClose
 }: BookmarkEditModalProps) {
   const { updateBookmark } = useBookmarks()
-  const { setFlash } = useNavigation()
+  const toast = useToast()
 
   const handleSubmit = async (data: BookmarkFormData) => {
     if (!bookmark) return
@@ -32,11 +32,12 @@ export default function BookmarkEditModal({
         description: data.description || undefined,
         picture: data.picture,
         tags: data.tags,
-        collectionId: data.collectionId
+        collectionId: data.collectionId,
+        hidden: data.hidden
       })
       onClose()
     } catch (error) {
-      setFlash(
+      toast.error(
         'Failed to update bookmark: ' +
           ((error as Error).message ?? 'Unknown error')
       )
@@ -61,8 +62,10 @@ export default function BookmarkEditModal({
               description: bookmark.description ?? '',
               picture: bookmark.picture,
               tags: bookmark.tags,
-              collectionId: bookmark.collectionId
+              collectionId: bookmark.collectionId,
+              hidden: bookmark.hidden ?? false
             }}
+            savedUrl={bookmark.url}
             onSubmit={handleSubmit}
             submitLabel='Save'
           />

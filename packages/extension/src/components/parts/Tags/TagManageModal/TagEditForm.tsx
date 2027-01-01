@@ -1,7 +1,7 @@
 import { ArrowLeft, Loader2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useTags } from '@/components/hooks/useTags'
 import type { Tag } from '@/lib/types'
 import { validateTagName } from '@/lib/validation'
@@ -25,7 +25,7 @@ interface TagForm {
 
 export default function TagEditForm({ tag, onClose }: TagEditFormProps) {
   const { updateTag } = useTags()
-  const { setFlash } = useNavigation()
+  const toast = useToast()
 
   const [form, setForm] = useState<TagForm>({
     name: tag.name,
@@ -41,7 +41,7 @@ export default function TagEditForm({ tag, onClose }: TagEditFormProps) {
   const handleSave = async () => {
     const error = validateTagName(form.name)
     if (error) {
-      setFlash(error)
+      toast.error(error)
       return
     }
 
@@ -53,7 +53,7 @@ export default function TagEditForm({ tag, onClose }: TagEditFormProps) {
       })
       onClose()
     } catch (error) {
-      setFlash(`Failed to update tag: ${(error as Error).message}`)
+      toast.error(`Failed to update tag: ${(error as Error).message}`)
     } finally {
       setIsSaving(false)
     }
@@ -74,6 +74,7 @@ export default function TagEditForm({ tag, onClose }: TagEditFormProps) {
         size='md'
         type='text'
         placeholder='Tag name'
+        aria-label='Tag name'
         value={form.name}
         onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
       />

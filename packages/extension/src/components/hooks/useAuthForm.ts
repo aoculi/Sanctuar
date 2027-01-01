@@ -3,6 +3,10 @@ import { useState } from 'react'
 
 import type { LoginResponse, RegisterResponse } from '@/api/auth-api'
 import type { ApiError } from '@/lib/api'
+import {
+  validateRegistration,
+  type RegistrationErrors
+} from '@/lib/registration'
 
 export type AuthErrorType = 'general' | 'api-config' | 'network'
 
@@ -12,6 +16,7 @@ export type AuthFormData = {
 }
 
 export type UseAuthFormOptions = {
+  mode: 'login' | 'register'
   onSuccess: () => void
   mutation: UseMutationResult<
     LoginResponse | RegisterResponse,
@@ -26,16 +31,36 @@ export type AuthErrorState = {
   type: AuthErrorType
 }
 
-export function useAuthForm({ onSuccess, mutation }: UseAuthFormOptions) {
-  const [formData, setFormData] = useState<AuthFormData>({
+export function useAuthForm({ mode, onSuccess, mutation }: UseAuthFormOptions) {
+  const [formData, setFormData] = useState({
     login: '',
-    password: ''
+    password: '',
+    confirmPassword: ''
   })
+  // Field errors appear on submit, then follow what the user types
+  const [showFieldErrors, setShowFieldErrors] = useState(false)
   const [error, setError] = useState<AuthErrorState | null>(null)
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const fieldErrors: RegistrationErrors =
+    mode === 'register' && showFieldErrors ? validateRegistration(formData) : {}
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (mutation.isPending) return
     setError(null)
+
+    if (mode === 'register') {
+      setShowFieldErrors(true)
+      const errors = validateRegistration(formData)
+      const firstInvalid = (
+        ['login', 'password', 'confirmPassword'] as const
+      ).find((name) => errors[name])
+      if (firstInvalid) {
+        const field = e.currentTarget.elements.namedItem(firstInvalid)
+        if (field instanceof HTMLElement) field.focus()
+        return
+      }
+    }
 
     if (!formData.login.trim() || !formData.password.trim()) {
       setError({ message: 'Please fill in all fields', type: 'general' })
@@ -57,20 +82,37 @@ export function useAuthForm({ onSuccess, mutation }: UseAuthFormOptions) {
       }
 
       // The api url is not set in the settings
-      if (apiError.status === -1 && typeof apiError.details === 'string' && apiError.details === 'NETWORK_ERROR_CONFIGURE_API') {
-        setError({ message: apiError.message || 'API URL not configured', type: 'api-config' })
+      if (
+        apiError.status === -1 &&
+        typeof apiError.details === 'string' &&
+        apiError.details === 'NETWORK_ERROR_CONFIGURE_API'
+      ) {
+        setError({
+          message: apiError.message || 'API URL not configured',
+          type: 'api-config'
+        })
         return
       }
 
       // Network connection failed
-      if (apiError.status === -1 && typeof apiError.details === 'string' && apiError.details === 'NETWORK_ERROR_FAILED') {
-        setError({ message: apiError.message || 'Network connection failed', type: 'network' })
+      if (
+        apiError.status === -1 &&
+        typeof apiError.details === 'string' &&
+        apiError.details === 'NETWORK_ERROR_FAILED'
+      ) {
+        setError({
+          message: apiError.message || 'Network connection failed',
+          type: 'network'
+        })
         return
       }
 
       // The WMK upload failed
       if (apiError.details?.wmkUploadFailed) {
-        setError({ message: 'Could not initialize vault. Please try again.', type: 'general' })
+        setError({
+          message: 'Could not initialize vault. Please try again.',
+          type: 'general'
+        })
         return
       }
 
@@ -104,11 +146,14 @@ export function useAuthForm({ onSuccess, mutation }: UseAuthFormOptions) {
     }))
   }
 
+  // Registration stays clickable, so that submitting can say what is missing
   const disabled =
-    mutation.isPending || !formData.login.trim() || !formData.password.trim()
+    mutation.isPending ||
+    (mode === 'login' && (!formData.login.trim() || !formData.password.trim()))
 
   return {
     formData,
+    fieldErrors,
     disabled,
     handleSubmit,
     handleChange,

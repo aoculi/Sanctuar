@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
 import { getDescendantCollectionIds } from '@/lib/collectionUtils'
@@ -128,7 +128,7 @@ function generateCollectionHtml(
 }
 
 export function useBookmarkExport() {
-  const { setFlash } = useNavigation()
+  const toast = useToast()
   const { bookmarks } = useBookmarks()
   const { collections } = useCollections()
   const { manifest } = useManifest()
@@ -138,12 +138,12 @@ export function useBookmarkExport() {
 
   const handleExport = async () => {
     if (bookmarks.length === 0) {
-      setFlash('No bookmarks to export')
+      toast.info('No bookmarks to export')
       return
     }
 
     setIsExporting(true)
-    setFlash(null)
+    toast.clear()
 
     try {
       // Generate HTML in Netscape Bookmark File Format
@@ -214,10 +214,10 @@ export function useBookmarkExport() {
       document.body.removeChild(a)
       URL.revokeObjectURL(url)
 
-      setFlash('Bookmarks exported successfully')
+      toast.success('Bookmarks exported successfully')
     } catch (error) {
       console.error('Error exporting bookmarks:', error)
-      setFlash('Failed to export bookmarks')
+      toast.error('Failed to export bookmarks')
     } finally {
       setIsExporting(false)
     }

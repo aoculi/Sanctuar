@@ -2,45 +2,35 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 8px 16px;
   background-color: var(--background-2);
 }
 
 .left {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-}
-
-.actionBtn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--text);
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 500;
-  transition: all 0.15s ease;
-}
-
-.actionBtn:hover {
-  background-color: var(--background-1);
-  border-color: var(--border-hover);
 }
 
 .right {
   display: flex;
   align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.sort {
+  width: 120px;
 }
 
 .count {

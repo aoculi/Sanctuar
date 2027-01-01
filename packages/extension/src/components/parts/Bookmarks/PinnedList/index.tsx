@@ -1,10 +1,11 @@
 import { Pin } from 'lucide-react'
 import { useMemo } from 'react'
 
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
+import { useBookmarkActions } from '@/components/hooks/useBookmarkActions'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useTags } from '@/components/hooks/useTags'
+import { sortBookmarks, type BookmarkSort } from '@/lib/bookmarkSort'
 import type { Bookmark } from '@/lib/types'
 import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
@@ -17,6 +18,7 @@ interface PinnedListProps {
   searchQuery: string
   selectedTags: string[]
   selectedCollectionId?: string | null
+  sort?: BookmarkSort
   open: boolean
   onOpenChange: (open: boolean) => void
   onEdit?: (bookmark: Bookmark) => void
@@ -29,6 +31,7 @@ export default function PinnedList({
   searchQuery,
   selectedTags,
   selectedCollectionId,
+  sort = 'manual',
   open,
   onOpenChange,
   onEdit,
@@ -36,10 +39,10 @@ export default function PinnedList({
   selectedIds = new Set(),
   onToggleSelect
 }: PinnedListProps) {
-  const { bookmarks, updateBookmark, deleteBookmark } = useBookmarks()
+  const { bookmarks } = useBookmarks()
+  const { togglePin, removeBookmark } = useBookmarkActions()
   const { tags } = useTags()
   const { settings } = useSettings()
-  const { setFlash } = useNavigation()
 
   const pinnedBookmarks = useMemo(() => {
     const filtered = filterVisibleBookmarks(bookmarks, {
@@ -50,37 +53,19 @@ export default function PinnedList({
       showHidden: settings.showHiddenBookmarks
     }).filter((bookmark) => bookmark.pinned)
 
-    return filtered.sort(
-      (a: Bookmark, b: Bookmark) => b.updated_at - a.updated_at
-    )
+    // Pinned rows can't be reordered by hand: 'manual' is the latest edit first
+    return sort === 'manual'
+      ? filtered.sort((a: Bookmark, b: Bookmark) => b.updated_at - a.updated_at)
+      : sortBookmarks(filtered, sort)
   }, [
     bookmarks,
     tags,
     searchQuery,
     selectedTags,
     selectedCollectionId,
-    settings.showHiddenBookmarks
+    settings.showHiddenBookmarks,
+    sort
   ])
-
-  const handleTogglePin = async (bookmark: Bookmark) => {
-    try {
-      await updateBookmark(bookmark.id, { pinned: !bookmark.pinned })
-    } catch (error) {
-      setFlash(`Failed to update bookmark: ${(error as Error).message}`)
-      setTimeout(() => setFlash(null), 5000)
-    }
-  }
-
-  const handleDelete = async (id: string) => {
-    if (confirm('Are you sure you want to delete this bookmark?')) {
-      try {
-        await deleteBookmark(id)
-      } catch (error) {
-        setFlash(`Failed to delete bookmark: ${(error as Error).message}`)
-        setTimeout(() => setFlash(null), 5000)
-      }
-    }
-  }
 
   if (pinnedBookmarks.length === 0) {
     return null
@@ -101,10 +86,13 @@ export default function PinnedList({
               key={bookmark.id}
               bookmark={bookmark}
               tags={tags}
-              onTogglePin={() => handleTogglePin(bookmark)}
+              onTogglePin={() => togglePin(bookmark)}
               onEdit={onEdit ? () => onEdit(bookmark) : undefined}
-              onDelete={() => handleDelete(bookmark.id)}
+              onDelete={() => removeBookmark(bookmark)}
               onAddTags={onAddTags ? () => onAddTags(bookmark) : undefined}
+              getDragIds={() =>
+                selectedIds.has(bookmark.id) ? [...selectedIds] : [bookmark.id]
+              }
               selected={selectedIds.has(bookmark.id)}
               onToggleSelect={
                 onToggleSelect ? () => onToggleSelect(bookmark.id) : undefined

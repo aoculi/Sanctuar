@@ -1,6 +1,6 @@
 import type { Bookmark, Collection, Tag } from './types'
 import { generateId } from './utils'
-import { isValidUrl } from './validation'
+import { isBookmarklet, isValidUrl } from './validation'
 
 export type BrowserType = 'chrome' | 'firefox' | 'safari' | 'auto'
 
@@ -16,6 +16,8 @@ export interface ImportResult {
   bookmarks: ParsedBookmark[]
   folders: string[]
   errors: string[]
+  /** `javascript:` links left out of `bookmarks` */
+  bookmarkletCount: number
 }
 
 function detectBrowserType(filename: string, content: string): BrowserType {
@@ -110,13 +112,15 @@ interface BookmarkCollector {
   bookmarks: ParsedBookmark[]
   folders: Set<string>
   errors: string[]
+  bookmarkletCount: number
 }
 
 function createCollector(): BookmarkCollector {
   return {
     bookmarks: [],
     folders: new Set<string>(),
-    errors: []
+    errors: [],
+    bookmarkletCount: 0
   }
 }
 
@@ -130,6 +134,11 @@ function addBookmark(
 ): void {
   if (!url) {
     collector.errors.push(`Bookmark missing URL: ${title || 'Unknown'}`)
+    return
+  }
+
+  if (isBookmarklet(url)) {
+    collector.bookmarkletCount++
     return
   }
 
@@ -155,7 +164,8 @@ function toImportResult(collector: BookmarkCollector): ImportResult {
   return {
     bookmarks: collector.bookmarks,
     folders: Array.from(collector.folders).sort(),
-    errors: collector.errors
+    errors: collector.errors,
+    bookmarkletCount: collector.bookmarkletCount
   }
 }
 
@@ -326,31 +336,17 @@ function parseHtmlBookmarkFile(content: string): ImportResult {
       const href = link.getAttribute('HREF')
       const title = link.textContent?.trim() || 'Untitled'
 
-      if (!href) {
-        collector.errors.push(`Bookmark missing URL: ${title}`)
-        return
-      }
-
-      if (!isValidUrl(href)) {
-        collector.errors.push(`Invalid URL: ${href} (${title})`)
-        return
-      }
-
       const addDate = link.getAttribute('ADD_DATE')
       const lastModified = link.getAttribute('LAST_MODIFIED')
 
-      const folderPath = getFolderPath(link)
-      folderPath.forEach((folder) => collector.folders.add(folder))
-
-      collector.bookmarks.push({
-        url: href,
+      addBookmark(
+        collector,
+        href ?? '',
         title,
-        folderPath,
-        addDate: addDate ? parseInt(addDate, 10) * 1000 : undefined,
-        lastModified: lastModified
-          ? parseInt(lastModified, 10) * 1000
-          : undefined
-      })
+        getFolderPath(link),
+        addDate ? parseInt(addDate, 10) * 1000 : undefined,
+        lastModified ? parseInt(lastModified, 10) * 1000 : undefined
+      )
     } catch (error) {
       collector.errors.push(
         `Error parsing bookmark: ${error instanceof Error ? error.message : 'Unknown error'}`
@@ -560,6 +556,8 @@ export interface ProcessBookmarkImportResult {
   folderTree: FolderNode
   errors: string[]
   browserType: BrowserType
+  /** `javascript:` links left out of the import */
+  bookmarkletCount: number
 }
 
 const emptyFolderTree: FolderNode = {
@@ -585,7 +583,8 @@ export async function processBookmarkImport(
         tagsToCreate: [],
         folderTree: emptyFolderTree,
         errors,
-        browserType: 'auto'
+        browserType: 'auto',
+        bookmarkletCount: 0
       }
     }
 
@@ -607,7 +606,8 @@ export async function processBookmarkImport(
           tagsToCreate: [],
           folderTree: emptyFolderTree,
           errors,
-          browserType: 'auto'
+          browserType: 'auto',
+          bookmarkletCount: 0
         }
       }
     } else {
@@ -637,7 +637,8 @@ export async function processBookmarkImport(
       tagsToCreate,
       folderTree,
       errors,
-      browserType
+      browserType,
+      bookmarkletCount: parseResult.bookmarkletCount
     }
   } catch (error) {
     errors.push(
@@ -648,7 +649,8 @@ export async function processBookmarkImport(
       tagsToCreate: [],
       folderTree: emptyFolderTree,
       errors,
-      browserType: 'auto'
+      browserType: 'auto',
+      bookmarkletCount: 0
     }
   }
 }
