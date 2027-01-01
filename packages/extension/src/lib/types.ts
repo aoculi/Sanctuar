@@ -10,6 +10,7 @@ export interface ManifestV1 {
   items: Bookmark[] // editable list
   tags?: Tag[] // optional centralized tag list
   collections?: Collection[] // collections (direct bookmark associations)
+  trash?: TrashedBookmark[] // deleted bookmarks, see lib/trash (absent when empty)
   chain_head?: string // reserved (ignore for now)
 }
 
@@ -30,6 +31,13 @@ export interface Bookmark {
   order?: number // manual sort order (lower = first)
   created_at: number // epoch ms
   updated_at: number // epoch ms
+}
+
+/**
+ * Bookmark in the trash. Its tags and collection may be gone.
+ */
+export interface TrashedBookmark extends Bookmark {
+  deleted_at: number // epoch ms
 }
 
 /**

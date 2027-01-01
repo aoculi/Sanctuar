@@ -15,9 +15,9 @@ import {
 } from '@/lib/crypto'
 import { whenCryptoReady } from '@/lib/cryptoEnv'
 import { getStorageItem } from '@/lib/storage'
+import { prepareForSave, readTrash } from '@/lib/trash'
 import type { ManifestV1 } from '@/lib/types'
 import type { KeystoreData } from '@/lib/unlock'
-import { shrinkIcons } from '@/lib/vaultSize'
 
 /**
  * Encrypted manifest response from API
@@ -89,6 +89,7 @@ function normalizeManifest(data: unknown, version: number): ManifestV1 {
     collections: Array.isArray(manifest.collections)
       ? manifest.collections
       : [],
+    trash: readTrash(manifest.trash, manifest.items ?? []),
     chain_head: manifest.chain_head
   }
 }
@@ -291,8 +292,8 @@ const MAX_MERGE_ATTEMPTS = 3
 /**
  * Encrypts and saves a manifest to the server with automatic conflict resolution
  *
- * Large icons are replaced by small copies first, so the saved manifest can
- * differ from the one given: use the one in the result.
+ * Large icons are replaced by small copies first, and the trash is cleaned up,
+ * so the saved manifest can differ from the one given: use the one in the result.
  *
  * On 409 conflict:
  * 1. Fetches the latest server manifest
@@ -331,7 +332,7 @@ export async function saveManifest(
 
   let conflict: unknown
   try {
-    const compact = await shrinkIcons(manifest)
+    const compact = await prepareForSave(manifest)
     const response = await attemptSave(compact, serverVersion, etag)
     return { ...response, manifest: compact }
   } catch (error: unknown) {
@@ -362,7 +363,7 @@ export async function saveManifest(
         : remoteManifest
     })
 
-    const compact = await shrinkIcons(merged)
+    const compact = await prepareForSave(merged)
 
     try {
       const response = await attemptSave(

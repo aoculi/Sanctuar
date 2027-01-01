@@ -2,7 +2,7 @@ import type { Bookmark, Collection, Tag } from './types'
 
 /** What users are told before they rely on the file */
 export const EXPORT_CONTENTS =
-  'The file has titles, addresses, notes, descriptions, tags, collections, pins and dates. Hidden bookmarks are in it too. It leaves out the rest, such as icons, tag colors and unused tags. It is not encrypted.'
+  'The file has titles, addresses, notes, descriptions, tags, collections, pins and dates. Hidden bookmarks are in it too. It leaves out the rest, such as icons, tag colors, unused tags and the trash. It is not encrypted.'
 
 /** In a <META NAME="generator">: tells the import that Sanctuar wrote the file */
 export const EXPORT_GENERATOR = 'Sanctuar'

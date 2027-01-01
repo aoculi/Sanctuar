@@ -82,10 +82,11 @@ export async function shrinkIcons(manifest: ManifestV1): Promise<ManifestV1> {
 /**
  * How full the vault is, in percent, or null while there is plenty of room.
  * Rounded down, so that 100 always means over the limit. Large icons count as
- * if they were shrunk already: saving does that before it runs out of room.
+ * if they were shrunk already: saving does that before it runs out of room. The
+ * trash does not count, as saving empties it as much as it must.
  */
 export function getVaultFullness(manifest: ManifestV1): number | null {
-  let size = getManifestSize(manifest)
+  let size = getManifestSize({ ...manifest, trash: undefined })
   if (size < MANIFEST_SIZE_WARNING_THRESHOLD) return null
   for (const { picture } of manifest.items) {
     if (isLargeIcon(picture)) {

@@ -22,10 +22,24 @@
  *   by itself), and a bookmark losing its tag or collection because that tag or
  *   collection was deleted.
  *
+ * The trash is merged with the list, as one set of bookmarks:
+ * - Deleted on one side: in the trash, also if both sides deleted it. Edited on
+ *   the other side: kept in the list, with the edit, as above.
+ * - Restored on one side: in the list, even if the other side deleted it for
+ *   good or emptied the trash meanwhile. Nobody gets back what is gone for good.
+ * - Deleted for good on one side, and not restored on the other: gone.
+ *
  * Links are then repaired: bookmarks lose the tags and collections the merge
  * deleted, and a collection whose parent is gone moves to the top level.
  */
-import type { Bookmark, Collection, ManifestV1, Tag } from '@/lib/types'
+import {
+  asLive,
+  joinTrash,
+  mergeDeletedAt,
+  splitTrash,
+  type StoredBookmark
+} from '@/lib/trash'
+import type { Collection, ManifestV1, Tag } from '@/lib/types'
 
 /**
  * Result of a three-way merge operation
@@ -50,7 +64,8 @@ type Entry = { id: string; updated_at?: number }
 
 /** Entries of one manifest, by id */
 type Side = {
-  items: Map<string, Bookmark>
+  /** Those in the trash included */
+  items: Map<string, StoredBookmark>
   tags: Map<string, Tag>
   collections: Map<string, Collection>
 }
@@ -63,7 +78,9 @@ const toMap = <T extends Entry>(list: T[] | undefined): Map<string, T> =>
 
 const toSide = (manifest: ManifestV1): Side => ({
   // `tags` is required, but one entry without it must not block every save
-  items: toMap(manifest.items?.map((b) => (b.tags ? b : { ...b, tags: [] }))),
+  items: toMap(
+    joinTrash(manifest).map((b) => (b.tags ? b : { ...b, tags: [] }))
+  ),
   tags: toMap(manifest.tags),
   collections: toMap(manifest.collections)
 })
@@ -92,7 +109,7 @@ const fieldsOf = (...entries: (Entry | undefined)[]) =>
   ) as Set<never>
 
 /** Fields that change without the user editing the entry */
-const NOT_AN_EDIT = ['order', 'updated_at', 'picture']
+const NOT_AN_EDIT = ['order', 'updated_at', 'picture', 'deleted_at']
 
 function isEdited<T extends Entry>(before: T, after: T): boolean {
   return [...fieldsOf(before, after)].some(
@@ -107,10 +124,10 @@ function isEdited<T extends Entry>(before: T, after: T): boolean {
  * `deleted` was deleted
  */
 function undoUnlink(
-  item: Bookmark,
-  before: Bookmark | undefined,
+  item: StoredBookmark,
+  before: StoredBookmark | undefined,
   deleted: Deleted
-): Bookmark {
+): StoredBookmark {
   if (!before) return item
   const lostTags = before.tags.filter(
     (id) => deleted.tags.has(id) && !item.tags.includes(id)
@@ -130,6 +147,7 @@ function undoUnlink(
 function newlyUsed(base: Side, side: Side): Set<string> {
   const used = new Set<string>()
   for (const item of side.items.values()) {
+    if (item.deleted_at !== undefined) continue
     const before = base.items.get(item.id)
     for (const id of item.tags) if (!before?.tags.includes(id)) used.add(id)
     if (item.collectionId && item.collectionId !== before?.collectionId) {
@@ -249,11 +267,19 @@ export function undoRollback(
   base: ManifestV1,
   remote: ManifestV1
 ): ManifestV1 {
+  const timeOf = (entry: Entry & { deleted_at?: number }) =>
+    Math.max(entry.updated_at ?? 0, entry.deleted_at ?? 0)
+  const isInTrash = (entry: Entry) => 'deleted_at' in entry
   const restore = <T extends Entry>(known?: T[], found?: T[]): T[] => {
     const restored = toMap(found)
     for (const entry of known ?? []) {
       const other = restored.get(entry.id)
-      if (!other || (other.updated_at ?? 0) <= (entry.updated_at ?? 0)) {
+      if (
+        !other ||
+        timeOf(other) <= timeOf(entry) ||
+        // Restoring a bookmark does not change its dates
+        (isInTrash(other) && !isInTrash(entry))
+      ) {
         restored.set(entry.id, entry)
       }
     }
@@ -262,7 +288,7 @@ export function undoRollback(
 
   return {
     ...remote,
-    items: restore(base.items, remote.items),
+    ...splitTrash(restore(joinTrash(base), joinTrash(remote))),
     tags: restore(base.tags, remote.tags),
     collections: restore(base.collections, remote.collections)
   }
@@ -331,35 +357,56 @@ export function threeWayMerge(input: ThreeWayMergeInput): ConflictResolution {
       ])
     )
   }
+  const isItemEdited = (
+    before: StoredBookmark,
+    after: StoredBookmark,
+    side: 'local' | 'remote'
+  ) => isEdited(before, undoUnlink(after, before, deleted[side]))
   const items = mergeList(
     base.items,
     relinked('local'),
     relinked('remote'),
-    (before, after, side) =>
-      isEdited(before, undoUnlink(after, before, deleted[side])),
+    (before, after, side) => {
+      if (after.deleted_at !== undefined) return false
+      const wasRestored = before.deleted_at !== undefined
+      return wasRestored || isItemEdited(before, after, side)
+    },
     conflictIn('item')
   )
 
   const removedTags = missingFrom(base.tags, tags)
   const removedCollections = missingFrom(base.collections, collections)
-  const mergedItems = [...items.values()].map((item) => {
-    const { collectionId, ...rest } = item
+  const mergedItems = [...items.values()].map((item): StoredBookmark => {
+    const [b, l, r] = [base, sides.local, sides.remote].map((side) =>
+      side.items.get(item.id)
+    )
+    const deleted_at =
+      l && r
+        ? mergeDeletedAt(b, l, r, (side) =>
+            isItemEdited(b!, side === 'local' ? l : r, side)
+          )
+        : item.deleted_at
+    if (deleted_at !== undefined) return { ...item, deleted_at }
+    const wasInTrash = [b, l, r].some((e) => e?.deleted_at !== undefined)
+
+    const { collectionId, ...rest } = wasInTrash
+      ? asLive(item, tags, collections)
+      : item
     const linked =
       collectionId && !removedCollections.has(collectionId)
         ? { ...rest, collectionId }
         : rest
-    const onServer = sides.remote.items.get(item.id)
     return {
       ...linked,
-      ...(bothReordered && onServer ? { order: onServer.order } : {}),
-      tags: item.tags.filter((id) => !removedTags.has(id))
+      ...(bothReordered && r ? { order: r.order } : {}),
+      tags: rest.tags.filter((id) => !removedTags.has(id))
     }
   })
 
   return {
     merged: {
       ...input.remote,
-      items: mergedItems,
+      ...splitTrash(mergedItems),
       tags: [...tags.values()],
       collections: [...collections.values()]
     },
