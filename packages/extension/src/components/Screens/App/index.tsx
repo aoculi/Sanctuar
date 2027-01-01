@@ -6,6 +6,7 @@ import {
   useAuthSession
 } from '@/components/hooks/providers/useAuthSessionProvider'
 import { ConfirmProvider } from '@/components/hooks/providers/useConfirmProvider'
+import { DeleteWithUndoProvider } from '@/components/hooks/providers/useDeleteWithUndoProvider'
 import {
   ManifestProvider,
   useManifest
@@ -198,32 +199,34 @@ function AppContent() {
   // The dialogs are inside, so locking the vault also closes them
   return (
     <ConfirmProvider>
-      <div className={styles.component}>
-        <div className={styles.header}>
-          <SmartHeader />
-          <div className={styles.headerToggles}>
-            <HiddenToggle />
-            <ThemeToggle />
+      <DeleteWithUndoProvider>
+        <div className={styles.component}>
+          <div className={styles.header}>
+            <SmartHeader />
+            <div className={styles.headerToggles}>
+              <HiddenToggle />
+              <ThemeToggle />
+            </div>
+          </div>
+          <UnknownSessionNotice where='library' />
+          <UnreadableVaultNotice />
+          <VaultSizeNotice />
+          <div className={styles.content}>
+            <div className={styles.container}>
+              {isBookmarksRoute ? (
+                <BookmarksView
+                  searchQuery={searchQuery}
+                  selectedTags={selectedTags}
+                  onSearchChange={setSearchQuery}
+                  onSelectedTagsChange={setSelectedTags}
+                />
+              ) : (
+                <div className={styles.main}>{renderContent()}</div>
+              )}
+            </div>
           </div>
         </div>
-        <UnknownSessionNotice where='library' />
-        <UnreadableVaultNotice />
-        <VaultSizeNotice />
-        <div className={styles.content}>
-          <div className={styles.container}>
-            {isBookmarksRoute ? (
-              <BookmarksView
-                searchQuery={searchQuery}
-                selectedTags={selectedTags}
-                onSearchChange={setSearchQuery}
-                onSelectedTagsChange={setSelectedTags}
-              />
-            ) : (
-              <div className={styles.main}>{renderContent()}</div>
-            )}
-          </div>
-        </div>
-      </div>
+      </DeleteWithUndoProvider>
     </ConfirmProvider>
   )
 }

@@ -2,11 +2,12 @@ import { Eye, EyeOff, FolderInput, Plus, Trash2 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 
 import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
+import { useDeleteWithUndo } from '@/components/hooks/providers/useDeleteWithUndoProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
-import { useLatest } from '@/components/hooks/useLatest'
 import { BOOKMARK_SORTS, type BookmarkSort } from '@/lib/bookmarkSort'
 import { recoverFocus } from '@/lib/focus'
+import { TRASH_DAYS } from '@/lib/trash'
 
 import MoveToCollectionModal from '@/components/parts/Bookmarks/MoveToCollectionModal'
 import TagManageModal from '@/components/parts/Tags/TagManageModal'
@@ -34,10 +35,10 @@ export default function BulkActionBar({
   sort,
   onSortChange
 }: BulkActionBarProps) {
-  const { bookmarks, deleteBookmarks, updateBookmarks } = useBookmarks()
+  const { bookmarks, updateBookmarks } = useBookmarks()
   const toast = useToast()
   const confirm = useConfirm()
-  const latest = useLatest({ deleteBookmarks })
+  const deleteWithUndo = useDeleteWithUndo()
   // The bookmarks to tag, fixed when the dialog opens: tagging can make them
   // leave the current filter, and so the selection, while it is still open
   const [idsToTag, setIdsToTag] = useState<string[] | null>(null)
@@ -65,18 +66,14 @@ export default function BulkActionBar({
     const plural = selectedCount === 1 ? '' : 's'
     const confirmed = await confirm({
       title: `Delete ${selectedCount} bookmark${plural}?`,
+      description: `You can restore ${selectedCount === 1 ? 'it' : 'them'} from the trash for ${TRASH_DAYS} days.`,
       confirmLabel: 'Delete'
     })
     if (!confirmed) return
 
-    try {
-      await latest.current.deleteBookmarks(Array.from(selectedIds))
-      onClearSelection()
-      toast.success(`${selectedCount} bookmark${plural} deleted`)
-      focusSelectAll()
-    } catch (error) {
-      toast.error(`Failed to delete bookmarks: ${(error as Error).message}`)
-    }
+    if (!(await deleteWithUndo(Array.from(selectedIds)))) return
+    onClearSelection()
+    focusSelectAll()
   }
 
   const handleBulkAddTags = () => {

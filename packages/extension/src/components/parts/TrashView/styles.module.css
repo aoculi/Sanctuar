@@ -1,0 +1,105 @@
+.component {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.headerText {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+/* Text cuts words anywhere by default */
+.intro {
+  margin-top: 4px;
+  word-break: break-word;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 16px;
+  background-color: var(--background-2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-light);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px 5px 8px;
+  border-radius: var(--border-radius);
+}
+
+.row:hover,
+.selected {
+  background-color: var(--background-2);
+}
+
+.favicon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  background-color: var(--background-2);
+  border-radius: 4px;
+}
+
+.favicon img {
+  display: block;
+}
+
+.faviconPlaceholder {
+  color: var(--text-light);
+}
+
+.info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.title,
+.detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.detail {
+  font-size: 12px;
+  color: var(--text-light);
+}

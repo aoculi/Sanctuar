@@ -6,6 +6,7 @@ import {
   useToastList,
   type Toast
 } from '@/components/hooks/providers/useToastProvider'
+import { useLatest } from '@/components/hooks/useLatest'
 
 import styles from './styles.module.css'
 
@@ -15,12 +16,44 @@ const ICONS = {
   error: TriangleAlert
 }
 
+const TEXT_FIELDS =
+  'input:not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable]'
+
 function ToastItem({ toast }: { toast: Toast }) {
   const { dismiss } = useToast()
   const [isHovered, setIsHovered] = useState(false)
   const [isFocused, setIsFocused] = useState(false)
   const isPaused = isHovered || isFocused
   const Icon = ICONS[toast.type]
+  const { action } = toast
+
+  const runAction = () => {
+    dismiss(toast.id)
+    action?.onClick()
+  }
+
+  const latestRunAction = useLatest(runAction)
+  const isUndo = !!action?.isUndo
+  useEffect(() => {
+    if (!isUndo) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const isShortcut =
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === 'z'
+      if (!isShortcut || event.defaultPrevented || event.repeat) return
+      // There, it undoes what was typed
+      const target = event.target as HTMLElement | null
+      if (target?.closest?.(TEXT_FIELDS)) return
+      // The page behind a dialog must not change
+      if (document.querySelector('[role="dialog"][data-state="open"]')) return
+      event.preventDefault()
+      latestRunAction.current()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [isUndo, latestRunAction])
 
   // The countdown restarts after the pointer or the focus leaves the message
   useEffect(() => {
@@ -39,6 +72,17 @@ function ToastItem({ toast }: { toast: Toast }) {
     >
       <Icon size={16} className={`${styles.icon} ${styles[toast.type]}`} />
       <span className={styles.message}>{toast.message}</span>
+      {action && (
+        <button
+          type='button'
+          className={styles.action}
+          onClick={runAction}
+          title={isUndo ? `${action.label} (Ctrl/⌘+Z)` : undefined}
+          aria-keyshortcuts={isUndo ? 'Control+Z Meta+Z' : undefined}
+        >
+          {action.label}
+        </button>
+      )}
       <button
         type='button'
         className={styles.dismiss}

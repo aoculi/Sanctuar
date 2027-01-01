@@ -23,6 +23,9 @@ vi.mock('@/components/hooks/providers/useToastProvider', () => ({
 vi.mock('@/components/hooks/providers/useConfirmProvider', () => ({
   useConfirm: () => vi.fn()
 }))
+vi.mock('@/components/hooks/useTrash', () => ({
+  useTrash: () => ({ trash: [] })
+}))
 vi.mock('@/components/hooks/useBookmarkActions', () => ({
   useBookmarkActions: () => ({ moveToCollection: vi.fn() })
 }))

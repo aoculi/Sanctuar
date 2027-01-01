@@ -9,6 +9,7 @@ React + WXT browser extension for encrypted bookmarks. Everything is encrypted c
 - **Vault sync**: Optimistic concurrency with ETag support
 - **Vault history**: Settings → History shows earlier versions of the vault and restores one. Restoring saves it as a new version, so it can be undone (`lib/vaultHistory.ts`). How long they are kept: `packages/api/README.md`, "Vault history"
 - **Bookmark & tag management**: Encrypted storage with metadata
+- **Trash**: deleted bookmarks stay in the encrypted vault for 30 days (`lib/trash.ts`), less if the vault runs out of room. Extensions from before the trash empty it when they save, and leave the bookmarks alone
 - **Export and import**: one HTML file that browsers import too. An import into Sanctuar brings back titles, addresses, notes, descriptions, tags, collections, pins, dates and which bookmarks are hidden. Icons, tag colors, unused tags and the manual order are not in the file. Format: `lib/bookmarkExport.ts`
 
 ## Requirements

@@ -263,6 +263,26 @@ describe('saveManifest', () => {
     }
   })
 
+  it('cleans up the trash only after the merge', async () => {
+    const server = fakeServer()
+    const expired = (id: string) => ({ ...bookmark(id), deleted_at: T0 })
+    const before = { ...base, trash: [expired('x'), expired('y')] }
+    const device = await server.set(before, 1)
+    // Another device restored one of them
+    await server.set(
+      { ...base, items: [...base.items, bookmark('x')], trash: [expired('y')] },
+      2
+    )
+
+    const { manifest: saved } = await saveManifest(
+      { ...device, manifest: before, baseSnapshot: before },
+      server.api
+    )
+    expect(ids(saved.items)).toEqual(['a', 'b', 'x'])
+    expect(saved.trash).toBeUndefined()
+    expect(await server.content()).toEqual(saved)
+  })
+
   describe('with large icons', () => {
     const icon = largeIcon('a')
     const withIcon = manifest({

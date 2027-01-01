@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { applyManualOrder } from '@/lib/bookmarkUtils'
+import { getDeletionTime, moveToTrash, restoreBookmarks } from '@/lib/trash'
 import type { Bookmark } from '@/lib/types'
 import { generateId } from '@/lib/utils'
 import { validateBookmarkInput } from '@/lib/validation'
@@ -43,23 +44,19 @@ export function useBookmarks() {
   )
 
   /**
-   * Put a bookmark back as it was before it was deleted or edited. Used by
-   * "Undo", so it is not validated: what was in the vault may always return.
+   * Put a bookmark back as it was before it was edited. Used by "Undo", so it is
+   * not validated: what was in the vault may always return.
    */
-  const restoreBookmark = useCallback(
+  const revertBookmark = useCallback(
     async (bookmark: Bookmark) => {
       if (!manifest) return
-      const items = manifest.items || []
-      const exists = items.some((item: Bookmark) => item.id === bookmark.id)
       await save({
         ...manifest,
-        items: exists
-          ? items.map((item: Bookmark) =>
-              item.id === bookmark.id
-                ? { ...bookmark, updated_at: Date.now() }
-                : item
-            )
-          : [...items, bookmark]
+        items: (manifest.items || []).map((item: Bookmark) =>
+          item.id === bookmark.id
+            ? { ...bookmark, updated_at: Date.now() }
+            : item
+        )
       })
     },
     [manifest, save]
@@ -153,10 +150,24 @@ export function useBookmarks() {
     [manifest, save]
   )
 
+  /** Move bookmarks to the trash, in a single save */
+  const deleteBookmarks = useCallback(
+    async (ids: string[]) => {
+      if (!manifest) return
+      await save(moveToTrash(manifest, ids, await getDeletionTime()))
+    },
+    [manifest, save]
+  )
+
   const deleteBookmark = useCallback(
+    (id: string) => deleteBookmarks([id]),
+    [deleteBookmarks]
+  )
+
+  /** Undo adding a bookmark: unlike a deleted one, it is not put in the trash */
+  const discardBookmark = useCallback(
     async (id: string) => {
       if (!manifest) return
-
       await save({
         ...manifest,
         items: (manifest.items || []).filter((item: Bookmark) => item.id !== id)
@@ -165,15 +176,11 @@ export function useBookmarks() {
     [manifest, save]
   )
 
-  const deleteBookmarks = useCallback(
-    async (ids: string[]) => {
+  /** Undo a delete, in a single save. See `restoreBookmarks` in lib/trash. */
+  const undeleteBookmarks = useCallback(
+    async (bookmarks: Bookmark[]) => {
       if (!manifest) return
-
-      const idSet = new Set(ids)
-      await save({
-        ...manifest,
-        items: (manifest.items || []).filter((item: Bookmark) => !idSet.has(item.id))
-      })
+      await save(restoreBookmarks(manifest, bookmarks))
     },
     [manifest, save]
   )
@@ -263,7 +270,9 @@ export function useBookmarks() {
     setTagOnBookmarks,
     deleteBookmark,
     deleteBookmarks,
-    restoreBookmark,
+    discardBookmark,
+    undeleteBookmarks,
+    revertBookmark,
     getBookmark,
     reorderBookmarks
   }

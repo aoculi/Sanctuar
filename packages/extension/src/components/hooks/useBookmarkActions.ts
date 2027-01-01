@@ -1,9 +1,10 @@
 import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
+import { useDeleteWithUndo } from '@/components/hooks/providers/useDeleteWithUndoProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
-import { useLatest } from '@/components/hooks/useLatest'
 import { recoverFocus } from '@/lib/focus'
+import { TRASH_DAYS } from '@/lib/trash'
 import type { Bookmark } from '@/lib/types'
 
 // API errors are plain objects, not Error instances
@@ -17,12 +18,11 @@ const findRows = () =>
 
 /** What the user can do with the bookmarks of a list, messages included */
 export function useBookmarkActions() {
-  const { bookmarks, updateBookmark, updateBookmarks, deleteBookmark } =
-    useBookmarks()
+  const { bookmarks, updateBookmark, updateBookmarks } = useBookmarks()
   const { collections } = useCollections()
   const toast = useToast()
   const confirm = useConfirm()
-  const latest = useLatest({ deleteBookmark })
+  const deleteWithUndo = useDeleteWithUndo()
 
   const togglePin = async (bookmark: Bookmark) => {
     try {
@@ -41,7 +41,7 @@ export function useBookmarkActions() {
   const removeBookmark = async (bookmark: Bookmark) => {
     const confirmed = await confirm({
       title: 'Delete this bookmark?',
-      description: bookmark.title || bookmark.url,
+      description: `${bookmark.title || bookmark.url}\nYou can restore it from the trash for ${TRASH_DAYS} days.`,
       confirmLabel: 'Delete bookmark'
     })
     if (!confirmed) return
@@ -49,21 +49,16 @@ export function useBookmarkActions() {
     const index = findRows().findIndex(
       (row) => row.dataset.bookmarkRow === bookmark.id
     )
-    try {
-      await latest.current.deleteBookmark(bookmark.id)
-      toast.success('Bookmark deleted')
-      recoverFocus(() => {
-        const rows = findRows()
-        const next = rows[Math.min(index, rows.length - 1)]
-        return (
-          next?.querySelector<HTMLElement>('a') ??
-          next?.querySelector<HTMLElement>('input') ??
-          document.querySelector<HTMLElement>('[data-bookmarks-main]')
-        )
-      })
-    } catch (error) {
-      toast.error(`Failed to delete bookmark: ${errorText(error)}`)
-    }
+    if (!(await deleteWithUndo([bookmark.id]))) return
+    recoverFocus(() => {
+      const rows = findRows()
+      const next = rows[Math.min(index, rows.length - 1)]
+      return (
+        next?.querySelector<HTMLElement>('a') ??
+        next?.querySelector<HTMLElement>('input') ??
+        document.querySelector<HTMLElement>('[data-bookmarks-main]')
+      )
+    })
   }
 
   /**
