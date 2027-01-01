@@ -1,4 +1,28 @@
-import type { Bookmark, ManifestV1, Tag } from '@/lib/types'
+/**
+ * Three-way merge of the manifest, used when another device saved first.
+ *
+ * `base` is the last version both sides knew, `local` is what this device wants
+ * to save, `remote` is what the server now has. Comparing each side with `base`
+ * tells what that side really changed, so both sets of changes can be kept.
+ *
+ * Rules, the same for bookmarks, tags and collections:
+ * - Added on either side: kept.
+ * - Changed on one side: that change is kept, whatever the timestamps say.
+ * - Changed on both sides: merged field by field (a bookmark's tags are merged
+ *   tag by tag). If both changed the same field, the entry with the latest
+ *   `updated_at` wins, and the server wins a tie. For `order` the server always
+ *   wins, because reordering does not set `updated_at`.
+ * - Deleted on one side, untouched on the other: deleted.
+ * - Deleted on one side, edited on the other: kept, with the edit. An entry too
+ *   many is easy to delete again; a lost edit cannot be recovered. Adding
+ *   something to a tag or collection counts as editing it. These do not count:
+ *   a new `order` or `updated_at`, and a bookmark losing its tag or collection
+ *   because that tag or collection was deleted.
+ *
+ * Links are then repaired: bookmarks lose the tags and collections the merge
+ * deleted, and a collection whose parent is gone moves to the top level.
+ */
+import type { Bookmark, Collection, ManifestV1, Tag } from '@/lib/types'
 
 /**
  * Result of a three-way merge operation
@@ -6,6 +30,7 @@ import type { Bookmark, ManifestV1, Tag } from '@/lib/types'
 export type ConflictResolution = {
   merged: ManifestV1
   hasConflicts: boolean
+  /** Fields changed on both sides, as `kind:id.field` (never their content) */
   conflicts: string[]
 }
 
@@ -18,213 +43,289 @@ export type ThreeWayMergeInput = {
   remote: ManifestV1
 }
 
-/**
- * Helper to check if all three values are different
- */
-function allDifferent<T>(base: T, local: T, remote: T): boolean {
-  return base !== local && base !== remote && local !== remote
+type Entry = { id: string; updated_at?: number }
+
+/** Entries of one manifest, by id */
+type Side = {
+  items: Map<string, Bookmark>
+  tags: Map<string, Tag>
+  collections: Map<string, Collection>
+}
+
+/** Tags and collections that one side deleted */
+type Deleted = { tags: Set<string>; collections: Set<string> }
+
+const toMap = <T extends Entry>(list: T[] | undefined): Map<string, T> =>
+  new Map((list ?? []).map((entry) => [entry.id, entry]))
+
+const toSide = (manifest: ManifestV1): Side => ({
+  items: toMap(manifest.items),
+  tags: toMap(manifest.tags),
+  collections: toMap(manifest.collections)
+})
+
+const missingFrom = <T>(before: Map<string, T>, after: Map<string, T>) =>
+  new Set([...before.keys()].filter((id) => !after.has(id)))
+
+const keep = (ids: Set<string>, kept: Map<string, unknown>) =>
+  new Set([...ids].filter((id) => kept.has(id)))
+
+/** Forms write '' or false where older entries have no value at all */
+const isEmpty = (value: unknown) =>
+  value === undefined || value === null || value === '' || value === false
+
+function isSame(a: unknown, b: unknown): boolean {
+  if (isEmpty(a) && isEmpty(b)) return true
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((value) => b.includes(value))
+  }
+  return a === b
+}
+
+const fieldsOf = (...entries: (Entry | undefined)[]) =>
+  new Set(
+    entries.flatMap((entry) => Object.keys(entry ?? {}))
+  ) as Set<never>
+
+function isEdited<T extends Entry>(before: T, after: T): boolean {
+  return [...fieldsOf(before, after)].some(
+    (field) =>
+      field !== 'order' &&
+      field !== 'updated_at' &&
+      !isSame(before[field], after[field])
+  )
 }
 
 /**
- * Helper to create maps by ID
+ * Give a bookmark back the tags and collection it only lost because one of
+ * `deleted` was deleted
  */
-function createIdMap<T extends { id: string }>(
-  items: T[] | undefined
+function undoUnlink(
+  item: Bookmark,
+  before: Bookmark | undefined,
+  deleted: Deleted
+): Bookmark {
+  if (!before) return item
+  const lostTags = before.tags.filter(
+    (id) => deleted.tags.has(id) && !item.tags.includes(id)
+  )
+  const lostCollection =
+    !item.collectionId &&
+    before.collectionId &&
+    deleted.collections.has(before.collectionId)
+  return {
+    ...item,
+    tags: [...item.tags, ...lostTags],
+    ...(lostCollection ? { collectionId: before.collectionId } : {})
+  }
+}
+
+/** Ids of the tags and collections that `side` put something new in */
+function newlyUsed(base: Side, side: Side): Set<string> {
+  const used = new Set<string>()
+  for (const item of side.items.values()) {
+    const before = base.items.get(item.id)
+    for (const id of item.tags) if (!before?.tags.includes(id)) used.add(id)
+    if (item.collectionId && item.collectionId !== before?.collectionId) {
+      used.add(item.collectionId)
+    }
+  }
+  for (const { id, parentId } of side.collections.values()) {
+    if (parentId && parentId !== base.collections.get(id)?.parentId) {
+      used.add(parentId)
+    }
+  }
+  return used
+}
+
+function mergeTagIds(base: string[], local: string[], remote: string[]) {
+  const removed = base.filter(
+    (id) => !local.includes(id) || !remote.includes(id)
+  )
+  return [...new Set([...remote, ...local])].filter(
+    (id) => !removed.includes(id)
+  )
+}
+
+/** Merge two versions of one entry, field by field */
+function mergeEntry<T extends Entry>(
+  base: T | undefined,
+  local: T,
+  remote: T,
+  onConflict: (field: string) => void
+): T {
+  const merged = { ...remote }
+  const localIsNewer = (local.updated_at ?? 0) > (remote.updated_at ?? 0)
+
+  for (const field of fieldsOf(base, local, remote)) {
+    const [b, l, r]: unknown[] = [base?.[field], local[field], remote[field]]
+    let value = r
+    if (field === 'updated_at') {
+      value = localIsNewer ? l : r
+    } else if (field === 'tags') {
+      value = mergeTagIds(
+        (b as string[]) ?? [],
+        (l as string[]) ?? [],
+        (r as string[]) ?? []
+      )
+    } else if (isSame(l, r) || isSame(l, b)) {
+      value = r
+    } else if (isSame(r, b)) {
+      value = l
+    } else {
+      onConflict(field)
+      value = field !== 'order' && localIsNewer ? l : r
+    }
+
+    if (value === undefined) delete merged[field]
+    else merged[field] = value as never
+  }
+
+  return merged
+}
+
+/**
+ * Merge one list. Keeps the server's sequence, followed by what only this
+ * device has.
+ */
+function mergeList<T extends Entry>(
+  base: Map<string, T>,
+  local: Map<string, T>,
+  remote: Map<string, T>,
+  survivesDeletion: (before: T, after: T, side: 'local' | 'remote') => boolean,
+  onConflict: (id: string, field: string) => void
 ): Map<string, T> {
-  return new Map((items || []).map((item) => [item.id, item]))
+  const merged = new Map<string, T>()
+
+  for (const id of new Set([...remote.keys(), ...local.keys()])) {
+    const b = base.get(id)
+    const l = local.get(id)
+    const r = remote.get(id)
+
+    if (l && r) {
+      merged.set(id, mergeEntry(b, l, r, (field) => onConflict(id, field)))
+      continue
+    }
+    const only = (l ?? r)!
+    if (!b || survivesDeletion(b, only, l ? 'local' : 'remote')) {
+      merged.set(id, only)
+    }
+  }
+
+  return merged
+}
+
+/** Move collections to the top level when their parent is gone or a loop */
+function repairParents(collections: Map<string, Collection>) {
+  for (const collection of collections.values()) {
+    const seen = new Set([collection.id])
+    let parentId = collection.parentId
+    while (parentId && collections.has(parentId) && !seen.has(parentId)) {
+      seen.add(parentId)
+      parentId = collections.get(parentId)?.parentId
+    }
+    const isLoop = parentId === collection.id
+    const isOrphan =
+      !!collection.parentId && !collections.has(collection.parentId)
+    if (isLoop || isOrphan) {
+      const { parentId: _, ...topLevel } = collection
+      collections.set(collection.id, topLevel)
+    }
+  }
 }
 
 /**
- * Helper to get all unique IDs from multiple maps
- */
-function getAllIds<T>(...maps: Map<string, T>[]): Set<string> {
-  const allIds = new Set<string>()
-  maps.forEach((map) => map.forEach((_, id) => allIds.add(id)))
-  return allIds
-}
-
-/**
- * Simple 3-way merge for ManifestV1
- *
- * Strategy:
- * - Prefer remote for conflicts (server is source of truth)
- * - For arrays (items, tags), merge by ID
- * - For bookmarks: use last-write-wins based on updated_at timestamp
- * - For tags: prefer remote on conflicts
- * - Track all conflicts for logging/debugging
- *
- * @param input - Base, local, and remote manifests
- * @returns Merged manifest with conflict information
+ * Merge local and remote changes made since `base`. See the rules at the top
+ * of this file. Inputs are not modified.
  */
 export function threeWayMerge(input: ThreeWayMergeInput): ConflictResolution {
-  const { base, local, remote } = input
+  const base = toSide(input.base)
+  const sides = { local: toSide(input.local), remote: toSide(input.remote) }
   const conflicts: string[] = []
-  let hasConflicts = false
-
-  // Start with remote as base (prefer remote for conflicts)
-  const merged: ManifestV1 = { ...remote }
-
-  // Check version conflicts
-  if (allDifferent(base.version, local.version, remote.version)) {
-    conflicts.push('version')
-    hasConflicts = true
+  const conflictIn = (kind: string) => (id: string, field: string) => {
+    conflicts.push(`${kind}:${id}.${field}`)
   }
 
-  // Check chain_head conflicts
-  if (allDifferent(base.chain_head, local.chain_head, remote.chain_head)) {
-    conflicts.push('chain_head')
-    hasConflicts = true
+  const used = {
+    local: newlyUsed(base, sides.local),
+    remote: newlyUsed(base, sides.remote)
+  }
+  const editedOrUsed = (
+    before: Entry,
+    after: Entry,
+    side: 'local' | 'remote'
+  ) => isEdited(before, after) || used[side].has(after.id)
+
+  const tags = mergeList(
+    base.tags,
+    sides.local.tags,
+    sides.remote.tags,
+    editedOrUsed,
+    conflictIn('tag')
+  )
+  const collections = mergeList(
+    base.collections,
+    sides.local.collections,
+    sides.remote.collections,
+    editedOrUsed,
+    conflictIn('collection')
+  )
+  repairParents(collections)
+
+  const deletedOn = (side: Side): Deleted => ({
+    tags: missingFrom(base.tags, side.tags),
+    collections: missingFrom(base.collections, side.collections)
+  })
+  const deleted = {
+    local: deletedOn(sides.local),
+    remote: deletedOn(sides.remote)
   }
 
-  // Merge items (bookmarks) by ID with item-level merge strategy
-  const baseItemMap = createIdMap(base.items)
-  const localItemMap = createIdMap(local.items)
-  const remoteItemMap = createIdMap(remote.items)
-  const allItemIds = getAllIds(baseItemMap, localItemMap, remoteItemMap)
-
-  const mergedItems = new Map<string, Bookmark>()
-
-  // Process each item based on where it appears
-  allItemIds.forEach((id) => {
-    const baseItem = baseItemMap.get(id)
-    const localItem = localItemMap.get(id)
-    const remoteItem = remoteItemMap.get(id)
-
-    const wasInBase = !!baseItem
-    const isInLocal = !!localItem
-    const isInRemote = !!remoteItem
-
-    // New item only in local
-    if (!wasInBase && isInLocal && !isInRemote) {
-      mergedItems.set(id, localItem)
-      return
+  // When a tag or collection survives the side that deleted it, its bookmarks
+  // must not stay unlinked from it
+  const relinked = (name: 'local' | 'remote') => {
+    const survivors = {
+      tags: keep(deleted[name].tags, tags),
+      collections: keep(deleted[name].collections, collections)
     }
+    return new Map(
+      [...sides[name].items].map(([id, item]) => [
+        id,
+        undoUnlink(item, base.items.get(id), survivors)
+      ])
+    )
+  }
+  const items = mergeList(
+    base.items,
+    relinked('local'),
+    relinked('remote'),
+    (before, after, side) =>
+      isEdited(before, undoUnlink(after, before, deleted[side])),
+    conflictIn('item')
+  )
 
-    // New item only in remote
-    if (!wasInBase && !isInLocal && isInRemote) {
-      mergedItems.set(id, remoteItem)
-      return
+  const removedTags = missingFrom(base.tags, tags)
+  const removedCollections = missingFrom(base.collections, collections)
+  const mergedItems = [...items.values()].map((item) => {
+    const { collectionId, ...rest } = item
+    const linked =
+      collectionId && !removedCollections.has(collectionId)
+        ? { ...rest, collectionId }
+        : rest
+    return {
+      ...linked,
+      tags: item.tags.filter((id) => !removedTags.has(id))
     }
-
-    // New item in both (conflict)
-    if (!wasInBase && isInLocal && isInRemote) {
-      mergedItems.set(id, remoteItem)
-      conflicts.push(`item:${id}`)
-      hasConflicts = true
-      return
-    }
-
-    // Deleted in remote, kept/modified in local
-    if (wasInBase && isInLocal && !isInRemote) {
-      mergedItems.set(id, localItem)
-      return
-    }
-
-    // Deleted in local, kept/modified in remote
-    if (wasInBase && !isInLocal && isInRemote) {
-      mergedItems.set(id, remoteItem)
-      return
-    }
-
-    // Modified in both - use last-write-wins
-    if (wasInBase && isInLocal && isInRemote) {
-      const localUpdated = localItem.updated_at
-      const remoteUpdated = remoteItem.updated_at
-
-      if (remoteUpdated >= localUpdated) {
-        mergedItems.set(id, remoteItem)
-      } else {
-        mergedItems.set(id, localItem)
-      }
-
-      // Mark as conflict if both were modified
-      if (localUpdated !== remoteUpdated) {
-        conflicts.push(`item:${id}`)
-        hasConflicts = true
-      }
-      return
-    }
-
-    // Deleted in both - don't add to merged
   })
-
-  merged.items = Array.from(mergedItems.values())
-
-  // Merge tags by ID - union approach
-  const baseTagMap = createIdMap(base.tags)
-  const localTagMap = createIdMap(local.tags)
-  const remoteTagMap = createIdMap(remote.tags)
-  const allTagIds = getAllIds(baseTagMap, localTagMap, remoteTagMap)
-
-  const mergedTags = new Map<string, Tag>()
-
-  allTagIds.forEach((id) => {
-    const baseTag = baseTagMap.get(id)
-    const localTag = localTagMap.get(id)
-    const remoteTag = remoteTagMap.get(id)
-
-    const wasInBase = !!baseTag
-    const isInLocal = !!localTag
-    const isInRemote = !!remoteTag
-
-    // New tag only in local
-    if (!wasInBase && isInLocal && !isInRemote) {
-      mergedTags.set(id, localTag)
-      return
-    }
-
-    // New tag only in remote
-    if (!wasInBase && !isInLocal && isInRemote) {
-      mergedTags.set(id, remoteTag)
-      return
-    }
-
-    // New tag in both (conflict)
-    if (!wasInBase && isInLocal && isInRemote) {
-      mergedTags.set(id, remoteTag)
-      conflicts.push(`tag:${id}`)
-      hasConflicts = true
-      return
-    }
-
-    // Deleted in remote, kept/modified in local
-    if (wasInBase && isInLocal && !isInRemote) {
-      mergedTags.set(id, localTag)
-      return
-    }
-
-    // Deleted in local, kept/modified in remote
-    if (wasInBase && !isInLocal && isInRemote) {
-      mergedTags.set(id, remoteTag)
-      return
-    }
-
-    // Modified in both
-    if (wasInBase && isInLocal && isInRemote) {
-      const localName = localTag.name.toLowerCase()
-      const remoteName = remoteTag.name.toLowerCase()
-      const baseName = baseTag.name.toLowerCase()
-
-      // Check for rename collision
-      if (localName !== remoteName && localName !== baseName) {
-        mergedTags.set(id, remoteTag)
-        conflicts.push(`tag:${id}`)
-        hasConflicts = true
-      } else {
-        // No conflict or only remote changed - prefer remote
-        mergedTags.set(id, remoteTag)
-      }
-      return
-    }
-
-    // Deleted in both - don't add to merged
-  })
-
-  merged.tags = Array.from(mergedTags.values())
 
   return {
-    merged,
-    hasConflicts,
+    merged: {
+      ...input.remote,
+      items: mergedItems,
+      tags: [...tags.values()],
+      collections: [...collections.values()]
+    },
+    hasConflicts: conflicts.length > 0,
     conflicts
   }
 }
