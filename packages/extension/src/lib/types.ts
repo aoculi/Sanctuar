@@ -40,6 +40,7 @@ export interface Tag {
   name: string // display name
   color?: string // optional UI hint
   pinned?: boolean // whether tag is pinned (default: false)
+  updated_at?: number // epoch ms of the last edit (absent if never edited)
 }
 
 /**

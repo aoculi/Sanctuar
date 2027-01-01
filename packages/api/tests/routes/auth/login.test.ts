@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
+import {
+  ACCESS_TOKEN_TTL_MS,
+  getDbSessionExpiresAt,
+  getJwtId,
+  SESSION_TTL_MS
+} from '../../helpers/auth'
 import { invalidCredentials, testUsers } from '../../helpers/fixtures'
 import { clearDatabase, createTestDatabase } from '../../helpers/setup'
 
@@ -140,13 +146,27 @@ describe('POST /auth/login', () => {
     expect(data1.user_id).toBe(data2.user_id)
   })
 
-  it('should set expires_at in the future (60 minutes)', async () => {
+  it('should set expires_at within access token TTL (~1 hour)', async () => {
     const before = Date.now()
     const res = await client.auth.login.$post({ json: testUsers.alice })
     const data: any = await res.json()
 
-    const oneHour = 60 * 60 * 1000
     expect(data.expires_at).toBeGreaterThan(before)
-    expect(data.expires_at).toBeLessThan(before + oneHour + 5000) // +5s buffer
+    expect(data.expires_at).toBeLessThanOrEqual(
+      before + ACCESS_TOKEN_TTL_MS() + 5000
+    )
+  })
+
+  it('should persist a longer server session in the database than access token expiry', async () => {
+    const res = await client.auth.login.$post({ json: testUsers.alice })
+    const data: any = await res.json()
+    const jwtId = getJwtId(data.token)
+    const dbExpiresAt = getDbSessionExpiresAt(sqlite, jwtId)
+
+    expect(dbExpiresAt).toBeDefined()
+    expect(dbExpiresAt!).toBeGreaterThan(data.expires_at)
+    expect(dbExpiresAt! - data.created_at).toBeGreaterThanOrEqual(
+      SESSION_TTL_MS() - 5000
+    )
   })
 })

@@ -167,8 +167,7 @@ describe('POST /user/wmk', () => {
     expect(data.error).toBe('Invalid input')
   })
 
-  it('should update WMK if uploaded again', async () => {
-    // Upload first WMK
+  it('should never replace an existing WMK', async () => {
     await client.user.wmk.$post(
       {
         json: {
@@ -192,14 +191,48 @@ describe('POST /user/wmk', () => {
       generateHeaders(token)
     )
 
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(409)
+    const data: any = await res.json()
+    expect(data.error).toBe('Wrapped master key already set')
 
-    // Verify new WMK is returned on login
+    // Verify the first WMK is still returned on login
     const loginRes = await client.auth.login.$post({
       json: testUsers.alice
     })
     const loginData: any = await loginRes.json()
-    expect(loginData.wrapped_mk).toBe(newWmk)
+    expect(loginData.wrapped_mk).toBe(testWmk.valid)
+  })
+
+  it('should accept the same WMK again (retry of the first upload)', async () => {
+    for (let i = 0; i < 2; i++) {
+      const res = await client.user.wmk.$post(
+        { json: { wrapped_mk: testWmk.valid } },
+        generateHeaders(token)
+      )
+      expect(res.status).toBe(200)
+    }
+  })
+
+  it('should store only one of two concurrent first uploads', async () => {
+    const other = Buffer.alloc(56, 7).toString('base64')
+    const responses = await Promise.all(
+      [testWmk.valid, other].map((wrapped_mk) =>
+        client.user.wmk.$post({ json: { wrapped_mk } }, generateHeaders(token))
+      )
+    )
+
+    expect(responses.map((res: Response) => res.status).sort()).toEqual([
+      200, 409
+    ])
+  })
+
+  it('should return 400 for an oversized WMK', async () => {
+    const res = await client.user.wmk.$post(
+      { json: { wrapped_mk: 'A'.repeat(2000) } },
+      generateHeaders(token)
+    )
+
+    expect(res.status).toBe(400)
   })
 
   it('should not allow uploading WMK with revoked token', async () => {

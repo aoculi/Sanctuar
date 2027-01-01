@@ -3,6 +3,9 @@
 export const ERROR_MESSAGES = {
   INVALID_CREDENTIALS: 'Invalid credentials',
   LOGIN_EXISTS: 'Login already exists',
+  WMK_EXISTS: 'Wrapped master key already set',
+  SERVER_BUSY: 'Server is busy. Please try again in a moment.',
+  BODY_TOO_LARGE: 'Request body too large',
   INTERNAL_SERVER_ERROR: 'Internal server error',
   INVALID_SESSION: 'Invalid session',
   SESSION_REVOKED: 'Session has been revoked',
@@ -13,7 +16,8 @@ export const ERROR_MESSAGES = {
 
 export const ERROR_NAMES = {
   UNAUTHORIZED: 'UnauthorizedError',
-  CONFLICT: 'ConflictError'
+  CONFLICT: 'ConflictError',
+  BUSY: 'ServerBusyError'
 } as const
 
 /**
@@ -35,6 +39,15 @@ export function createConflictError(
 ): Error {
   const error = new Error(message)
   error.name = ERROR_NAMES.CONFLICT
+  return error
+}
+
+/**
+ * Create a busy error (too many password hashes already waiting)
+ */
+export function createBusyError(): Error {
+  const error = new Error(ERROR_MESSAGES.SERVER_BUSY)
+  error.name = ERROR_NAMES.BUSY
   return error
 }
 

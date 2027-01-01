@@ -1,13 +1,23 @@
 // Authentication service - handles user registration and login
 import { nanoid } from 'nanoid'
 import { formatKdfParams, formatWrappedMk } from '../libs/auth-helpers'
-import { generateKdfParams, hashPassword, verifyPassword } from '../libs/crypto'
+import {
+  generateKdfParams,
+  hashPassword,
+  needsRehash,
+  verifyAgainstNoUser,
+  verifyPassword
+} from '../libs/crypto'
 import {
   createConflictError,
   createUnauthorizedError,
   logError
 } from '../libs/errors'
-import { generateToken, getExpirationTimestamp } from '../libs/jwt'
+import {
+  generateToken,
+  getAccessTokenExpirationTimestamp,
+  getSessionExpirationTimestamp
+} from '../libs/jwt'
 import * as sessionRepository from '../repositories/session.repository'
 import * as userRepository from '../repositories/user.repository'
 
@@ -137,6 +147,7 @@ export const loginUser = async (
   // Lookup user by login
   const user = await userRepository.findUserByLogin(login)
   if (!user) {
+    await verifyAgainstNoUser(password)
     throw createUnauthorizedError()
   }
 
@@ -147,14 +158,28 @@ export const loginUser = async (
     throw createUnauthorizedError()
   }
 
+  // Move hashes made with older cost parameters to the current ones
+  if (needsRehash(user.authHash)) {
+    try {
+      await userRepository.replaceUserAuthHash(
+        user.userId,
+        user.authHash,
+        await hashPassword(password)
+      )
+    } catch (error) {
+      // The old hash still works, so this can wait for the next login
+      logError('Password rehash failed', error)
+    }
+  }
+
   // Generate session ID and JWT ID
   const sessionId = `s_${nanoid(21)}`
   const jwtId = `jti_${nanoid(21)}`
 
-  // Calculate expiration
-  const expiresAt = getExpirationTimestamp()
+  const sessionExpiresAt = getSessionExpirationTimestamp()
+  const accessTokenExpiresAt = getAccessTokenExpirationTimestamp()
 
-  // Generate JWT token
+  // Generate JWT token (short-lived access token)
   const token = await generateToken(user.userId, jwtId)
 
   // Create session record
@@ -164,7 +189,7 @@ export const loginUser = async (
       sessionId,
       userId: user.userId,
       jwtId,
-      expiresAt,
+      expiresAt: sessionExpiresAt,
       createdAt
     })
 
@@ -174,7 +199,7 @@ export const loginUser = async (
     return {
       user_id: user.userId,
       token,
-      expires_at: expiresAt,
+      expires_at: accessTokenExpiresAt,
       created_at: createdAt,
       kdf: formatKdfParams(user),
       wrapped_mk: formatWrappedMk(user)
@@ -229,23 +254,21 @@ export const refreshSession = async (
     throw createUnauthorizedError()
   }
 
-  // Calculate new expiration (extend by configured JWT expiration time)
-  const newExpiresAt = getExpirationTimestamp()
+  const newSessionExpiresAt = getSessionExpirationTimestamp()
+  const accessTokenExpiresAt = getAccessTokenExpirationTimestamp()
   const createdAt = Date.now()
 
   // Generate new JWT token with same jwtId and userId
-  // This allows seamless refresh without creating a new session
   const token = await generateToken(session.userId, jwtId)
 
-  // Update session expiration in database
   try {
-    await sessionRepository.updateSessionExpiration(jwtId, newExpiresAt)
+    await sessionRepository.updateSessionExpiration(jwtId, newSessionExpiresAt)
 
     console.log(`Session refreshed: ${jwtId}`)
 
     return {
       token,
-      expiresAt: newExpiresAt,
+      expiresAt: accessTokenExpiresAt,
       createdAt
     }
   } catch (error) {

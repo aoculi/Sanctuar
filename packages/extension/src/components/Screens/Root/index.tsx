@@ -23,6 +23,7 @@ import Bookmark from '@/components/Screens/Bookmark'
 import Login from '@/components/Screens/Login'
 import PinUnlock from '@/components/Screens/PinUnlock'
 import Register from '@/components/Screens/Register'
+import { VaultSizeNotice } from '@/components/parts/Notices'
 import LoadingScreen from '@/components/ui/LoadingScreen'
 import Toaster from '@/components/ui/Toaster'
 
@@ -65,6 +66,7 @@ function RootContent() {
   return (
     <div className={styles.container}>
       <Toaster placement='inline' />
+      {route === '/bookmark' && <VaultSizeNotice />}
       {renderRoute()}
     </div>
   )

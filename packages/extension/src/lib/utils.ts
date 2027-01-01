@@ -91,20 +91,14 @@ export function formatRelativeTime(timestamp: number, now = Date.now()): string 
 }
 
 /**
- * Favicon for a bookmark without asking a third party.
- * Uses the stored icon (captured from the tab) when there is one, otherwise
- * the site's own /favicon.ico. Never a favicon service such as Google's,
- * which would learn every domain the user has bookmarked.
+ * Icon stored with a bookmark (captured from the tab), or null if it has none.
+ * Nothing is guessed from the bookmark's URL, not even the site's own
+ * /favicon.ico: loading those while the library is displayed would tell every
+ * such site, and the network, what is in the vault. A stored icon that is a
+ * remote URL rather than a data: URL is still loaded from there.
  */
-export function getFaviconUrl(url: string, picture?: string): string | null {
-  if (picture?.trim()) return picture.trim()
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
-    return `${parsed.origin}/favicon.ico`
-  } catch {
-    return null
-  }
+export function getFaviconUrl(picture?: string): string | null {
+  return picture?.trim() || null
 }
 
 /**

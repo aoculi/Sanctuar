@@ -36,6 +36,8 @@ export interface UpsertManifestOutput {
   updated_at: number
 }
 
+const newVaultId = () => `vlt_${nanoid(21)}`
+
 /**
  * Get vault metadata for a user
  * - Lazily creates vault if it doesn't exist
@@ -53,20 +55,10 @@ export const getVaultMetadata = async (
 
     // If vault doesn't exist, create it lazily
     if (!vault) {
-      // Generate vault ID with vlt_ prefix
-      const vaultId = `vlt_${nanoid(21)}`
-      const now = Date.now()
-
-      vault = await vaultRepository.createVault({
-        vaultId,
-        userId,
-        version: 0,
-        bytesTotal: 0,
-        updatedAt: now
-      })
-
+      const result = vaultRepository.findOrCreateVault(userId, newVaultId())
+      vault = result.vault
       // Log vault creation (no sensitive data)
-      console.log(`Vault created for user: ${userId}`)
+      if (result.created) console.log(`Vault created for user: ${userId}`)
     }
 
     // Check if manifest exists for this vault
@@ -203,92 +195,63 @@ export const upsertManifest = async (
       throw error
     }
 
-    // Find or create vault
-    let vault = await vaultRepository.findVaultByUserId(userId)
-    let isNewVault = false
+    let isFirstWrite = false
+    const { vaultId, manifest } = vaultRepository.saveManifest(
+      userId,
+      newVaultId(),
+      (current) => {
+        isFirstWrite = current.version === 0
 
-    if (!vault) {
-      // Create vault lazily
-      const vaultId = `vlt_${nanoid(21)}`
-      const now = Date.now()
-      vault = await vaultRepository.createVault({
-        vaultId,
-        userId,
-        version: 0,
-        bytesTotal: 0,
-        updatedAt: now
-      })
-      isNewVault = true
-      console.log(`Vault created for user: ${userId}`)
-    }
+        // Validate version sequencing
+        if (input.version !== current.version + 1) {
+          const error = new Error(
+            'Version conflict: version must be current + 1'
+          )
+          error.name = 'ConflictError'
+          throw error
+        }
 
-    // Get current manifest (if exists)
-    const currentManifest = await vaultRepository.getManifestByVaultId(
-      vault.vaultId
-    )
-    const currentVersion = vault.version
-    const isFirstWrite = currentVersion === 0
+        // Validate If-Match for updates (version > 1)
+        if (input.version > 1) {
+          if (!ifMatch) {
+            const error = new Error('If-Match header required for updates')
+            error.name = 'ConflictError'
+            throw error
+          }
 
-    // Validate version sequencing
-    if (input.version !== currentVersion + 1) {
-      const error = new Error('Version conflict: version must be current + 1')
-      error.name = 'ConflictError'
-      throw error
-    }
+          if (current.etag && ifMatch !== current.etag) {
+            const error = new Error('ETag mismatch')
+            error.name = 'ConflictError'
+            throw error
+          }
+        }
 
-    // Validate If-Match for updates (version > 1)
-    if (input.version > 1) {
-      if (!ifMatch) {
-        const error = new Error('If-Match header required for updates')
-        error.name = 'ConflictError'
-        throw error
+        return {
+          etag: computeEtag(
+            current.vaultId,
+            input.version,
+            nonceBuffer,
+            ciphertextBuffer
+          ),
+          version: input.version,
+          nonce: nonceBuffer,
+          ciphertext: ciphertextBuffer,
+          size: actualSize,
+          updatedAt: Date.now()
+        }
       }
-
-      if (currentManifest && ifMatch !== currentManifest.etag) {
-        const error = new Error('ETag mismatch')
-        error.name = 'ConflictError'
-        throw error
-      }
-    }
-
-    // Compute new ETag
-    const newEtag = computeEtag(
-      vault.vaultId,
-      input.version,
-      nonceBuffer,
-      ciphertextBuffer
     )
-
-    // Current timestamp
-    const now = Date.now()
-
-    // Upsert manifest
-    await vaultRepository.upsertManifest(vault.vaultId, {
-      etag: newEtag,
-      version: input.version,
-      nonce: nonceBuffer,
-      ciphertext: ciphertextBuffer,
-      size: actualSize,
-      updatedAt: now
-    })
-
-    // Update vault metadata
-    await vaultRepository.updateVault(vault.vaultId, {
-      version: input.version,
-      bytesTotal: actualSize,
-      updatedAt: now
-    })
 
     console.log(
-      `Manifest ${isFirstWrite ? 'created' : 'updated'} for vault: ${vault.vaultId}, version: ${input.version}`
+      `Manifest ${isFirstWrite ? 'created' : 'updated'} for vault: ${vaultId}, version: ${manifest.version}`
     )
 
     return {
       output: {
-        vault_id: vault.vaultId,
-        version: input.version,
-        etag: newEtag,
-        updated_at: now
+        vault_id: vaultId,
+        version: manifest.version,
+        etag: manifest.etag,
+        updated_at: manifest.updatedAt
       },
       isNew: isFirstWrite
     }

@@ -31,6 +31,7 @@ import BookmarksView from '@/components/parts/BookmarksView'
 import Help from '@/components/parts/Help'
 import HiddenToggle from '@/components/parts/HiddenToggle'
 import LockMessage from '@/components/parts/LockMessage'
+import { VaultSizeNotice } from '@/components/parts/Notices'
 import Settings from '@/components/parts/Settings'
 import SmartHeader from '@/components/parts/SmartHeader'
 import Tags from '@/components/parts/Tags'
@@ -177,6 +178,7 @@ function AppContent() {
             <ThemeToggle />
           </div>
         </div>
+        <VaultSizeNotice />
         <div className={styles.content}>
           <div className={styles.container}>
             {isBookmarksRoute ? (

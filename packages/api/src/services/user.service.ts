@@ -1,4 +1,10 @@
 // User service - handles user profile and encrypted data management
+import { formatWrappedMk } from '../libs/auth-helpers'
+import {
+  createConflictError,
+  ERROR_MESSAGES,
+  ERROR_NAMES
+} from '../libs/errors'
 import * as userRepository from '../repositories/user.repository'
 
 export interface UploadWmkInput {
@@ -11,7 +17,11 @@ export interface UploadWmkInput {
  * Upload Wrapped Master Key (WMK)
  * - Decodes base64 wrapped master key
  * - Extracts nonce and ciphertext
- * - Stores in database for the user
+ * - Stores in database for the user, if they have none yet
+ *
+ * An existing key is never replaced: the vault can only be decrypted with the
+ * master key inside it, so overwriting it would make the vault unrecoverable.
+ * @throws ConflictError if a different key is already stored
  * @throws Error if upload fails
  */
 export const uploadWrappedMasterKey = async (
@@ -36,12 +46,20 @@ export const uploadWrappedMasterKey = async (
     const wmkNonce = wmkBuffer.subarray(0, nonceLength)
     const wmkCiphertext = wmkBuffer.subarray(nonceLength)
 
-    // Update user's wrapped master key
-    await userRepository.updateUserWmk(userId, {
+    const stored = await userRepository.setInitialUserWmk(userId, {
       wmkNonce,
       wmkCiphertext,
       wmkLabel: label || 'wmk_v1'
     })
+
+    if (!stored) {
+      // Same key again (a retry after a lost response) is a success
+      const user = await userRepository.findUserById(userId)
+      if (user && formatWrappedMk(user) === wmkBuffer.toString('base64')) {
+        return
+      }
+      throw createConflictError(ERROR_MESSAGES.WMK_EXISTS)
+    }
 
     console.log(`Wrapped master key uploaded for user: ${userId}`)
   } catch (error) {
@@ -53,7 +71,8 @@ export const uploadWrappedMasterKey = async (
 
     if (
       error instanceof Error &&
-      error.message === 'Invalid wrapped master key format'
+      (error.message === 'Invalid wrapped master key format' ||
+        error.name === ERROR_NAMES.CONFLICT)
     ) {
       throw error
     }

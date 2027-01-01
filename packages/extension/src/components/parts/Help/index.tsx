@@ -16,7 +16,7 @@ export default function Help() {
               Getting Started with Sanctuar
             </Text>
             <Text size='2' color='light'>
-              A secure, end-to-end encrypted bookmark manager
+              A bookmark manager that encrypts your bookmarks on your device
             </Text>
           </div>
 
@@ -112,8 +112,9 @@ export default function Help() {
               </div>
               <div className={styles.feature}>
                 <Text size='2' color='light'>
-                  <strong>Zero-knowledge server</strong> - Only ciphertext,
-                  nonces, and password hashes stored
+                  <strong>Encrypted storage</strong> - The server stores your
+                  bookmarks encrypted and your password as a hash. It receives
+                  your password when you log in, so use a server you trust
                 </Text>
               </div>
               <div className={styles.feature}>

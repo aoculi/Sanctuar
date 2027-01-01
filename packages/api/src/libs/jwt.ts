@@ -98,14 +98,53 @@ function parseExpirationTime(expiration: string): number {
 }
 
 /**
- * Get expiration timestamp in milliseconds
- * @param expiresInMs - Optional custom expiration in ms
- * @returns Expiration timestamp (epoch ms)
+ * Parse expiration config to milliseconds
+ */
+export function parseExpirationToMs(expiration: string): number {
+  return parseExpirationTime(expiration) * 1000
+}
+
+/** Access token (JWT) expiry — returned to the client as expires_at */
+export function getAccessTokenExpirationTimestamp(): number {
+  return Date.now() + parseExpirationToMs(config.jwt.expiresIn)
+}
+
+/** Server session expiry — stored in DB, gates refresh after long offline periods */
+export function getSessionExpirationTimestamp(): number {
+  return Date.now() + parseExpirationToMs(config.jwt.sessionExpiresIn)
+}
+
+/**
+ * @deprecated Use getAccessTokenExpirationTimestamp or getSessionExpirationTimestamp
  */
 export function getExpirationTimestamp(expiresInMs?: number): number {
-  const expirationSeconds = expiresInMs
-    ? Math.floor(expiresInMs / 1000)
-    : parseExpirationTime(config.jwt.expiresIn)
+  if (expiresInMs !== undefined) {
+    return Date.now() + expiresInMs
+  }
+  return getAccessTokenExpirationTimestamp()
+}
 
-  return Date.now() + expirationSeconds * 1000
+/**
+ * Verify JWT signature and claims for refresh, allowing expired access tokens
+ * within the configured session window (DB session expiry is checked separately).
+ */
+export async function verifyTokenForRefresh(token: string): Promise<JwtPayload> {
+  const secret = new TextEncoder().encode(config.jwt.secret)
+  const clockTolerance = parseExpirationTime(config.jwt.sessionExpiresIn)
+
+  try {
+    const { payload } = await jwtVerify(token, secret, {
+      algorithms: ['HS256'],
+      clockTolerance
+    })
+
+    return {
+      sub: payload.sub!,
+      jti: payload.jti!,
+      exp: payload.exp!,
+      iat: payload.iat!
+    }
+  } catch (error) {
+    throw new Error('Invalid or expired token')
+  }
 }

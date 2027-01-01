@@ -1,4 +1,4 @@
-import { CheckCircle, Loader2, XCircle } from 'lucide-react'
+import { CheckCircle, Loader2, TriangleAlert, XCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
@@ -19,6 +19,7 @@ import {
   setApiUrl
 } from '@/lib/storage'
 import type { KeystoreData } from '@/lib/unlock'
+import { isInsecureApiUrl } from '@/lib/validation'
 
 import { PinSetupModal } from '@/components/parts/pin/PinSetupModal'
 import { PinVerifyModal } from '@/components/parts/pin/PinVerifyModal'
@@ -487,6 +488,20 @@ export default function Settings() {
                         <XCircle size={16} />
                       )}
                       <Text size='2'>{apiTestResult.message}</Text>
+                    </div>
+                  )}
+                  {isInsecureApiUrl(fields.apiUrl) && (
+                    <div
+                      role='alert'
+                      className={`${styles.testResult} ${styles.testWarning}`}
+                    >
+                      <TriangleAlert size={16} className={styles.testIcon} />
+                      <Text size='2'>
+                        This connection is not encrypted. Anyone on the network
+                        between you and this server can read your password when
+                        you log in, and then your bookmarks. Use https://
+                        instead.
+                      </Text>
                     </div>
                   )}
                   <Text size='2' color='light'>

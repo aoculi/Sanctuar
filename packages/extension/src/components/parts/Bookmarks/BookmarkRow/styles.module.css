@@ -84,6 +84,10 @@
   display: block;
 }
 
+.faviconPlaceholder {
+  color: var(--text-light);
+}
+
 .info {
   display: flex;
   flex-direction: column;

@@ -1,0 +1,19 @@
+.component {
+  flex-shrink: 0;
+  background-color: var(--background-2);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  padding: 6px 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+
+  font-size: 14px;
+  white-space: pre-line;
+}
+
+.icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--secondary);
+}

@@ -3,7 +3,20 @@ export const config = {
   // Server binding
   server: {
     host: process.env.HOST || '127.0.0.1', // Bind only to loopback by default
-    port: parseInt(process.env.PORT || '3500', 10)
+    port: parseInt(process.env.PORT || '3500', 10),
+    // Reverse proxies allowed to set X-Forwarded-For, as comma-separated IPs
+    // or CIDR ranges (e.g. "127.0.0.1" or "10.0.0.0/8"). Empty: the header is
+    // ignored and the address of the TCP connection is used.
+    trustedProxies: process.env.TRUSTED_PROXIES || ''
+  },
+
+  // Request body limits in bytes, checked before the JSON is parsed
+  bodyLimit: {
+    // Largest legitimate body is a manifest: 5 MB of ciphertext, ~6.7 MB as
+    // base64. Bigger ones up to this limit still get the manifest's own error.
+    default: 8 * 1024 * 1024,
+    // Register and login, which are reachable without a session
+    auth: 16 * 1024
   },
 
   // Database
@@ -24,8 +37,10 @@ export const config = {
       }
       return secret
     })(),
-    // Access tokens expire after 1 hour; refresh creates a new token
-    expiresIn: '1h'
+    // Short-lived access token (JWT exp); client refreshes regularly while active
+    expiresIn: '1h',
+    // Long-lived server session; PIN unlock after days offline uses POST /auth/refresh
+    sessionExpiresIn: '30d'
   },
 
   // Rate limiting configuration
@@ -38,11 +53,21 @@ export const config = {
 
   // Argon2id parameters for AUTH (password verification)
   argon2: {
+    // Changing these is safe: each stored hash carries its own parameters, and
+    // is upgraded to the current ones at the next successful login.
     auth: {
-      memoryCost: 524288, // 2^19 = 512 MB in KiB
+      memoryCost: 131072, // 2^17 = 128 MB in KiB
       timeCost: 3,
       parallelism: 1,
       saltLength: 32 // 32 bytes
+    },
+    // Limits on concurrent server-side hashing (see libs/hash-limiter.ts)
+    concurrency: {
+      // Total Argon2 memory in use at once. A hash that needs more than this
+      // (older 512 MB ones) runs alone.
+      memoryBudget: 262144, // 256 MB in KiB
+      // Requests allowed to wait for their turn before new ones get a 503
+      maxQueued: 16
     },
     // KDF parameters for UEK (User Encryption Key) - client-side derivation
     // IMPORTANT: These values are sent to the client and must be in KiB units

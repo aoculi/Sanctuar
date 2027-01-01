@@ -290,7 +290,7 @@ bookmarksRouter.get('/:id', requireAuth, async (c) => {
     const userId = (c.req.raw as any).userId as string
 
     // Get item_id from URL parameter
-    const itemId = c.req.param('id')
+    const itemId = c.req.param('id')!
 
     // Fetch bookmark
     const bookmark = await getBookmark(userId, itemId)
@@ -343,7 +343,7 @@ bookmarksRouter.get('/:id', requireAuth, async (c) => {
 bookmarksRouter.get('/:id/tags', requireAuth, async (c) => {
   try {
     const userId = (c.req.raw as any).userId as string
-    const itemId = c.req.param('id')
+    const itemId = c.req.param('id')!
 
     const result = await listTagsForBookmark(userId, itemId)
     return c.json(result, 200)

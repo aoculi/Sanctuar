@@ -15,8 +15,8 @@
 
       "env": {
         "NODE_ENV": "production",
-        "PORT": "3501",
-        "HOST": "0.0.0.0"
+        "PORT": "28471",
+        "HOST": "127.84.17.1"
       },
 
       "autorestart": true,
