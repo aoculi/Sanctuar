@@ -21,12 +21,8 @@ import { useNavigation } from '@/components/hooks/providers/useNavigationProvide
 import { ApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { deriveLoginKey, zeroize } from '@/lib/crypto'
-import { openNewerCopy, protectLocalCopy } from '@/lib/localCopy'
-import {
-  createEmptyManifest,
-  decryptManifest,
-  encryptManifest
-} from '@/lib/manifest'
+import { openVaultData, protectLocalCopy } from '@/lib/localCopy'
+import { createEmptyManifest, encryptManifest } from '@/lib/manifest'
 import { storeWrappedMk } from '@/lib/sessionBootstrap'
 import {
   registerAccount,
@@ -123,17 +119,10 @@ export const useQueryAuth = () => {
       // lack one because their registration was interrupted. The server refuses
       // this first version if it has a manifest after all.
       setPhase('decrypting')
-      const newerCopy = await openNewerCopy(encryptedManifest)
-      let manifestData: StoredManifestData | null = newerCopy
-      if (newerCopy) {
-        // Already stored, and ahead of the server
-      } else if (encryptedManifest) {
-        manifestData = {
-          manifest: await decryptManifest(encryptedManifest),
-          etag: encryptedManifest.etag,
-          serverVersion: encryptedManifest.version
-        }
-      } else if (hasNoManifest) {
+      const opened = await openVaultData(encryptedManifest)
+      const { isStored, isServerUnreadable } = opened
+      let manifestData: StoredManifestData | null = opened.data
+      if (!manifestData && hasNoManifest) {
         const manifest = createEmptyManifest(1)
         const result = await putVaultManifest({
           body: await encryptManifest(manifest, 1),
@@ -145,9 +134,9 @@ export const useQueryAuth = () => {
           serverVersion: result.version
         }
       }
-      if (manifestData) {
-        if (!newerCopy) await saveManifestData(manifestData)
-        setManifestFromLogin(manifestData)
+      if (manifestData && !isStored) await saveManifestData(manifestData)
+      if (manifestData || isServerUnreadable) {
+        setManifestFromLogin(manifestData, { isServerUnreadable })
       }
 
       const keystore = await getStorageItem<KeystoreData>(STORAGE_KEYS.KEYSTORE)

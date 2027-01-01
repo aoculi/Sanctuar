@@ -180,12 +180,14 @@ export function useCollections() {
         (collection) => collection.id !== id
       )
 
-      // Remove collectionId from all bookmarks that reference this collection
+      // Remove collectionId from all bookmarks that reference this collection.
+      // Does not set updated_at: this is not an edit, and must not win over one
+      // made on another device (see lib/conflictResolution)
       const updatedItems = (manifest.items || []).map((item) => {
         if (item.collectionId === id) {
           // Remove collectionId property by creating a new object without it
           const { collectionId, ...rest } = item
-          return { ...rest, updated_at: Date.now() }
+          return rest
         }
         return item
       })

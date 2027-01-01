@@ -19,8 +19,7 @@ import {
 import { type ApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { getLockState } from '@/lib/lockState'
-import { openNewerCopy } from '@/lib/localCopy'
-import { decryptManifest } from '@/lib/manifest'
+import { openVaultData } from '@/lib/localCopy'
 import { storeRefreshedToken } from '@/lib/sessionBootstrap'
 import { getSessionEnd, isUnexplainedRefusal } from '@/lib/sessionEnd'
 import { getStorageItem, type LockState } from '@/lib/storage'
@@ -98,19 +97,11 @@ export const useQueryPin = () => {
             return null
           }
         )
-        // Not stored again: a failed write would delete it, and it may be the
-        // last one
-        let manifestData = await openNewerCopy(fromServer)
-        if (!manifestData) {
-          if (!fromServer) throw refusal
-          manifestData = {
-            manifest: await decryptManifest(fromServer),
-            etag: fromServer.etag,
-            serverVersion: fromServer.version
-          }
-          await saveManifestData(manifestData)
-        }
-        setManifestFromLogin(manifestData)
+        const opened = await openVaultData(fromServer)
+        const { data, isStored, isServerUnreadable } = opened
+        if (!data && !isServerUnreadable) throw refusal
+        if (data && !isStored) await saveManifestData(data)
+        setManifestFromLogin(data, { isServerUnreadable })
       } catch (error) {
         // Re-lock the vault so the extension doesn't end up in an inconsistent
         // state where the keystore is set but no manifest is loaded.

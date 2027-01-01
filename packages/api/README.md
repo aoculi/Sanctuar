@@ -9,6 +9,7 @@ Local-only, encrypted bookmarks backend. Stores only ciphertext in SQLite via Dr
 - **JWT sessions**: Revocation support; refresh extends server session
 - **Rate limiting**: 5 auth attempts/min per IP and per login; refresh limited per user
 - **Optimistic concurrency**: ETags/If-Match on manifests and items
+- **Vault history**: earlier versions of the vault are kept for up to 31 days, [encrypted](#vault-history)
 - **Encrypted storage**: Bookmarks and the master key are stored encrypted. Accounts with a [login key](#login-keys) never send their password. Older accounts do until they are switched, and the password can unwrap the master key
 
 ## Requirements
@@ -116,7 +117,7 @@ Only the three codes that end a session erase anything. `token_invalid` in the a
 
 - **Opening it** needs no server: the password last used on the device always works, and the PIN until the browser closes (an older PIN that never needed the server also works after that). What is open stays open.
 - **Signing in again** replaces the copy only if the server has the same version of the vault or a later one, under the same key. Otherwise, as with an empty or re-created account, the sign-in stops before anything is stored or uploaded, and the user exports or deletes the copy first. Creating an account stops the same way.
-- **If an older database still knows the session**, there is no 401 at all. Signing in or unlocking with the PIN then goes on with the newer copy, and the next change is merged and saved to the server. If that database has no vault for the account, nothing can be saved to it, but the copy stays and can be exported.
+- **If an older database still knows the session**, there is no 401 at all. Signing in or unlocking with the PIN then goes on with the newer copy, and the next change is merged and saved to the server. If other devices have already saved more versions than this one had seen, the copy is merged right away (see [Restoring a backup](#restoring-a-backup)). If that database has no vault for the account, nothing can be saved to it, but the copy stays and can be exported.
 - **If the server knows the session again**, for example once the right database is back, everything goes on as before.
 
 A database restored from a backup more than 30 days old can answer `session_expired` for a device that was in use since, and that device then erases its copy. Export the bookmarks on one device before restoring such a backup.
@@ -198,6 +199,42 @@ The third wrong PIN in a row deletes the share, and only the password opens the 
 
 After **30 days** without a successful refresh (or explicit logout), the user must log in with password again.
 
+### Vault history
+
+Every save that replaces the vault's manifest moves the replaced one to `manifest_history`, unchanged and encrypted. The server cannot read it. Settings → History in the extension lists these versions, opens them on the device and restores one by saving its content as a new version. So restoring also goes into the history, and can be undone.
+
+**What is kept** (`src/libs/history-retention.ts`, UTC, checked at each save):
+
+| Versions | For |
+|----------|-----|
+| The 10 latest | Any age |
+| The one that was current at each full hour | 1 day after it was replaced |
+| The one that was current at 0, 6, 12 and 18 o'clock | 7 days |
+| The one that was current at midnight | 30 days |
+
+Each period has one interval added, so 31 days at most. That is never more than 98 versions: under 500 MB for a vault at the 5 MB limit, and about 25 MB for one of 256 KB. A save is never refused because of the history. Each save also adds about 200 bytes to `manifest_lineage`, which are never removed. SQLite does not shrink the file when versions are removed, but reuses the space; `VACUUM` shrinks it.
+
+**Against a stolen session token.** With a token, but without the vault key, someone can overwrite the vault with something that nobody can open, as often as they like, then sign out every device, which makes them erase their copies. They cannot get rid of the good versions:
+
+- No route deletes history. Only deleting the account does, which needs the login key.
+- What was current at a past hour or midnight stays so, whatever is saved later. The most that can be lost is what was saved in the last hour if it is noticed within a day, the last 6 hours within a week, or the last day within 30 days. After that the good versions are gone.
+- A manifest that was saved before is refused (400), so an old version cannot be passed off as the current one. Clients encrypt with a new nonce each time and never run into this. It does not cover versions from before the history existed.
+
+When the vault does not open after signing in, the extension says so and offers to repair it with the latest version that does, merged with the copy on the device if that has something else. Changing the password ends the session of whoever did this. Update the extension on all devices before repairing: an older one removes the note in the vault that tells other devices what the repaired version lacks, and a device that was offline can then lose what only it had.
+
+**After a password change** earlier versions still open, because the vault key stays the same.
+
+**Updating the server:** back up the database, then run the migration (`0008_vault_history`) before starting the new version. It only adds two empty tables. The history starts with the vault as it is at the next save. Older extensions keep working, and add to the history too. The new extension works with an older server, but without the history.
+
+### Restoring a backup
+
+A backup brings back an older vault with a lower version number. The devices then have bookmarks that the server lacks, which nobody deleted. An extension recognizes this, keeps them and saves them to the server at its next change:
+
+- The server's version is lower than, or the same as, the one it last saw, but with another ETag.
+- Or other devices have saved since, and the number is higher again. Then it asks `/vault/lineage/:version` for the ETag of the version it last saw. Another one means that the server went back in time. None means that the version was replaced before the server kept these records, which is normal.
+
+What was deleted after the backup was made comes back from such a device too. Extensions from before this only notice the first case: update them before restoring a backup.
+
 ## Storage model
 
 | Table | Data |
@@ -208,6 +245,8 @@ After **30 days** without a successful refresh (or explicit logout), the user mu
 | `deleted_accounts` | Random user ID and deletion date of deleted accounts |
 | `device_pins` | Per browser with a PIN: hash of the proof, share, wrong attempts |
 | `vaults` + `manifests` | Encrypted manifest blob with ETag + version |
+| `manifest_history` | Earlier manifests, encrypted as they were |
+| `manifest_lineage` | Version, ETag and hash of every manifest saved since this table exists |
 | `bookmarks`, `tags`, `bookmark_tags` | Encrypted items, per-item DEK wrapped and versioned |
 
 All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
@@ -220,7 +259,7 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 - **Body limits**: 16 KB on `/auth` endpoints with a body, 8 MB elsewhere, checked before parsing
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side
 - **Transport**: Loopback by default; adjust `HOST`/`PORT` to expose
-- **Rate limiting**: Per IP and per login on register/login; per IP on prelogin; per user on refresh, and on upgrade, password change and account deletion together
+- **Rate limiting**: Per IP and per login on register/login; per IP on prelogin; per user on refresh; per session on saving the vault (120/min), and on upgrade, password change and account deletion together, so that a stolen session cannot use up what its owner needs to end it
 - **JWT**: HS256; access tokens verified strictly; refresh allows expired access tokens within server session window
 
 ## Example usage (manual)
@@ -281,6 +320,9 @@ GET    /vault                  (requires Bearer token)
 GET    /vault/manifest         (requires Bearer token)
 HEAD   /vault/manifest         (requires Bearer token)
 PUT    /vault/manifest         (requires Bearer token; If-Match for updates)
+GET    /vault/history          (requires Bearer token; list, newest first)
+GET    /vault/history/:version (requires Bearer token; one encrypted manifest)
+GET    /vault/lineage/:version (requires Bearer token; its ETag, also once removed)
 
 # Bookmarks
 GET    /bookmarks              (requires Bearer token; query: cursor, limit, includeDeleted, updatedAfter)

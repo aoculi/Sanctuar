@@ -1,12 +1,16 @@
 // Vault routes - handles /vault endpoints
 import { zValidator } from '@hono/zod-validator'
-import { Hono } from 'hono'
+import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import { createValidationErrorHandler } from '../libs/validation'
 import { requireAuth } from '../middleware/auth.middleware'
+import { rateLimitSaves } from '../middleware/rate-limit.middleware'
 import {
+  getHistory,
+  getHistoryVersion,
   getManifest,
   getVaultMetadata,
+  getVersionEtag,
   upsertManifest
 } from '../services/vault.service'
 
@@ -184,15 +188,18 @@ vault.on(['GET', 'HEAD'], '/manifest', requireAuth, async (c) => {
  *   }
  *
  * Errors:
- *   - 400: Invalid body (missing fields, non-base64)
+ *   - 400: Invalid body (missing fields, non-base64), or an encrypted manifest
+ *     that was saved before
  *   - 401: Unauthorized
  *   - 409: Conflict (ETag mismatch or version sequencing)
  *   - 413: Payload too large (exceeds 5MB)
+ *   - 429: Too many saves
  *   - 500: Server error
  */
 vault.put(
   '/manifest',
   requireAuth,
+  rateLimitSaves,
   zValidator('json', manifestSchema, createValidationErrorHandler()),
   async (c) => {
     try {
@@ -253,6 +260,98 @@ vault.put(
       )
     }
   }
+)
+
+// Nothing here deletes or changes the history: a session alone must not be able to,
+// as it may be stolen. Restoring a version is a normal save by the client, the only
+// one who can read it.
+
+/** Version number in the path */
+const VERSION = ':version{[0-9]{1,15}}'
+
+/** Answer with what `load` returns. Errors are logged without sensitive data */
+async function respond(
+  c: Context,
+  load: (userId: string) => Promise<{ body: object; status: 200 | 404 }>
+) {
+  try {
+    const { body, status } = await load((c.req.raw as any).userId as string)
+    return c.json(body, status)
+  } catch (error) {
+    console.error(
+      'Vault history error:',
+      error instanceof Error ? error.message : 'Unknown error'
+    )
+    return c.json({ error: 'Internal server error' }, 500)
+  }
+}
+
+/**
+ * GET /vault/history
+ *
+ * List the earlier versions of the manifest that are kept (see
+ * libs/history-retention.ts), newest first. The current one is not included.
+ *
+ * Response 200:
+ *   {
+ *     "versions": [
+ *       {
+ *         "version": 12,
+ *         "etag": "L5z7w8...base64url",
+ *         "size": 123456,
+ *         "created_at": 1730000000000,
+ *         "replaced_at": 1730000500000
+ *       }
+ *     ]
+ *   }
+ */
+vault.get('/history', requireAuth, (c) =>
+  respond(c, async (userId) => ({
+    body: { versions: await getHistory(userId) },
+    status: 200
+  }))
+)
+
+/**
+ * GET /vault/history/:version
+ *
+ * Fetch an earlier version, in the format of GET /vault/manifest
+ *
+ * Errors:
+ *   - 404: Not in the history, or no longer
+ */
+vault.get(`/history/${VERSION}`, requireAuth, (c) =>
+  respond(c, async (userId) => {
+    const manifest = await getHistoryVersion(
+      userId,
+      Number(c.req.param('version'))
+    )
+    return manifest
+      ? { body: manifest, status: 200 }
+      : { body: { error: 'Version not found' }, status: 404 }
+  })
+)
+
+/**
+ * GET /vault/lineage/:version
+ *
+ * Tell which ETag a version has or had on this server, also once its content is no
+ * longer kept. A device whose version had another ETag here knows that the server
+ * was restored from a backup, and that it may have bookmarks the server lost.
+ *
+ * Response 200:
+ *   { "version": 12, "etag": "L5z7w8...base64url" }
+ *   { "version": 12, "etag": null }   no record: never reached, or replaced before
+ *                                     the server kept records
+ */
+vault.get(`/lineage/${VERSION}`, requireAuth, (c) =>
+  respond(c, async (userId) => {
+    const version = Number(c.req.param('version'))
+    return {
+      body: { version, etag: await getVersionEtag(userId, version) },
+      status: 200
+    }
+  })
 )
 
 export default vault

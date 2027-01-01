@@ -6,6 +6,8 @@ import {
   bookmarkTags,
   deletedAccounts,
   devicePins,
+  manifestHistory,
+  manifestLineage,
   manifests,
   type NewSession,
   type NewUser,
@@ -235,7 +237,14 @@ export function deleteUserAccount(
         .select({ vaultId: vaults.vaultId })
         .from(vaults)
         .where(eq(vaults.userId, userId))
-      for (const table of [bookmarkTags, bookmarks, tags, manifests]) {
+      for (const table of [
+        bookmarkTags,
+        bookmarks,
+        tags,
+        manifestHistory,
+        manifestLineage,
+        manifests
+      ]) {
         tx.delete(table).where(inArray(table.vaultId, vaultIds)).run()
       }
       tx.delete(vaults).where(eq(vaults.userId, userId)).run()

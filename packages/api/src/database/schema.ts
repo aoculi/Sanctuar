@@ -150,6 +150,54 @@ export const manifests = sqliteTable(
   ]
 )
 
+// MANIFEST HISTORY
+// Manifests that were replaced, encrypted like the current one. Which ones are
+// kept, and for how long: libs/history-retention.ts. Nothing but that and the
+// deletion of the account may remove a row, and no route offers it.
+export const manifestHistory = sqliteTable(
+  'manifest_history',
+  {
+    vaultId: text('vault_id')
+      .notNull()
+      .references(() => vaults.vaultId, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+
+    etag: text('etag').notNull(),
+    size: integer('size').notNull(),
+    createdAt: integer('created_at').notNull(), // when it was saved
+    replacedAt: integer('replaced_at').notNull(), // when the next one was
+
+    // Last, so that listing versions does not read through them
+    nonce: blob('nonce', { mode: 'buffer' }).notNull(),
+    ciphertext: blob('ciphertext', { mode: 'buffer' }).notNull()
+  },
+  (table) => [primaryKey({ columns: [table.vaultId, table.version] })]
+)
+
+// MANIFEST LINEAGE
+// A short record of every manifest that was replaced, which stays after its
+// content is gone. It tells a device whether this server ever had the version the
+// device has (it did not, if it was restored from a backup), and the server
+// whether it is being sent an old manifest again.
+export const manifestLineage = sqliteTable(
+  'manifest_lineage',
+  {
+    vaultId: text('vault_id')
+      .notNull()
+      .references(() => vaults.vaultId, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    etag: text('etag').notNull(),
+    fingerprint: blob('fingerprint', { mode: 'buffer' }).notNull() // libs/etag.ts
+  },
+  (table) => [
+    primaryKey({ columns: [table.vaultId, table.version] }),
+    index('idx_manifest_lineage_fingerprint').on(
+      table.vaultId,
+      table.fingerprint
+    )
+  ]
+)
+
 export const bookmarks = sqliteTable('bookmarks', {
   itemId: text('item_id').primaryKey(),
   vaultId: text('vault_id')

@@ -21,6 +21,7 @@
  *   a new `order`, `updated_at` or `picture` (the icon, which the extension sets
  *   by itself), and a bookmark losing its tag or collection because that tag or
  *   collection was deleted.
+ * - Moved on one side, while the other deleted the collection it was in: moved.
  *
  * Links are then repaired: bookmarks lose the tags and collections the merge
  * deleted, and a collection whose parent is gone moves to the top level.
@@ -70,9 +71,6 @@ const toSide = (manifest: ManifestV1): Side => ({
 
 const missingFrom = <T>(before: Map<string, T>, after: Map<string, T>) =>
   new Set([...before.keys()].filter((id) => !after.has(id)))
-
-const keep = (ids: Set<string>, kept: Map<string, unknown>) =>
-  new Set([...ids].filter((id) => kept.has(id)))
 
 /** Forms write '' or false where older entries have no value at all */
 const isEmpty = (value: unknown) =>
@@ -317,26 +315,21 @@ export function threeWayMerge(input: ThreeWayMergeInput): ConflictResolution {
     remote: deletedOn(sides.remote)
   }
 
-  // When a tag or collection survives the side that deleted it, its bookmarks
-  // must not stay unlinked from it
-  const relinked = (name: 'local' | 'remote') => {
-    const survivors = {
-      tags: keep(deleted[name].tags, tags),
-      collections: keep(deleted[name].collections, collections)
-    }
-    return new Map(
+  // Losing a tag or collection that was deleted is not a change to the bookmark:
+  // it must not beat a move to another collection, and must not last if the tag or
+  // collection survives. What does not survive is unlinked again below.
+  const relinked = (name: 'local' | 'remote') =>
+    new Map(
       [...sides[name].items].map(([id, item]) => [
         id,
-        undoUnlink(item, base.items.get(id), survivors)
+        undoUnlink(item, base.items.get(id), deleted[name])
       ])
     )
-  }
   const items = mergeList(
     base.items,
     relinked('local'),
     relinked('remote'),
-    (before, after, side) =>
-      isEdited(before, undoUnlink(after, before, deleted[side])),
+    isEdited,
     conflictIn('item')
   )
 

@@ -3,7 +3,10 @@ import { useCallback } from 'react'
 
 import {
   fetchVault,
+  fetchVaultHistory,
   fetchVaultManifest,
+  fetchVaultVersion,
+  fetchVersionEtag,
   putVaultManifest,
   VaultManifestResponse,
   VaultResponse
@@ -15,6 +18,7 @@ import {
   type SaveManifestInput,
   type SaveManifestResult
 } from '@/lib/manifest'
+import type { HistoryApi } from '@/lib/vaultHistory'
 
 const QUERY_KEYS = {
   vault: () => ['vault'] as const,
@@ -22,9 +26,12 @@ const QUERY_KEYS = {
   manifestSave: () => ['vault', 'manifest', 'save'] as const
 }
 
-const manifestApi = {
+export const manifestApi: HistoryApi = {
   save: putVaultManifest,
-  fetch: () => fetchVaultManifest()
+  fetch: () => fetchVaultManifest(),
+  fetchVersionEtag,
+  fetchHistory: fetchVaultHistory,
+  fetchVersion: fetchVaultVersion
 }
 
 export function useQueryVault() {

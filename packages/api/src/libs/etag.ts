@@ -1,4 +1,5 @@
 // ETag computation utilities using SHA-256
+import { createHash } from 'node:crypto'
 import { sha256 } from '@noble/hashes/sha2.js'
 
 /**
@@ -32,4 +33,12 @@ export function computeEtag(
     .replace(/\+/g, '-')
     .replace(/\//g, '_')
     .replace(/=+$/, '')
+}
+
+/**
+ * Hash of an encrypted manifest alone. Unlike its ETag, it is the same whatever
+ * version it is saved as.
+ */
+export function computeFingerprint(nonce: Buffer, ciphertext: Buffer): Buffer {
+  return createHash('sha256').update(nonce).update(ciphertext).digest()
 }

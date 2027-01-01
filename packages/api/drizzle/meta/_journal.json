@@ -57,6 +57,13 @@
       "when": 1798831347438,
       "tag": "0007_active_sessions",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798844182092,
+      "tag": "0008_vault_history",
+      "breakpoints": true
     }
   ]
 }
