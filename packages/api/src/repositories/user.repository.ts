@@ -1,5 +1,5 @@
 // User repository - handles all database operations for users
-import { eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '../database/db'
 import { NewUser, users } from '../database/schema'
 
@@ -61,28 +61,29 @@ export async function createUser(userData: NewUser) {
 }
 
 /**
- * Update user's wrapped master key (WMK)
+ * Set the user's wrapped master key (WMK), only if none is stored yet.
+ * Checked in the UPDATE itself so that two concurrent first uploads cannot
+ * both succeed.
  * @param userId - The user ID to update
  * @param wmkData - WMK nonce and ciphertext
- * @returns The updated user record
+ * @returns True if the key was stored, false if the user already had one
  */
-export async function updateUserWmk(
+export async function setInitialUserWmk(
   userId: string,
   wmkData: {
     wmkNonce: Buffer
     wmkCiphertext: Buffer
     wmkLabel?: string
   }
-) {
-  const now = Date.now()
-
-  await db
+): Promise<boolean> {
+  const updated = await db
     .update(users)
     .set({
       ...wmkData,
-      updatedAt: now
+      updatedAt: Date.now()
     })
-    .where(eq(users.userId, userId))
+    .where(and(eq(users.userId, userId), isNull(users.wmkCiphertext)))
+    .returning({ userId: users.userId })
 
-  return findUserById(userId)
+  return updated.length > 0
 }

@@ -3,6 +3,7 @@
 export const ERROR_MESSAGES = {
   INVALID_CREDENTIALS: 'Invalid credentials',
   LOGIN_EXISTS: 'Login already exists',
+  WMK_EXISTS: 'Wrapped master key already set',
   INTERNAL_SERVER_ERROR: 'Internal server error',
   INVALID_SESSION: 'Invalid session',
   SESSION_REVOKED: 'Session has been revoked',
