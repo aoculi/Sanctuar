@@ -12,9 +12,9 @@ import Text from '@/components/ui/Text'
 
 import type { AuthPhase } from '@/components/hooks/queries/useQueryAuth'
 import type { UseMutationResult } from '@tanstack/react-query'
-import type { LoginResponse, RegisterResponse } from '@/api/auth-api'
+import type { LoginResponse } from '@/api/auth-api'
 import type { ApiError } from '@/lib/api'
-import type { AuthFormData } from '@/components/hooks/useAuthForm'
+import type { SignInInput } from '@/lib/signIn'
 
 import styles from './AuthForm.module.css'
 
@@ -26,7 +26,7 @@ type AuthFormProps = {
   linkText: string
   onLinkClick: () => void
   onSuccess: () => void
-  mutation: UseMutationResult<LoginResponse | RegisterResponse, ApiError, AuthFormData, unknown>
+  mutation: UseMutationResult<LoginResponse, ApiError, SignInInput, unknown>
   phase: AuthPhase
 }
 
@@ -83,6 +83,73 @@ function PasswordStrength({
 }
 
 /**
+ * Asks before sending the password of an account made before login keys.
+ * A dishonest server could ask for any account, so this must stay a choice.
+ */
+function PasswordConsent({
+  isPending,
+  buttonLabel,
+  onAccept,
+  onBack
+}: {
+  isPending: boolean
+  buttonLabel: string
+  onAccept: () => void
+  onBack: () => void
+}) {
+  // Not on the button: pressing Enter twice in the form must not accept
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => ref.current?.focus(), [])
+
+  return (
+    <div
+      ref={ref}
+      tabIndex={-1}
+      role='group'
+      aria-label='Update your account'
+      className={`${styles.component} ${styles.consent}`}
+    >
+      <Text as='h1' size='3'>
+        Update your account
+      </Text>
+
+      <Text as='p' size='2'>
+        Until now, signing in sent your password to the server. Sanctuar can now
+        sign in without it. To switch, it has to send your password one last
+        time.
+      </Text>
+      <Text as='p' size='2' color='light'>
+        Your password and bookmarks stay the same. Your other devices need this
+        version of Sanctuar to sign in again.
+      </Text>
+      <div className={styles.warning}>
+        <TriangleAlert size={14} className={styles.warningIcon} />
+        <span>
+          Did you already update this account, or create it with this version?
+          Then go back: the server should not ask for your password.
+        </span>
+      </div>
+
+      <div className={styles.form}>
+        <Button type='button' onClick={onAccept} disabled={isPending}>
+          {isPending && <Loader2 className={styles.spinner} />}
+          {buttonLabel}
+        </Button>
+        <Button
+          type='button'
+          variant='ghost'
+          color='light'
+          onClick={onBack}
+          disabled={isPending}
+        >
+          Back
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/**
  * Sign-in and registration form. It has no screen around it, so the popup and
  * the library page can both use it.
  */
@@ -98,8 +165,17 @@ export default function AuthForm({
 }: AuthFormProps) {
   const isRegister = mode === 'register'
   const strengthId = useId()
-  const { formData, fieldErrors, disabled, handleSubmit, handleChange, error } =
-    useAuthForm({ mode, onSuccess, mutation })
+  const {
+    formData,
+    fieldErrors,
+    disabled,
+    handleSubmit,
+    handleChange,
+    needsConsent,
+    handleConsent,
+    cancelConsent,
+    error
+  } = useAuthForm({ mode, onSuccess, mutation })
 
   // Disabling the fields during the request drops the focus: after a failure,
   // put it back where the user most likely has something to correct
@@ -110,6 +186,17 @@ export default function AuthForm({
     const field = formRef.current?.elements.namedItem('password')
     if (field instanceof HTMLElement) field.focus()
   }, [error, isPending])
+
+  if (needsConsent) {
+    return (
+      <PasswordConsent
+        isPending={isPending}
+        buttonLabel={getButtonLabel(phase, 'Send password and sign in')}
+        onAccept={handleConsent}
+        onBack={cancelConsent}
+      />
+    )
+  }
 
   return (
     <div className={`${styles.component} ${isRegister ? styles.register : ''}`}>
@@ -139,7 +226,7 @@ export default function AuthForm({
           onChange={handleChange}
           disabled={mutation.isPending}
           error={fieldErrors.login}
-          autoFocus
+          autoFocus={!formData.login}
         >
           <Mail size={16} />
         </Input>
@@ -154,6 +241,8 @@ export default function AuthForm({
           onChange={handleChange}
           disabled={mutation.isPending}
           error={fieldErrors.password}
+          // Back from the consent step, with the login already filled in
+          autoFocus={!!formData.login}
           aria-describedby={isRegister ? strengthId : undefined}
         />
 

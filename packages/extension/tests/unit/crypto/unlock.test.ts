@@ -11,8 +11,16 @@ vi.mock('@/lib/api', async (importOriginal) => ({
 
 import { apiClient, createApiError } from '@/lib/api'
 import { STORAGE_KEYS, getLockStateKey } from '@/lib/constants'
-import { base64ToUint8Array, uint8ArrayToBase64 } from '@/lib/crypto'
-import { unlock, type KeystoreData, type UnlockInput } from '@/lib/unlock'
+import {
+  base64ToUint8Array,
+  deriveKeyFromPassword,
+  uint8ArrayToBase64
+} from '@/lib/crypto'
+import {
+  unlock as unlockWithKey,
+  type KeystoreData,
+  type UnlockInput
+} from '@/lib/unlock'
 
 import {
   getChromeStorageSnapshot,
@@ -24,7 +32,18 @@ import { TEST_USER_ID } from '../../helpers/fixtures'
 // Unlike the shared fixtures, not the user id: a mix-up of both must fail
 const VAULT_ID = 'v_test_vault'
 
-const input: UnlockInput = {
+type PasswordInput = Omit<UnlockInput, 'uek'> & { password: string }
+
+const unlock = async ({ password, ...rest }: PasswordInput) =>
+  unlockWithKey({
+    ...rest,
+    uek: await deriveKeyFromPassword(
+      password,
+      base64ToUint8Array(rest.kdf.salt)
+    )
+  })
+
+const input: PasswordInput = {
   password: 'correct horse',
   userId: TEST_USER_ID,
   vaultId: VAULT_ID,

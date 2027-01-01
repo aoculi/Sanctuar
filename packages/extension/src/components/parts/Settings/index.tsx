@@ -498,9 +498,9 @@ export default function Settings() {
                       <TriangleAlert size={16} className={styles.testIcon} />
                       <Text size='2'>
                         This connection is not encrypted. Anyone on the network
-                        between you and this server can read your password when
-                        you log in, and then your bookmarks. Use https://
-                        instead.
+                        between you and this server can take over your account,
+                        change or delete your data, and try to guess your
+                        password. Use https:// instead.
                       </Text>
                     </div>
                   )}

@@ -74,6 +74,7 @@ ZIP outputs can be loaded directly into browsers for testing or side-loading.
 ## Security
 
 - **KDF**: Argon2id (512 MiB, 3 iterations) derives the User Encryption Key
+- **Sign-in**: the server gets a login key derived from the UEK, never the password. Accounts from older versions send their password one last time to switch, after a confirmation, and not over plain HTTP to another machine. Protocol: `packages/api/README.md`, "Login keys"
 - **Master key**: Generated client-side, wrapped with UEK; only ciphertext/nonces sent to API
 - **Session handling**: JWT refresh with background scripts (`entrypoints/lib/background/`)
 

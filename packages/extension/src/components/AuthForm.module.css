@@ -10,6 +10,15 @@
   gap: 16px;
 }
 
+.consent {
+  gap: 16px;
+}
+
+/* Only focused by code, to have the text read out */
+.consent:focus {
+  outline: none;
+}
+
 .form {
   display: flex;
   flex-direction: column;

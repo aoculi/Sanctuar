@@ -50,6 +50,22 @@ export function deriveSubKeys(
 }
 
 /**
+ * Derive the login key, which proves the password to the server without
+ * sending it. It cannot open anything, and the UEK cannot be found from it.
+ * The server must get the same bytes: packages/api/tests/libs/login-key.test.ts
+ * and tests/unit/crypto/login-key.test.ts share a test vector.
+ * @param uek - Key derived from the password (32 bytes)
+ * @returns Login key (32 bytes), base64
+ */
+export function deriveLoginKey(uek: Uint8Array): string {
+  const info = new TextEncoder().encode(KEY_DERIVATION.auth_info)
+  const key = hkdf(sha256, uek, undefined, info, HKDF.keyLen)
+  const loginKey = uint8ArrayToBase64(key)
+  zeroize(key)
+  return loginKey
+}
+
+/**
  * Encrypt data using XChaCha20-Poly1305
  * @param plaintext - Data to encrypt
  * @param key - Encryption key (32 bytes)

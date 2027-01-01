@@ -7,7 +7,7 @@ Inspired by Proton’s privacy-first approach (especially Proton Pass).
 ## What you get
 
 - 🔐 Encryption on your device with client-side key derivation (Argon2id + XChaCha20-Poly1305)
-- 🛡️ Encrypted storage: the database holds your bookmarks only as ciphertext, and your password only as an Argon2id hash. The password itself is sent to the server when you register and log in, so this is not zero-knowledge: use a server you trust
+- 🛡️ Encrypted storage: the database holds your bookmarks only as ciphertext. Your password stays on your device: the server gets a login key derived from it. Accounts made with an older version send the password one last time to switch, after asking you. The server can still try to guess a weak password, so pick a strong one
 - 🧩 Two components: browser extension UI (`packages/extension`) and local API (`packages/api`)
 - 🗄️ SQLite via Drizzle ORM with optimistic concurrency (ETags/If-Match) for manifests and items
 - ⚡ Local-only by default (`127.0.0.1:3500`), rate-limited auth, and JWT session revocation
@@ -73,7 +73,7 @@ See `packages/extension/README.md` for production builds and ZIP packaging comma
 - Register a new account (provides KDF params and wraps your master key), then log in.
 - Add bookmarks/tags in the extension; the vault manifest is stored as encrypted blobs in SQLite with concurrency protection via ETags.
 
-Want to poke the API directly? Example (register):
+Want to poke the API directly? Example (register with a password, as older extensions do; the extension switches such an account to a login key at its next sign-in):
 
 ```bash
 curl -X POST http://127.0.0.1:3500/auth/register \
@@ -84,7 +84,7 @@ curl -X POST http://127.0.0.1:3500/auth/register \
 ## Security at a glance
 
 - **Client-side encryption**: Argon2id KDF (512 MiB, 3 iterations) + XChaCha20-Poly1305 + HKDF-SHA-256; master key is wrapped with the derived UEK
-- **Server storage** (`packages/api/src/database/schema.ts`): Argon2id password hashes, KDF/HKDF salts, wrapped master key blob, encrypted manifest/items, and metadata—no plaintext
+- **Server storage** (`packages/api/src/database/schema.ts`): login key hashes (Argon2id password hashes for accounts not switched yet), KDF/HKDF salts, wrapped master key blob, encrypted manifest/items, and metadata—no plaintext
 - **Authentication**: JWT sessions (HS256, 1h default) checked against a sessions table; tokens require non-revoked, non-expired sessions (`auth.middleware.ts`)
 - **Rate limiting**: auth endpoints limited to 5 attempts/min per IP and per login; refresh limited to 30 per 5 minutes (`rate-limit.middleware.ts`)
 - **Network**: binds to `127.0.0.1` by default; set `HOST`/`PORT` in `packages/api/.env` to change

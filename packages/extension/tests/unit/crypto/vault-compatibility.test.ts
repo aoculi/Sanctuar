@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
+import { base64ToUint8Array, deriveKeyFromPassword } from '@/lib/crypto'
 import { decryptManifest } from '@/lib/manifest'
 import { unlock, unlockWithPin } from '@/lib/unlock'
 
@@ -28,9 +29,12 @@ const openGoldenManifest = () =>
     ciphertext: GOLDEN.manifestCiphertext
   })
 
-function unlockGolden(hkdfSalt: string | null) {
+async function unlockGolden(hkdfSalt: string | null) {
   return unlock({
-    password: GOLDEN.password,
+    uek: await deriveKeyFromPassword(
+      GOLDEN.password,
+      base64ToUint8Array(GOLDEN.kdfSalt)
+    ),
     userId: GOLDEN.userId,
     vaultId: GOLDEN.vaultId,
     wrappedMk: GOLDEN.wrappedMk,

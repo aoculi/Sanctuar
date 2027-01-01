@@ -96,7 +96,9 @@ export function constructAadManifest(userId: string, vaultId: string): string {
 
 export const KEY_DERIVATION = {
   kek_info: 'VAULT/KEK v1',
-  mak_info: 'VAULT/MAK v1'
+  mak_info: 'VAULT/MAK v1',
+  /** Changing it locks every account with a login key out */
+  auth_info: 'VAULT/AUTH v1'
 }
 
 // Storage keys for chrome.storage.local
@@ -114,6 +116,11 @@ export const STORAGE_KEYS = {
 
 export function getPinStoreKey(userId: string): string {
   return `pin_store:${userId}`
+}
+
+/** See lib/loginKeyAccounts. `id` does not contain the login */
+export function getLoginKeyAccountKey(id: string): string {
+  return `login_key_account:${id}`
 }
 
 export function getLockStateKey(userId: string): string {
