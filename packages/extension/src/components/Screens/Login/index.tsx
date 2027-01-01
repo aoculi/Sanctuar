@@ -1,25 +1,45 @@
+import { useCallback } from 'react'
+
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
+import { useKeptCopy } from '@/components/hooks/useKeptCopy'
 
 import AuthForm from '@/components/AuthForm'
 import AuthScreen from '@/components/AuthScreen'
+import KeptCopy from '@/components/parts/KeptCopy'
 
 export default function Login() {
   const { login, phase } = useQueryAuth()
   const { navigate } = useNavigation()
+  const keptCopy = useKeptCopy(login)
+  const handleOpened = useCallback(() => navigate('/bookmark'), [navigate])
 
   return (
     <AuthScreen>
-      <AuthForm
-        mode='login'
-        title='Sign In'
-        defaultButtonLabel='Unlock Vault'
-        linkText='Not registered? Create an account'
-        onLinkClick={() => navigate('/register')}
-        onSuccess={() => navigate('/bookmark')}
-        mutation={login}
-        phase={phase}
-      />
+      {keptCopy.isShown ? (
+        <KeptCopy
+          refusal={keptCopy.refusal}
+          onOpened={handleOpened}
+          onSignIn={keptCopy.showSignIn}
+        />
+      ) : (
+        <AuthForm
+          mode='login'
+          title='Sign In'
+          defaultButtonLabel='Unlock Vault'
+          linkText={
+            keptCopy.exists
+              ? 'Back to the copy on this device'
+              : 'Not registered? Create an account'
+          }
+          onLinkClick={
+            keptCopy.exists ? keptCopy.showCopy : () => navigate('/register')
+          }
+          onSuccess={handleOpened}
+          mutation={login}
+          phase={phase}
+        />
+      )}
     </AuthScreen>
   )
 }

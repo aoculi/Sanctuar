@@ -5,7 +5,8 @@ import { fetchLogout, type LoginResponse } from '@/api/auth-api'
 import {
   fetchVault,
   fetchVaultManifest,
-  putVaultManifest
+  putVaultManifest,
+  type VaultManifestResponse
 } from '@/api/vault-api'
 import {
   useAuthSession,
@@ -20,6 +21,7 @@ import { useNavigation } from '@/components/hooks/providers/useNavigationProvide
 import { ApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { deriveLoginKey, zeroize } from '@/lib/crypto'
+import { openNewerCopy, protectLocalCopy } from '@/lib/localCopy'
 import {
   createEmptyManifest,
   decryptManifest,
@@ -34,7 +36,7 @@ import {
   type SignInResult
 } from '@/lib/signIn'
 import { renewPin } from '@/lib/pin'
-import { getStorageItem } from '@/lib/storage'
+import { clearStorageItem, getStorageItem } from '@/lib/storage'
 import { unlock, type KeystoreData } from '@/lib/unlock'
 
 export const QUERY_KEYS = {
@@ -62,29 +64,42 @@ export const useQueryAuth = () => {
     credentials: Credentials,
     { loginData, uek, needsSwitch }: SignInResult
   ) => {
+    const { token } = loginData
     try {
-      // Set session immediately after login
+      // Phase 2: Fetch manifest. Nothing is stored before it is certain that this
+      // does not replace the last copy of a vault
+      setPhase('fetching')
+      let encryptedManifest: VaultManifestResponse | null = null
+      let hasNoManifest = false
+      try {
+        encryptedManifest = await fetchVaultManifest(token).catch(() => null)
+
+        // If no manifest exists, create vault and try again
+        if (!encryptedManifest) {
+          await fetchVault(token)
+          encryptedManifest = await fetchVaultManifest(token).catch((error) => {
+            hasNoManifest = (error as ApiError)?.status === 404
+            return null
+          })
+        }
+        await protectLocalCopy({ loginData, uek, encryptedManifest })
+      } catch (error) {
+        fetchLogout(token).catch(() => {})
+        throw error
+      }
+
       const previous = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+      // Another account: if this sign-in is interrupted, its copy must not be
+      // taken for one of the new account
+      if (previous?.userId && previous.userId !== loginData.user_id) {
+        await clearStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST)
+      }
       await setSession(loginData)
 
       // Signing in again after a browser restart, without a PIN: the session
       // from before is no longer used
       if (previous?.token && previous.token !== loginData.token) {
         fetchLogout(previous.token).catch(() => {})
-      }
-
-      // Phase 2: Fetch manifest
-      setPhase('fetching')
-      let encryptedManifest = await fetchVaultManifest().catch(() => null)
-
-      // If no manifest exists, create vault and try again
-      let hasNoManifest = false
-      if (!encryptedManifest) {
-        await fetchVault()
-        encryptedManifest = await fetchVaultManifest().catch((error) => {
-          hasNoManifest = (error as ApiError)?.status === 404
-          return null
-        })
       }
 
       // Phase 3: Unlock vault
@@ -108,8 +123,11 @@ export const useQueryAuth = () => {
       // lack one because their registration was interrupted. The server refuses
       // this first version if it has a manifest after all.
       setPhase('decrypting')
-      let manifestData: StoredManifestData | null = null
-      if (encryptedManifest) {
+      const newerCopy = await openNewerCopy(encryptedManifest)
+      let manifestData: StoredManifestData | null = newerCopy
+      if (newerCopy) {
+        // Already stored, and ahead of the server
+      } else if (encryptedManifest) {
         manifestData = {
           manifest: await decryptManifest(encryptedManifest),
           etag: encryptedManifest.etag,
@@ -128,7 +146,7 @@ export const useQueryAuth = () => {
         }
       }
       if (manifestData) {
-        await saveManifestData(manifestData)
+        if (!newerCopy) await saveManifestData(manifestData)
         setManifestFromLogin(manifestData)
       }
 
@@ -168,6 +186,8 @@ export const useQueryAuth = () => {
     },
     mutationFn: async (variables) => {
       setPhase('authenticating')
+      // Before the account exists
+      await protectLocalCopy()
       const result = await registerAccount(variables)
       await openVault(variables, result)
       return result.loginData

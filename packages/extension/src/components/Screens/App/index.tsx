@@ -31,7 +31,7 @@ import BookmarksView from '@/components/parts/BookmarksView'
 import Help from '@/components/parts/Help'
 import HiddenToggle from '@/components/parts/HiddenToggle'
 import LockMessage from '@/components/parts/LockMessage'
-import { VaultSizeNotice } from '@/components/parts/Notices'
+import { UnknownSessionNotice, VaultSizeNotice } from '@/components/parts/Notices'
 import Settings from '@/components/parts/Settings'
 import SmartHeader from '@/components/parts/SmartHeader'
 import Tags from '@/components/parts/Tags'
@@ -56,12 +56,13 @@ function getInitialTags(selectedTag: string | null): string[] {
   return []
 }
 
-/** Sign in, register or PIN unlock (see useQueryAuth and useQueryPin) */
+/** Sign in, register, PIN unlock or opening the local copy (see hooks/queries) */
 function isUnlockMutation(mutation: { options: { mutationKey?: unknown } }) {
   const key = mutation.options.mutationKey
   return (
     Array.isArray(key) &&
     (key[0] === 'pin' ||
+      key[0] === 'local-copy' ||
       (key[0] === 'auth' && (key[1] === 'login' || key[1] === 'register')))
   )
 }
@@ -188,6 +189,7 @@ function AppContent() {
             <ThemeToggle />
           </div>
         </div>
+        <UnknownSessionNotice where='library' />
         <VaultSizeNotice />
         <div className={styles.content}>
           <div className={styles.container}>

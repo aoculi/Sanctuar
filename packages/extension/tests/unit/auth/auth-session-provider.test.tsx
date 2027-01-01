@@ -135,13 +135,26 @@ describe('AuthSessionProvider', () => {
       expect(Object.keys(getChromeStorageSnapshot())).toEqual([pinKey])
     })
 
-    it('a session rejected by the server takes the key and manifest with it', async () => {
-      seedUnlocked(makeSession({ expiresAt: Date.now() - 1000 }))
-      await chrome.storage.local.remove(pinKey)
-      vi.mocked(fetchRefreshToken).mockRejectedValue({ status: 401 })
+    it.each([true, false])(
+      'a session refused without a reason leaves everything (PIN: %s)',
+      async (hasPin) => {
+        seedUnlocked(makeSession({ expiresAt: Date.now() - 1000 }))
+        if (!hasPin) await chrome.storage.local.remove(pinKey)
+        const before = getChromeStorageSnapshot()
+        vi.mocked(fetchRefreshToken).mockRejectedValue({ status: 401 })
 
+        await renderLoaded()
+
+        expect(screen.getByTestId('authenticated')).toHaveTextContent('true')
+        expect(getChromeStorageSnapshot()).toEqual(before)
+      }
+    )
+
+    it('a session unknown to the server with nothing to keep is a logout', async () => {
+      seedChromeStorage({
+        [STORAGE_KEYS.SESSION]: makeSession({ unknownToServer: true })
+      })
       await renderLoaded()
-
       expect(screen.getByTestId('authenticated')).toHaveTextContent('false')
       expect(getChromeStorageSnapshot()).toEqual({})
     })

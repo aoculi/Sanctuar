@@ -9,7 +9,6 @@ import { fetchRefreshToken } from '@/api/auth-api'
 import { fetchVaultManifest } from '@/api/vault-api'
 import {
   useManifest,
-  loadEncryptedManifestData,
   saveManifestData
 } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
@@ -20,9 +19,10 @@ import {
 import { type ApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { getLockState } from '@/lib/lockState'
+import { openNewerCopy } from '@/lib/localCopy'
 import { decryptManifest } from '@/lib/manifest'
 import { storeRefreshedToken } from '@/lib/sessionBootstrap'
-import { getSessionEnd } from '@/lib/sessionEnd'
+import { getSessionEnd, isUnexplainedRefusal } from '@/lib/sessionEnd'
 import { getStorageItem, type LockState } from '@/lib/storage'
 import { unlockWithPin } from '@/lib/unlock'
 import { lockVault } from '@/lib/vaultLock'
@@ -49,8 +49,9 @@ async function refreshExpiredToken(): Promise<void> {
   try {
     await storeRefreshedToken(session.token, await fetchRefreshToken())
   } catch (error) {
-    if ((error as ApiError)?.status === 401) throw error
-    // Offline: the unlock itself tells whether it can do without the server
+    if (getSessionEnd(error)) throw error
+    // Offline, or the server does not know the session: the unlock itself tells
+    // whether it can do without the server
     console.warn('Token refresh failed in PIN unlock, continuing:', error)
   }
 }
@@ -58,7 +59,7 @@ async function refreshExpiredToken(): Promise<void> {
 export const useQueryPin = () => {
   const { setManifestFromLogin } = useManifest()
   const { setFlash, navigate } = useNavigation()
-  const { session, clearSession } = useAuthSession()
+  const { session } = useAuthSession()
   const [phase, setPhase] = useState<PinPhase>('idle')
   const [lockState, setLockState] = useState<LockState | null>(null)
 
@@ -83,24 +84,32 @@ export const useQueryPin = () => {
       // Phase 3: Fetch and decrypt manifest from server
       setPhase('loading')
       try {
-        const vaultManifestResponse = await fetchVaultManifest().catch(
-          async (error: ApiError) => {
-            // Offline or API unreachable: use the encrypted manifest on disk
-            const cached =
-              error?.status === -1 ? await loadEncryptedManifestData() : null
-            if (cached) return cached
-            throw error
+        let refusal: unknown
+        const fromServer = await fetchVaultManifest().catch(
+          (error: ApiError) => {
+            // Offline, or the server does not know the session or has lost the
+            // manifest: use the encrypted one on disk
+            const canUseCopy =
+              error?.status === -1 ||
+              error?.status === 404 ||
+              isUnexplainedRefusal(error)
+            if (!canUseCopy) throw error
+            refusal = error
+            return null
           }
         )
-        const decryptedManifest = await decryptManifest(vaultManifestResponse)
-
-        // Save to storage and set in provider
-        const manifestData = {
-          manifest: decryptedManifest,
-          etag: vaultManifestResponse.etag,
-          serverVersion: vaultManifestResponse.version
+        // Not stored again: a failed write would delete it, and it may be the
+        // last one
+        let manifestData = await openNewerCopy(fromServer)
+        if (!manifestData) {
+          if (!fromServer) throw refusal
+          manifestData = {
+            manifest: await decryptManifest(fromServer),
+            etag: fromServer.etag,
+            serverVersion: fromServer.version
+          }
+          await saveManifestData(manifestData)
         }
-        await saveManifestData(manifestData)
         setManifestFromLogin(manifestData)
       } catch (error) {
         // Re-lock the vault so the extension doesn't end up in an inconsistent
@@ -118,16 +127,9 @@ export const useQueryPin = () => {
       const state = await getLockState(userId)
       setLockState(state)
 
-      // If the session expired, clear it and redirect to login
-      if ((error as ApiError & Error).status === 401) {
-        // If the session is over, the API client has already signed this device
-        // out, and the sign-in form says why
-        if (!getSessionEnd(error)) {
-          await clearSession('hard')
-          setFlash('Your session has expired. Please login again.')
-        }
-        navigate('/login')
-      }
+      // The session is over: the API client has already signed this device out,
+      // and the sign-in form says why
+      if (getSessionEnd(error)) navigate('/login')
     },
     onSuccess: () => {
       setPhase('idle')

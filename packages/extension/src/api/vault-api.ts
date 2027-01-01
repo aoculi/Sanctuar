@@ -1,5 +1,9 @@
 import { apiClient } from '@/lib/api'
 
+/** With the token of a sign-in that is not stored yet, or of the stored session */
+const withToken = (token?: string) =>
+  token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+
 export type VaultResponse = {
   vault_id: string
   version: number
@@ -8,8 +12,8 @@ export type VaultResponse = {
   updated_at: number
 }
 
-export const fetchVault = () =>
-  apiClient<VaultResponse>('/vault').then((r) => r.data)
+export const fetchVault = (token?: string) =>
+  apiClient<VaultResponse>('/vault', withToken(token)).then((r) => r.data)
 
 export type VaultManifestResponse = {
   vault_id: string
@@ -21,8 +25,10 @@ export type VaultManifestResponse = {
   updated_at: number
 }
 
-export const fetchVaultManifest = () =>
-  apiClient<VaultManifestResponse>('/vault/manifest').then((r) => r.data)
+export const fetchVaultManifest = (token?: string) =>
+  apiClient<VaultManifestResponse>('/vault/manifest', withToken(token)).then(
+    (r) => r.data
+  )
 
 export type VaultManifestUpdateResponse = {
   vault_id: string

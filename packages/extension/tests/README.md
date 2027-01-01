@@ -28,6 +28,7 @@ pnpm test:auth            # API + extension auth-related tests
 | `unit/auth/sign-in-screen.test.tsx` | Same through the real sign-in and registration screens |
 | `unit/auth/change-password.test.tsx` | Password change through the dialog: same vault, lost answers, stale sessions |
 | `unit/auth/session-end.test.ts` | What a device erases, and keeps, when the server refuses its session |
+| `unit/auth/unknown-session.test.tsx` | A server that does not know the session: the copy stays, opens, exports, and no sign-in replaces it |
 | `unit/auth/account-security.test.tsx` | Settings > Security in the real page: account deletion, active sessions |
 | `unit/auth/pin-screen-logout.test.tsx` | PIN screen logout: server revocation, offline |
 | `unit/unlock/pin-unlock-offline.test.tsx` | Offline PIN unlock from the encrypted manifest, expired tokens |

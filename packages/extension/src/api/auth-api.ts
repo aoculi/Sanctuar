@@ -28,7 +28,8 @@ export type PreloginResponse = {
 export const fetchPrelogin = (login: string) =>
   apiClient<PreloginResponse>('/auth/prelogin', {
     method: 'POST',
-    body: { login }
+    body: { login },
+    anonymous: true
   }).then((r) => r.data)
 
 export type RegisterResponse = {
@@ -47,7 +48,8 @@ export type RegisterInput = {
 export const fetchRegister = (input: RegisterInput) =>
   apiClient<RegisterResponse>('/auth/register', {
     method: 'POST',
-    body: input
+    body: input,
+    anonymous: true
   }).then((r) => r.data)
 
 export type LoginInput = { login: string } & (
@@ -68,7 +70,8 @@ export type LoginResponse = {
 export const fetchLogin = (input: LoginInput) =>
   apiClient<LoginResponse>('/auth/login', {
     method: 'POST',
-    body: input
+    body: input,
+    anonymous: true
   }).then((r) => r.data)
 
 export type UpgradeInput = {

@@ -24,7 +24,7 @@ const QUERY_KEYS = {
 
 const manifestApi = {
   save: putVaultManifest,
-  fetch: fetchVaultManifest
+  fetch: () => fetchVaultManifest()
 }
 
 export function useQueryVault() {
@@ -33,14 +33,14 @@ export function useQueryVault() {
 
   const getVault = useQuery<VaultResponse, ApiError>({
     queryKey: QUERY_KEYS.vault(),
-    queryFn: fetchVault,
+    queryFn: () => fetchVault(),
     enabled: false,
     staleTime: 0
   })
 
   const getManifest = useQuery<VaultManifestResponse, ApiError>({
     queryKey: QUERY_KEYS.manifest(),
-    queryFn: fetchVaultManifest,
+    queryFn: () => fetchVaultManifest(),
     enabled: false,
     staleTime: 0,
     retry: false
@@ -49,7 +49,7 @@ export function useQueryVault() {
   const prefetchVaultManifest = async () => {
     await queryClient.prefetchQuery({
       queryKey: QUERY_KEYS.manifest(),
-      queryFn: fetchVaultManifest
+      queryFn: () => fetchVaultManifest()
     })
 
     const exist = queryClient.getQueryData(QUERY_KEYS.manifest())
@@ -57,12 +57,12 @@ export function useQueryVault() {
     if (!exist) {
       await queryClient.prefetchQuery({
         queryKey: QUERY_KEYS.vault(),
-        queryFn: fetchVault
+        queryFn: () => fetchVault()
       })
 
       await queryClient.prefetchQuery({
         queryKey: QUERY_KEYS.manifest(),
-        queryFn: fetchVaultManifest
+        queryFn: () => fetchVaultManifest()
       })
 
       return true

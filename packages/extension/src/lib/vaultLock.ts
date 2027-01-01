@@ -8,7 +8,14 @@ import {
   getSettingsKey,
   STORAGE_KEYS
 } from '@/lib/constants'
-import { clearStorageItem, clearStorageItems } from '@/lib/storage'
+import {
+  clearStorageItem,
+  clearStorageItems,
+  getStorageItem,
+  getUserLockState,
+  type PinStoreData
+} from '@/lib/storage'
+import type { HeldShare } from '@/lib/pin'
 
 /**
  * Lock: drop the vault key. The session and the encrypted manifest stay, so the
@@ -16,6 +23,27 @@ import { clearStorageItem, clearStorageItems } from '@/lib/storage'
  */
 export function lockVault(): Promise<void> {
   return clearStorageItem(STORAGE_KEYS.KEYSTORE)
+}
+
+/** Is there anything of a vault left on this device, open or not? */
+export async function hasVaultCopy(): Promise<boolean> {
+  return (
+    !!(await getStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST)) ||
+    !!(await getStorageItem(STORAGE_KEYS.KEYSTORE))
+  )
+}
+
+/**
+ * Can this PIN open the vault if the server does not help? Here and not in
+ * lib/pin, to keep the cryptography out of the background script.
+ */
+export async function pinWorksWithoutServer(
+  pinStore: PinStoreData
+): Promise<boolean> {
+  if ((await getUserLockState(pinStore.userId)).isHardLocked) return false
+  if (pinStore.version !== 2) return true
+  const held = await getStorageItem<HeldShare>(STORAGE_KEYS.PIN_SHARE)
+  return held?.pinId === pinStore.pinId
 }
 
 const SESSION_KEYS = [

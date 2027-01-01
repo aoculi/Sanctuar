@@ -1,14 +1,9 @@
 import type { LoginResponse } from '@/api/auth-api'
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
-import type { ApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { getSessionEnd } from '@/lib/sessionEnd'
 import { withSessionLock } from '@/lib/sessionLock'
-import {
-  getStorageItem,
-  setStorageItem,
-  type PinStoreData
-} from '@/lib/storage'
+import { getStorageItem, setStorageItem } from '@/lib/storage'
 
 export type RefreshTokenResult = {
   token: string
@@ -42,7 +37,20 @@ export type SessionBootstrapDeps = {
   now?: number
   minRefreshIntervalMs: number
   fetchRefreshToken: () => Promise<RefreshTokenResult>
-  getPinStore: (userId: string) => Promise<PinStoreData | null>
+}
+
+/**
+ * A 200 may come from something else than the API, such as a proxy. Storing it as
+ * the session would sign this device out, and erase its copy of the vault.
+ */
+function assertRefreshAnswer(answer: RefreshTokenResult): void {
+  if (
+    typeof answer?.token !== 'string' ||
+    !answer.token ||
+    typeof answer.expires_at !== 'number'
+  ) {
+    throw new Error('Not an answer of the API')
+  }
 }
 
 /**
@@ -60,8 +68,11 @@ export async function bootstrapAuthSession(
 
   const timeUntilExpiry = session.expiresAt - now
   const timeSinceCreation = now - session.createdAt
+  // If the server did not know the session last time, asking again must not keep
+  // the page waiting: the provider does it once the page shows
   const shouldRefresh =
-    timeUntilExpiry <= 0 || timeSinceCreation > deps.minRefreshIntervalMs
+    !session.unknownToServer &&
+    (timeUntilExpiry <= 0 || timeSinceCreation > deps.minRefreshIntervalMs)
 
   if (!shouldRefresh) {
     return { kind: 'ready', isAuthenticated: true, session }
@@ -69,6 +80,7 @@ export async function bootstrapAuthSession(
 
   try {
     const refreshResponse = await deps.fetchRefreshToken()
+    assertRefreshAnswer(refreshResponse)
     const updatedSession: AuthSession = {
       ...session,
       token: refreshResponse.token,
@@ -90,16 +102,8 @@ export async function bootstrapAuthSession(
         session: defaultSession
       }
     }
-    const apiError = error as ApiError
-    if (apiError?.status === 401) {
-      const pinStore = session.userId
-        ? await deps.getPinStore(session.userId)
-        : null
-      if (pinStore) {
-        return { kind: 'ready', isAuthenticated: true, session }
-      }
-      return { kind: 'none', isAuthenticated: false, session: defaultSession }
-    }
+    // Offline, or refused without a reason: the copy on this device stays. The
+    // API client has marked the session if the server does not know it.
     return { kind: 'ready', isAuthenticated: true, session }
   }
 }
@@ -108,18 +112,21 @@ export async function bootstrapAuthSession(
  * Store a refreshed token, unless the session changed during the request:
  * a logout in another page must not be undone, nor a new login overwritten.
  * @returns the session now in storage, or null after a logout
+ * @throws if this is not an answer of the API
  */
 export function storeRefreshedToken(
   refreshedFrom: string | null,
   refreshed: RefreshTokenResult
 ): Promise<AuthSession | null> {
   return withSessionLock(async () => {
+    assertRefreshAnswer(refreshed)
     const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
     if (!current?.token) return null
     if (current.token !== refreshedFrom) return current
 
+    const { unknownToServer: _, ...known } = current
     const updated: AuthSession = {
-      ...current,
+      ...known,
       token: refreshed.token,
       expiresAt: refreshed.expires_at
     }

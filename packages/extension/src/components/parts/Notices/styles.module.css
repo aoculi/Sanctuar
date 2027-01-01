@@ -17,3 +17,10 @@
   margin-top: 2px;
   color: var(--secondary);
 }
+
+.actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+  margin-left: auto;
+}

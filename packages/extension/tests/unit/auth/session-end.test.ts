@@ -6,6 +6,7 @@ vi.mock('hash-wasm', async (importOriginal) => {
 })
 
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
+import { fetchLogin } from '@/api/auth-api'
 import { apiClient } from '@/lib/api'
 import {
   getLockStateKey,
@@ -21,6 +22,7 @@ import {
 } from '@/lib/sessionEnd'
 import { setStorageItem } from '@/lib/storage'
 import { unlockWithPin } from '@/lib/unlock'
+import { clearVaultStorage } from '@/lib/vaultLock'
 
 import {
   getChromeStorageSnapshot,
@@ -132,14 +134,81 @@ describe('a request with a session that is over', () => {
   })
 
   it.each([
-    ['gives no reason', { status: 401, body: { error: 'Invalid session' } }],
-    ['gives an unknown reason', { status: 401, body: { code: 'whatever' } }],
     ['is down', { status: 502, body: '<html>' }],
     ['is out of reach', 'offline' as const]
   ])('keeps the vault if the server %s', async (_name, reply) => {
     const before = getChromeStorageSnapshot()
     server.override = () => reply
     await expect(apiClient('/vault')).rejects.toBeTruthy()
+    expect(getChromeStorageSnapshot()).toEqual(before)
+  })
+
+  it.each([
+    ['gives no reason', { error: 'Invalid session' }],
+    ['gives an unknown reason', { code: 'whatever' }]
+  ])(
+    'keeps the vault and marks the session if the server %s',
+    async (_name, body) => {
+      const before = getChromeStorageSnapshot()
+      server.override = () => ({ status: 401, body })
+      await expect(apiClient('/vault')).rejects.toBeTruthy()
+      expect(getChromeStorageSnapshot()).toEqual({
+        ...before,
+        [STORAGE_KEYS.SESSION]: {
+          ...(before[STORAGE_KEYS.SESSION] as AuthSession),
+          unknownToServer: true
+        }
+      })
+
+      // The right database is back
+      server.override = () => undefined
+      await checkSession()
+      expect(getChromeStorageSnapshot()).toMatchObject(before)
+      expect(stored<AuthSession>(STORAGE_KEYS.SESSION)).not.toHaveProperty(
+        'unknownToServer'
+      )
+    }
+  )
+
+  it('does not bring back a session that is logged out during the request', async () => {
+    server.override = () => {
+      void clearVaultStorage()
+      return { status: 401, body: {} }
+    }
+    await expect(apiClient('/vault')).rejects.toBeTruthy()
+    expect(keys()).not.toContain(STORAGE_KEYS.SESSION)
+  })
+
+  it('does not bring back a session that is logged out while marking it', async () => {
+    server.override = () => ({ status: 401, body: {} })
+    const { local } = chrome.storage
+    const set = local.set.bind(local) as (...args: unknown[]) => void
+    vi.spyOn(local, 'set').mockImplementationOnce(((...args: unknown[]) => {
+      void clearVaultStorage().then(() => set(...args))
+    }) as typeof local.set)
+    await expect(apiClient('/vault')).rejects.toBeTruthy()
+    expect(keys()).not.toContain(STORAGE_KEYS.SESSION)
+  })
+
+  it('does not take a page of a proxy for a session that is known', async () => {
+    seedChromeStorage({
+      [STORAGE_KEYS.SESSION]: makeSession({
+        userId,
+        token,
+        unknownToServer: true
+      })
+    })
+    server.override = () => ({ status: 200, body: '<html>' })
+    await checkSession()
+    expect(stored<AuthSession>(STORAGE_KEYS.SESSION).unknownToServer).toBe(true)
+  })
+
+  it('does not blame the session for a wrong password at sign-in', async () => {
+    server.accounts.get('sam')!.password = 'right'
+    const before = getChromeStorageSnapshot()
+    await expect(
+      fetchLogin({ login: 'sam', password: 'wrong' })
+    ).rejects.toMatchObject({ status: 401 })
     expect(getChromeStorageSnapshot()).toEqual(before)
   })
 
@@ -179,6 +248,17 @@ describe('a request with an expired access token', () => {
     expect(server.paths()).toEqual(['/vault', '/auth/refresh', '/vault'])
     expect(stored<AuthSession>(STORAGE_KEYS.SESSION).token).toBe(
       server.sessions[0].token
+    )
+  })
+
+  it('also does so if an older server does not say that it expired', async () => {
+    server.override = (path) =>
+      path === '/vault' && !server.paths().includes('/auth/refresh')
+        ? { status: 401, body: { error: 'Unauthorized' } }
+        : undefined
+    await expect(apiClient('/vault')).resolves.toMatchObject({ status: 200 })
+    expect(stored<AuthSession>(STORAGE_KEYS.SESSION)).not.toHaveProperty(
+      'unknownToServer'
     )
   })
 
