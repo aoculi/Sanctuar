@@ -6,6 +6,7 @@ import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useBookmarkSelection } from '@/components/hooks/useBookmarkSelection'
 import { useLibrarySort } from '@/components/hooks/useLibrarySort'
 import { useTagManageModal } from '@/components/hooks/useTagManageModal'
+import { TRASH_ID } from '@/lib/trash'
 import type { Bookmark } from '@/lib/types'
 import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
@@ -21,6 +22,7 @@ import CollectionHeader from '@/components/parts/CollectionHeader'
 import CollectionTree from '@/components/parts/CollectionTree'
 import PinnedTags from '@/components/parts/Tags/PinnedTags'
 import TagManageModal from '@/components/parts/Tags/TagManageModal'
+import TrashView from '@/components/parts/TrashView'
 import ActionBtn from '@/components/ui/ActionBtn'
 import VisuallyHidden from '@/components/ui/VisuallyHidden'
 
@@ -156,55 +158,65 @@ export default function BookmarksView({
           tabIndex={-1}
           data-bookmarks-main=''
         >
-          <CollectionHeader
-            collectionId={selectedCollectionId}
-            onCollectionDeleted={() => setSelectedCollectionId(null)}
-          />
-          {!!manifest?.items?.length && (
-            <BulkActionBar
-              totalCount={selectableBookmarks.length}
-              selectedIds={selectedIds}
-              onSelectAll={handleSelectAll}
-              onClearSelection={handleClearSelection}
-              sort={sort}
-              onSortChange={setSort}
-            />
-          )}
-          <VisuallyHidden role='status'>
-            {isFiltering &&
-              `${visibleBookmarks.length} bookmark${visibleBookmarks.length === 1 ? '' : 's'} found`}
-          </VisuallyHidden>
-          {visibleBookmarks.length === 0 && (
-            <BookmarksEmptyState
-              isFiltering={isFiltering}
-              collectionId={selectedCollectionId}
-              onAddBookmark={() => setIsAdding(true)}
+          {selectedCollectionId === TRASH_ID ? (
+            <TrashView
+              searchQuery={searchQuery}
+              selectedTags={selectedTags}
               onClearSearch={handleClearSearch}
-              onShowAllCollections={handleShowAllCollections}
             />
+          ) : (
+            <>
+              <CollectionHeader
+                collectionId={selectedCollectionId}
+                onCollectionDeleted={() => setSelectedCollectionId(null)}
+              />
+              {!!manifest?.items?.length && (
+                <BulkActionBar
+                  totalCount={selectableBookmarks.length}
+                  selectedIds={selectedIds}
+                  onSelectAll={handleSelectAll}
+                  onClearSelection={handleClearSelection}
+                  sort={sort}
+                  onSortChange={setSort}
+                />
+              )}
+              <VisuallyHidden role='status'>
+                {isFiltering &&
+                  `${visibleBookmarks.length} bookmark${visibleBookmarks.length === 1 ? '' : 's'} found`}
+              </VisuallyHidden>
+              {visibleBookmarks.length === 0 && (
+                <BookmarksEmptyState
+                  isFiltering={isFiltering}
+                  collectionId={selectedCollectionId}
+                  onAddBookmark={() => setIsAdding(true)}
+                  onClearSearch={handleClearSearch}
+                  onShowAllCollections={handleShowAllCollections}
+                />
+              )}
+              <PinnedList
+                searchQuery={searchQuery}
+                selectedTags={selectedTags}
+                selectedCollectionId={selectedCollectionId}
+                sort={sort}
+                open={pinnedOpen}
+                onOpenChange={setPinnedOpen}
+                onEdit={setEditingBookmark}
+                onAddTags={tagModal.openForBookmark}
+                selectedIds={selectedIds}
+                onToggleSelect={handleToggleSelect}
+              />
+              <BookmarkList
+                searchQuery={searchQuery}
+                selectedTags={selectedTags}
+                selectedCollectionId={selectedCollectionId}
+                sort={sort}
+                onEdit={setEditingBookmark}
+                onAddTags={tagModal.openForBookmark}
+                selectedIds={selectedIds}
+                onToggleSelect={handleToggleSelect}
+              />
+            </>
           )}
-          <PinnedList
-            searchQuery={searchQuery}
-            selectedTags={selectedTags}
-            selectedCollectionId={selectedCollectionId}
-            sort={sort}
-            open={pinnedOpen}
-            onOpenChange={setPinnedOpen}
-            onEdit={setEditingBookmark}
-            onAddTags={tagModal.openForBookmark}
-            selectedIds={selectedIds}
-            onToggleSelect={handleToggleSelect}
-          />
-          <BookmarkList
-            searchQuery={searchQuery}
-            selectedTags={selectedTags}
-            selectedCollectionId={selectedCollectionId}
-            sort={sort}
-            onEdit={setEditingBookmark}
-            onAddTags={tagModal.openForBookmark}
-            selectedIds={selectedIds}
-            onToggleSelect={handleToggleSelect}
-          />
         </div>
       </div>
 
@@ -212,7 +224,9 @@ export default function BookmarksView({
         open={isAdding}
         onClose={() => setIsAdding(false)}
         collectionId={
-          selectedCollectionId && selectedCollectionId !== 'uncategorized'
+          selectedCollectionId &&
+          selectedCollectionId !== 'uncategorized' &&
+          selectedCollectionId !== TRASH_ID
             ? selectedCollectionId
             : undefined
         }

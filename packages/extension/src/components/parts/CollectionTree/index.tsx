@@ -1,4 +1,10 @@
-import { ExternalLink, Inbox, Library, type LucideIcon } from 'lucide-react'
+import {
+  ExternalLink,
+  Inbox,
+  Library,
+  Trash2,
+  type LucideIcon
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
@@ -7,6 +13,7 @@ import { useBookmarkActions } from '@/components/hooks/useBookmarkActions'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
 import { useDragReorder, type DropZone } from '@/components/hooks/useDragReorder'
+import { useTrash } from '@/components/hooks/useTrash'
 import { getDraggedBookmarks, hasDraggedBookmarks } from '@/lib/bookmarkDrag'
 import {
   buildCollectionTree,
@@ -14,6 +21,7 @@ import {
   type CollectionTreeNode
 } from '@/lib/collectionUtils'
 import { openUrlsInTabs } from '@/lib/tabs'
+import { TRASH_ID } from '@/lib/trash'
 import type { Bookmark } from '@/lib/types'
 
 import ActionBtn from '@/components/ui/ActionBtn'
@@ -38,6 +46,7 @@ export default function CollectionTree({
   const { bookmarks } = useBookmarks()
   const { collections, reorderCollections } = useCollections()
   const { settings } = useSettings()
+  const { trash } = useTrash()
   const toast = useToast()
 
   const {
@@ -145,7 +154,7 @@ export default function CollectionTree({
     depth = 0,
     openableBookmarks = []
   }: {
-    /** Collection id, 'uncategorized', or null for all bookmarks */
+    /** Collection id, 'uncategorized', TRASH_ID, or null for all bookmarks */
     id: string | null
     Icon: LucideIcon
     name: string
@@ -280,6 +289,14 @@ export default function CollectionTree({
             })}
           </div>
         )}
+        <div className={rowClass(TRASH_ID)}>
+          {renderItem({
+            id: TRASH_ID,
+            Icon: Trash2,
+            name: 'Trash',
+            count: trash.length
+          })}
+        </div>
       </div>
     </div>
   )
