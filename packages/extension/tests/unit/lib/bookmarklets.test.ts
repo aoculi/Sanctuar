@@ -54,9 +54,7 @@ describe('processBookmarkImport', () => {
 
   it('leaves bookmarklets out, counts them, and keeps the rest', async () => {
     const result = await processBookmarkImport({
-      file: new File([html], 'bookmarks.html'),
-      preserveFolderStructure: false,
-      existingTags: []
+      file: new File([html], 'bookmarks.html')
     })
     expect(result.bookmarksWithPaths.map((b) => b.bookmark.url)).toEqual([
       'https://a.test',

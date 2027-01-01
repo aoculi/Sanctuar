@@ -9,6 +9,7 @@ import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvi
 import { useBookmarkExport } from '@/components/hooks/useBookmarkExport'
 import { useBookmarkImport } from '@/components/hooks/useBookmarkImport'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
+import { EXPORT_CONTENTS } from '@/lib/bookmarkExport'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { removePin, setupPin, verifyPin } from '@/lib/pin'
 import {
@@ -670,7 +671,7 @@ export default function Settings() {
                     Import Bookmarks
                   </Text>
                   <Text size='2' color='light'>
-                    Import bookmarks from Chrome or Firefox export files
+                    Import bookmarks from Sanctuar, Chrome or Firefox export files
                   </Text>
                 </div>
 
@@ -681,7 +682,7 @@ export default function Settings() {
                     value={importFile}
                     onChange={setImportFile}
                     disabled={isImporting}
-                    description='Select a bookmark export file (.html or .json) from Chrome or Firefox'
+                    description='Select a bookmark export file (.html or .json) from Sanctuar, Chrome or Firefox'
                   />
                 </div>
 
@@ -696,8 +697,8 @@ export default function Settings() {
                     />
                   </Text>
                   <Text size='2' color='light'>
-                    Each folder will be created as a tag and a Collection with
-                    the same name, preserving the original hierarchy
+                    Each folder will be created as a Collection with the same
+                    name, preserving the original hierarchy
                   </Text>
                 </div>
 
@@ -736,8 +737,9 @@ export default function Settings() {
                     Export Bookmarks
                   </Text>
                   <Text size='2' color='light'>
-                    Export your bookmarks to an HTML file compatible with Chrome
-                    and Firefox
+                    Export your bookmarks to an HTML file that Sanctuar, Chrome
+                    and Firefox can import. {EXPORT_CONTENTS} Browsers do not
+                    import the notes and descriptions.
                   </Text>
                 </div>
 

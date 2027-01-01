@@ -1,6 +1,7 @@
+import { EXPORT_ATTRIBUTES, EXPORT_GENERATOR } from './bookmarkExport'
 import type { Bookmark, Collection, Tag } from './types'
 import { generateId } from './utils'
-import { isBookmarklet, isValidUrl } from './validation'
+import { isBookmarklet, isValidUrl, normalizeDescription } from './validation'
 
 export type BrowserType = 'chrome' | 'firefox' | 'safari' | 'auto'
 
@@ -10,11 +11,20 @@ export interface ParsedBookmark {
   folderPath: string[]
   addDate?: number
   lastModified?: number
+  note?: string
+  description?: string
+  /** Names, not ids */
+  tags?: string[]
 }
 
 export interface ImportResult {
   bookmarks: ParsedBookmark[]
   folders: string[]
+  /**
+   * Set if Sanctuar wrote the file: the paths of all its folders, in order.
+   * They were collections, so the empty ones come back too.
+   */
+  collectionPaths?: string[][]
   errors: string[]
   /** `javascript:` links left out of `bookmarks` */
   bookmarkletCount: number
@@ -130,7 +140,8 @@ function addBookmark(
   title: string,
   folderPath: string[],
   addDate?: number,
-  lastModified?: number
+  lastModified?: number,
+  details: Pick<ParsedBookmark, 'note' | 'description' | 'tags'> = {}
 ): void {
   if (!url) {
     collector.errors.push(`Bookmark missing URL: ${title || 'Unknown'}`)
@@ -156,7 +167,8 @@ function addBookmark(
     title: title || 'Untitled',
     folderPath: [...folderPath].filter(Boolean),
     addDate,
-    lastModified
+    lastModified,
+    ...details
   })
 }
 
@@ -278,6 +290,29 @@ function parseFirefoxJsonBookmarkFile(content: string): ImportResult {
   return toImportResult(collector)
 }
 
+/** The tag names of a link, from a file of Sanctuar, Firefox or others */
+function readTagNames(link: Element): string[] {
+  let names: unknown
+  try {
+    names = JSON.parse(link.getAttribute(EXPORT_ATTRIBUTES.tagsJson) ?? '')
+  } catch {
+    // Not there, or changed by hand
+  }
+  if (!Array.isArray(names)) {
+    names = (link.getAttribute(EXPORT_ATTRIBUTES.tags) ?? '').split(',')
+  }
+  return (names as unknown[])
+    .filter((name) => typeof name === 'string')
+    .map((name) => name.trim())
+    .filter(Boolean)
+}
+
+/** The text of the <DD> that may follow the <DT> of a link */
+function readNote(link: Element): string {
+  const next = link.closest('DT')?.nextElementSibling
+  return next?.tagName === 'DD' ? (next.textContent ?? '').trim() : ''
+}
+
 function parseHtmlBookmarkFile(content: string): ImportResult {
   const collector = createCollector()
 
@@ -312,7 +347,10 @@ function parseHtmlBookmarkFile(content: string): ImportResult {
       if (!dt) break
 
       const h3 = dt.querySelector('H3')
-      if (h3?.textContent?.trim()) {
+      if (
+        h3?.textContent?.trim() &&
+        !h3.hasAttribute(EXPORT_ATTRIBUTES.noCollection)
+      ) {
         path.unshift(h3.textContent.trim())
       }
 
@@ -345,7 +383,14 @@ function parseHtmlBookmarkFile(content: string): ImportResult {
         title,
         getFolderPath(link),
         addDate ? parseInt(addDate, 10) * 1000 : undefined,
-        lastModified ? parseInt(lastModified, 10) * 1000 : undefined
+        lastModified ? parseInt(lastModified, 10) * 1000 : undefined,
+        {
+          note: readNote(link),
+          description: normalizeDescription(
+            link.getAttribute(EXPORT_ATTRIBUTES.description)
+          ),
+          tags: readTagNames(link)
+        }
       )
     } catch (error) {
       collector.errors.push(
@@ -362,7 +407,15 @@ function parseHtmlBookmarkFile(content: string): ImportResult {
     }
   })
 
-  return toImportResult(collector)
+  const result = toImportResult(collector)
+  const generator = doc.querySelector('META[NAME="generator"]')
+  if (generator?.getAttribute('CONTENT') === EXPORT_GENERATOR) {
+    result.collectionPaths = Array.from(folderHeaders)
+      .filter((h3) => !h3.hasAttribute(EXPORT_ATTRIBUTES.noCollection))
+      .map((h3) => [...getFolderPath(h3), h3.textContent?.trim() ?? ''])
+      .filter((path) => path.every(Boolean))
+  }
+  return result
 }
 
 type FileFormat = 'html' | 'json' | 'unknown'
@@ -411,14 +464,19 @@ interface FolderNode {
   children: Map<string, FolderNode>
 }
 
-function buildFolderTree(parsedBookmarks: ParsedBookmark[]): FolderNode {
+/** The key of a folder in `pathToIdMap`. Names may contain any character. */
+export function getFolderKey(folderPath: string[]): string {
+  return JSON.stringify(folderPath.map((name) => name.toLowerCase()))
+}
+
+function buildFolderTree(folderPaths: string[][]): FolderNode {
   const root: FolderNode = { name: '', fullPath: [], children: new Map() }
 
-  for (const bookmark of parsedBookmarks) {
+  for (const folderPath of folderPaths) {
     let current = root
     const pathSoFar: string[] = []
 
-    for (const folder of bookmark.folderPath) {
+    for (const folder of folderPath) {
       pathSoFar.push(folder)
       const key = folder.toLowerCase()
 
@@ -474,8 +532,7 @@ function generateCollectionsFromTree(
     childOrder++
 
     // Map the full path to this collection's ID
-    const pathKey = child.fullPath.join('/')
-    pathToIdMap.set(pathKey, collectionId)
+    pathToIdMap.set(getFolderKey(child.fullPath), collectionId)
 
     // Recursively process children
     const result = generateCollectionsFromTree(
@@ -491,37 +548,26 @@ function generateCollectionsFromTree(
   return { collections, pathToIdMap }
 }
 
-function convertToBookmarks(
-  parsedBookmarks: ParsedBookmark[],
-  preserveFolderStructure: boolean,
-  existingTags: Tag[]
-): {
-  bookmarks: Array<{
-    bookmark: Omit<Bookmark, 'id' | 'created_at' | 'updated_at'>
-    folderPath: string[]
-  }>
-  tagsToCreate: Omit<Tag, 'id'>[]
-  folderTree: FolderNode
-} {
-  const folderTree = buildFolderTree(parsedBookmarks)
+export interface ImportedBookmark {
+  /** Without its tags, which may not exist yet: see `tagNames` */
+  bookmark: Omit<Bookmark, 'id' | 'created_at' | 'updated_at'>
+  folderPath: string[]
+  tagNames: string[]
+}
 
-  // Don't auto-create tags - return empty array
-  const tagsToCreate: Omit<Tag, 'id'>[] = []
-
-  const bookmarks = parsedBookmarks.map((parsed) => {
-    return {
-      bookmark: {
-        url: parsed.url,
-        title: parsed.title,
-        note: '',
-        picture: '',
-        tags: [] // Don't assign tags from folder structure
-      },
-      folderPath: parsed.folderPath
-    }
-  })
-
-  return { bookmarks, tagsToCreate, folderTree }
+function convertToBookmark(parsed: ParsedBookmark): ImportedBookmark {
+  return {
+    bookmark: {
+      url: parsed.url,
+      title: parsed.title,
+      note: parsed.note ?? '',
+      ...(parsed.description ? { description: parsed.description } : {}),
+      picture: '',
+      tags: []
+    },
+    folderPath: parsed.folderPath,
+    tagNames: parsed.tags ?? []
+  }
 }
 
 export function createCollectionsFromTree(
@@ -543,17 +589,13 @@ export { type FolderNode }
 
 export interface ProcessBookmarkImportOptions {
   file: File
-  preserveFolderStructure: boolean
-  existingTags: Tag[]
 }
 
 export interface ProcessBookmarkImportResult {
-  bookmarksWithPaths: Array<{
-    bookmark: Omit<Bookmark, 'id' | 'created_at' | 'updated_at'>
-    folderPath: string[]
-  }>
-  tagsToCreate: Omit<Tag, 'id'>[]
+  bookmarksWithPaths: ImportedBookmark[]
   folderTree: FolderNode
+  /** Sanctuar wrote the file, so it says itself which tags a bookmark has */
+  isSanctuarFile: boolean
   errors: string[]
   browserType: BrowserType
   /** `javascript:` links left out of the import */
@@ -569,7 +611,7 @@ const emptyFolderTree: FolderNode = {
 export async function processBookmarkImport(
   options: ProcessBookmarkImportOptions
 ): Promise<ProcessBookmarkImportResult> {
-  const { file, preserveFolderStructure, existingTags } = options
+  const { file } = options
   const errors: string[] = []
 
   try {
@@ -580,8 +622,8 @@ export async function processBookmarkImport(
       errors.push('Unknown file format. Expected HTML or JSON bookmark file.')
       return {
         bookmarksWithPaths: [],
-        tagsToCreate: [],
         folderTree: emptyFolderTree,
+        isSanctuarFile: false,
         errors,
         browserType: 'auto',
         bookmarkletCount: 0
@@ -603,8 +645,8 @@ export async function processBookmarkImport(
         )
         return {
           bookmarksWithPaths: [],
-          tagsToCreate: [],
           folderTree: emptyFolderTree,
+          isSanctuarFile: false,
           errors,
           browserType: 'auto',
           bookmarkletCount: 0
@@ -626,16 +668,13 @@ export async function processBookmarkImport(
       errors.push('No bookmarks found in the file')
     }
 
-    const { bookmarks, tagsToCreate, folderTree } = convertToBookmarks(
-      parseResult.bookmarks,
-      preserveFolderStructure,
-      existingTags
-    )
-
     return {
-      bookmarksWithPaths: bookmarks,
-      tagsToCreate,
-      folderTree,
+      bookmarksWithPaths: parseResult.bookmarks.map(convertToBookmark),
+      folderTree: buildFolderTree([
+        ...(parseResult.collectionPaths ?? []),
+        ...parseResult.bookmarks.map((b) => b.folderPath)
+      ]),
+      isSanctuarFile: parseResult.collectionPaths !== undefined,
       errors,
       browserType,
       bookmarkletCount: parseResult.bookmarkletCount
@@ -646,8 +685,8 @@ export async function processBookmarkImport(
     )
     return {
       bookmarksWithPaths: [],
-      tagsToCreate: [],
       folderTree: emptyFolderTree,
+      isSanctuarFile: false,
       errors,
       browserType: 'auto',
       bookmarkletCount: 0
@@ -656,18 +695,19 @@ export async function processBookmarkImport(
 }
 
 export interface PrepareBookmarksForImportOptions {
-  bookmarksWithPaths: Array<{
-    bookmark: Omit<Bookmark, 'id' | 'created_at' | 'updated_at'>
-    folderPath: string[]
-  }>
-  preserveFolderStructure: boolean
+  bookmarksWithPaths: ImportedBookmark[]
+  /** Also give bookmarks the existing tags that have the name of a folder */
+  tagByFolder: boolean
   importDuplicates: boolean
   tags: Tag[]
   existingBookmarks: Bookmark[]
 }
 
 export interface PrepareBookmarksForImportResult {
-  bookmarksToImport: Array<Omit<Bookmark, 'id' | 'created_at' | 'updated_at'>>
+  /** With their tags */
+  bookmarksToImport: ImportedBookmark[]
+  /** Tags of these bookmarks that are not in the vault yet */
+  newTags: Tag[]
   duplicatesCount: number
   totalBookmarks: number
 }
@@ -677,64 +717,56 @@ export function prepareBookmarksForImport(
 ): PrepareBookmarksForImportResult {
   const {
     bookmarksWithPaths,
-    preserveFolderStructure,
+    tagByFolder,
     importDuplicates,
     tags,
     existingBookmarks
   } = options
 
-  const tagNameToId = new Map<string, string>()
-  tags.forEach((tag) => {
-    tagNameToId.set(tag.name.toLowerCase(), tag.id)
-  })
-
-  const updatedBookmarks = bookmarksWithPaths.map(
-    ({ bookmark, folderPath }) => {
-      if (!preserveFolderStructure) {
-        return bookmark
-      }
-
-      const tagIds = new Set(bookmark.tags || [])
-      folderPath.forEach((folder) => {
-        const tagId = tagNameToId.get(folder.toLowerCase())
-        if (tagId) {
-          tagIds.add(tagId)
-        }
-      })
-
-      return {
-        url: bookmark.url,
-        title: bookmark.title,
-        note: bookmark.note,
-        picture: bookmark.picture,
-        tags: Array.from(tagIds)
-      }
-    }
-  )
-
-  let bookmarksToImport = updatedBookmarks
-  let duplicatesCount = 0
-
+  let remaining = bookmarksWithPaths
   if (!importDuplicates) {
     const existingUrls = new Set(
       existingBookmarks.map((b) => b.url.trim().toLowerCase())
     )
-    const filtered: typeof updatedBookmarks = []
-    for (const bookmark of updatedBookmarks) {
+    remaining = bookmarksWithPaths.filter(({ bookmark }) => {
       const normalizedUrl = bookmark.url.trim().toLowerCase()
-      if (existingUrls.has(normalizedUrl)) {
-        duplicatesCount++
-      } else {
-        filtered.push(bookmark)
-        existingUrls.add(normalizedUrl)
-      }
-    }
-    bookmarksToImport = filtered
+      if (existingUrls.has(normalizedUrl)) return false
+      existingUrls.add(normalizedUrl)
+      return true
+    })
   }
+
+  const existingTagIds = new Map(
+    tags.map((tag) => [tag.name.toLowerCase(), tag.id])
+  )
+  const newTags = new Map<string, Tag>()
+  const getTagId = (name: string): string => {
+    const key = name.toLowerCase()
+    const existingId = existingTagIds.get(key) ?? newTags.get(key)?.id
+    if (existingId) return existingId
+    const tag: Tag = { id: generateId(), name, pinned: false }
+    newTags.set(key, tag)
+    return tag.id
+  }
+
+  const bookmarksToImport = remaining.map((imported) => {
+    const tagIds = new Set(imported.tagNames.map(getTagId))
+    if (tagByFolder) {
+      imported.folderPath.forEach((folder) => {
+        const tagId = existingTagIds.get(folder.toLowerCase())
+        if (tagId) tagIds.add(tagId)
+      })
+    }
+    return {
+      ...imported,
+      bookmark: { ...imported.bookmark, tags: Array.from(tagIds) }
+    }
+  })
 
   return {
     bookmarksToImport,
-    duplicatesCount,
-    totalBookmarks: updatedBookmarks.length
+    newTags: Array.from(newTags.values()),
+    duplicatesCount: bookmarksWithPaths.length - remaining.length,
+    totalBookmarks: bookmarksWithPaths.length
   }
 }

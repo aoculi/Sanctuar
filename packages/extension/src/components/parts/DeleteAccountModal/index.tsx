@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useBookmarkExport } from '@/components/hooks/useBookmarkExport'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
+import { EXPORT_CONTENTS } from '@/lib/bookmarkExport'
 import { deleteAccount } from '@/lib/deleteAccount'
 
 import Button from '@/components/ui/Button'
@@ -89,9 +90,8 @@ function DeleteAccountForm({
       {bookmarks.length > 0 && (
         <div className={styles.export}>
           <Text size='2' color='light'>
-            Export your bookmarks first if you want to keep them. The file has
-            their titles, addresses, dates and collections. It leaves out the
-            rest, such as notes, descriptions and tags. It is not encrypted.
+            Export your bookmarks first if you want to keep them.{' '}
+            {EXPORT_CONTENTS}
           </Text>
           <div>
             <Button
