@@ -4,7 +4,9 @@
 
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { STORAGE_KEYS } from '@/lib/constants'
-import { clearStorageItem, getApiUrl, getStorageItem } from '@/lib/storage'
+import { storeRefreshedToken } from '@/lib/sessionBootstrap'
+import { endSession, getSessionEnd } from '@/lib/sessionEnd'
+import { getApiUrl, getStorageItem } from '@/lib/storage'
 
 /**
  * API client types
@@ -27,6 +29,8 @@ export type ApiError = {
   status: number
   message: string
   details?: unknown
+  /** Why a token was refused, see packages/api/README.md */
+  code?: string
 }
 
 /**
@@ -76,15 +80,6 @@ async function buildUrl(path: string): Promise<string> {
 }
 
 /**
- * Get authorization header if session exists
- * @returns Bearer token header or undefined
- */
-async function getAuthHeader(): Promise<string | undefined> {
-  const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-  return session?.token ? `Bearer ${session.token}` : undefined
-}
-
-/**
  * Parse response body (handles JSON and text)
  * @param response - Fetch response
  * @returns Parsed data
@@ -101,27 +96,14 @@ async function parseResponseBody(response: Response): Promise<unknown> {
 }
 
 /**
- * Handle 401 Unauthorized response
- * NOTE: We do NOT clear session here - session persistence is intentional.
- * Users should only be logged out on explicit logout action.
- * The extension will attempt token refresh on next popup open.
- */
-async function handle401Error(data: unknown): Promise<never> {
-  const errorData = data as {
-    message?: string
-    error?: string
-    details?: unknown
-  }
-  throw createApiError(
-    401,
-    errorData?.message || errorData?.error || 'Unauthorized',
-    errorData?.details
-  )
-}
-
-/**
  * Main API client function
- * Makes HTTP requests with automatic auth header injection and error handling
+ *
+ * Uses the token of the stored session, unless the caller gives an
+ * `Authorization` header. If the server refuses the stored one:
+ * - an expired access token is refreshed, and the request sent again
+ * - if the session itself is over, this device is signed out before this throws
+ *   (see lib/sessionEnd)
+ * - for any other reason the session stays: see the README of the API
  * @param path - API endpoint path
  * @param options - Request options
  * @returns Promise with response data and status
@@ -131,19 +113,73 @@ export async function apiClient<T = unknown>(
   path: string,
   options: ApiClientOptions = {}
 ): Promise<ApiSuccess<T>> {
+  const session = options.headers?.Authorization
+    ? null
+    : await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+  if (!session?.token) return sendRequest(path, options)
+
+  let { token } = session
+  try {
+    return await sendRequest(path, options, token)
+  } catch (error) {
+    let refusal = error
+    if (
+      (error as ApiError).code === 'token_invalid' &&
+      path !== REFRESH_PATH
+    ) {
+      const refreshed = await refreshToken(session)
+      if (!refreshed) throw error
+      token = refreshed
+      try {
+        return await sendRequest(path, options, token)
+      } catch (retryError) {
+        refusal = retryError
+      }
+    }
+    const reason = getSessionEnd(refusal)
+    if (reason) {
+      await endSession(token, reason).catch((endError) => {
+        console.error('Failed to sign out:', endError)
+      })
+    }
+    throw refusal
+  }
+}
+
+const REFRESH_PATH = '/auth/refresh'
+
+/**
+ * @returns A new token for the same account, or null if there is none
+ * @throws ApiError if the server says that the session is over
+ */
+async function refreshToken(session: AuthSession): Promise<string | null> {
+  try {
+    const { data } = await apiClient<{ token: string; expires_at: number }>(
+      REFRESH_PATH,
+      { method: 'POST' }
+    )
+    const current = await storeRefreshedToken(session.token, data)
+    // Someone else may have signed in meanwhile
+    return current?.userId === session.userId ? current.token : null
+  } catch (error) {
+    if (getSessionEnd(error)) throw error
+    return null
+  }
+}
+
+/** Send one request and turn a failure into an ApiError */
+async function sendRequest<T>(
+  path: string,
+  options: ApiClientOptions,
+  token?: string
+): Promise<ApiSuccess<T>> {
   const { method = 'GET', headers = {}, body, signal, keepalive } = options
 
   const requestHeaders: Record<string, string> = {
     Accept: 'application/json',
     'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...headers
-  }
-
-  if (!requestHeaders['Authorization']) {
-    const authHeader = await getAuthHeader()
-    if (authHeader) {
-      requestHeaders['Authorization'] = authHeader
-    }
   }
 
   const requestBody = body !== undefined ? JSON.stringify(body) : undefined
@@ -180,21 +216,22 @@ export async function apiClient<T = unknown>(
 
   const data = await parseResponseBody(response)
 
-  if (response.status === 401) {
-    await handle401Error(data)
-  }
-
   if (!response.ok) {
     const errorData = data as {
       message?: string
       error?: string
       details?: unknown
-    }
-    throw createApiError(
+      code?: string
+    } | null
+    const apiError = createApiError(
       response.status,
-      errorData?.message || errorData?.error || 'Request failed',
+      errorData?.message ||
+        errorData?.error ||
+        (response.status === 401 ? 'Unauthorized' : 'Request failed'),
       errorData?.details
     )
+    if (typeof errorData?.code === 'string') apiError.code = errorData.code
+    throw apiError
   }
 
   return {

@@ -1,0 +1,22 @@
+.component {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--border-radius);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.component > span {
+  flex: 1;
+}
+
+.icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--secondary);
+}

@@ -104,6 +104,20 @@ describe('bootstrapAuthSession', () => {
     expect(result.isAuthenticated).toBe(false)
   })
 
+  it.each(['session_revoked', 'session_expired', 'account_deleted'])(
+    'clears auth on %s, even when PIN is configured',
+    async (code) => {
+      const result = await bootstrapAuthSession({
+        storedSession: makeSession({ expiresAt: now - 1000 }),
+        now,
+        minRefreshIntervalMs,
+        fetchRefreshToken: vi.fn().mockRejectedValue({ status: 401, code }),
+        getPinStore: vi.fn().mockResolvedValue(makePinStore())
+      })
+      expect(result.kind).toBe('none')
+    }
+  )
+
   it('keeps session on network errors', async () => {
     const session = makeSession({
       expiresAt: now - 1000,

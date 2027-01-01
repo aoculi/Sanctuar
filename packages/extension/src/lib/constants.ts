@@ -110,9 +110,14 @@ export const STORAGE_KEYS = {
   ENCRYPTED_MANIFEST: 'encrypted_manifest', // Same manifest encrypted with the MAK - kept on lock for offline PIN unlock
   IS_SOFT_LOCKED: 'is_locked', // Soft lock flag - vault locked but can unlock with PIN (vs hard lock requiring password)
   API_URL: 'api_url', // Global API URL setting (not user-specific)
+  SIGN_OUT_NOTICE: 'sign_out_notice', // Why the server ended the session (see lib/sessionEnd), until the next sign-in
   LAST_COLLECTION: 'last_collection', // Collection id picked on the last save from the popup (an opaque id, no names)
   LIBRARY_SORT: 'library_sort' // How the library lists are sorted (see lib/bookmarkSort)
 } as const
+
+export function getSettingsKey(userId: string): string {
+  return `${STORAGE_KEYS.SETTINGS}:${userId}`
+}
 
 export function getPinStoreKey(userId: string): string {
   return `pin_store:${userId}`

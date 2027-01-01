@@ -91,12 +91,54 @@ export type ChangePasswordInput = {
   wrapped_mk: string
 }
 
-/** Ends all sessions. The answer holds a new one, like a login */
-export const fetchChangePassword = (input: ChangePasswordInput) =>
+/**
+ * Ends all sessions. The answer holds a new one, like a login.
+ * Takes the token because it is called with the session lock held.
+ */
+export const fetchChangePassword = (
+  token: string,
+  input: ChangePasswordInput
+) =>
   apiClient<LoginResponse>('/auth/password', {
     method: 'POST',
-    body: input
+    headers: { Authorization: `Bearer ${token}` },
+    body: input,
+    signal: AbortSignal.timeout(60_000)
   }).then((r) => r.data)
+
+/** Deletes the account and everything the server stores for it */
+export const fetchDeleteAccount = (input: { auth_key: string }) =>
+  apiClient<{ ok: boolean }>('/auth/delete', {
+    method: 'POST',
+    body: input,
+    signal: AbortSignal.timeout(60_000)
+  }).then((r) => r.data)
+
+export type ActiveSession = {
+  id: string
+  /** The one this request was made with */
+  current: boolean
+  browser: string | null
+  os: string | null
+  created_at: number
+  /** Last sign-in or token refresh. null if not recorded yet */
+  last_used_at: number | null
+}
+
+export const fetchActiveSessions = () =>
+  apiClient<{ sessions: ActiveSession[] }>('/auth/sessions').then(
+    (r) => r.data.sessions
+  )
+
+/** Signs out another device */
+export const fetchEndSession = (id: string) =>
+  apiClient(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+/** Signs out all devices but this one */
+export const fetchEndOtherSessions = () =>
+  apiClient<{ ended: number }>('/auth/sessions', { method: 'DELETE' }).then(
+    (r) => r.data.ended
+  )
 
 /** Takes the token because the stored session is already gone by then */
 export const fetchLogout = (token: string) =>

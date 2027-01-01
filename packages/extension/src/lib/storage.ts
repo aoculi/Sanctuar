@@ -3,7 +3,11 @@ import {
   DEFAULT_AUTO_LOCK_TIMEOUT_MS,
   STORAGE_KEYS
 } from '@/lib/constants'
-import { getLockStateKey, getPinStoreKey } from '@/lib/constants'
+import {
+  getLockStateKey,
+  getPinStoreKey,
+  getSettingsKey
+} from '@/lib/constants'
 
 /**
  * Settings interface
@@ -225,11 +229,8 @@ export function clearStorageItems(keys: string[]): Promise<void> {
 /**
  * Get settings key for a specific user
  */
-function getSettingsKey(userId: string | null): string {
-  if (!userId) {
-    return STORAGE_KEYS.SETTINGS // Fallback to global key if no userId
-  }
-  return `${STORAGE_KEYS.SETTINGS}:${userId}`
+function getSettingsKeyOrGlobal(userId: string | null): string {
+  return userId ? getSettingsKey(userId) : STORAGE_KEYS.SETTINGS
 }
 
 /**
@@ -238,7 +239,7 @@ function getSettingsKey(userId: string | null): string {
 export function getSettings(
   userId: string | null = null
 ): Promise<Settings | null> {
-  const key = getSettingsKey(userId)
+  const key = getSettingsKeyOrGlobal(userId)
   return getStorageItem<Settings>(key)
 }
 
@@ -250,7 +251,7 @@ export function setSettings(
   settings: Settings,
   userId: string | null = null
 ): Promise<void> {
-  const key = getSettingsKey(userId)
+  const key = getSettingsKeyOrGlobal(userId)
   return setStorageItem(key, settings)
 }
 

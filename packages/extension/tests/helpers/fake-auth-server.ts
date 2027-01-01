@@ -7,21 +7,28 @@ type Account = {
   wrappedMk: string | null
   password?: string
   authKey?: string
-  /** Goes up when all sessions end */
-  generation?: number
 }
 
-const tokenOf = ({ userId, generation = 0 }: Account) =>
-  `${userId}.${generation}`
+type Session = {
+  id: string
+  userId: string
+  token: string
+  browser: string | null
+  os: string | null
+  created_at: number
+  last_used_at: number | null
+  /** The access token is no longer valid, the session still is */
+  tokenExpired?: boolean
+}
 
 type Manifest = { version: number; nonce: string; ciphertext: string }
 
 type Reply = { status: number; body?: unknown }
 type Body = Record<string, string>
 
-const error = (status: number, message: string): Reply => ({
+const error = (status: number, message: string, code?: string): Reply => ({
   status,
-  body: { error: message }
+  body: { error: message, code }
 })
 
 const randomSalt = (length: number) =>
@@ -34,6 +41,10 @@ const randomSalt = (length: number) =>
 export class FakeAuthServer {
   accounts = new Map<string, Account>()
   manifests = new Map<string, Manifest>()
+  sessions: Session[] = []
+  /** Tokens of ended sessions, with the code they are refused with */
+  ended = new Map<string, string>()
+  private tokens = 0
   requests: { path: string; body: string }[] = []
   /**
    * Answer a path differently: return undefined to go on as usual.
@@ -60,6 +71,30 @@ export class FakeAuthServer {
     }
     this.accounts.set(login, created)
     return created
+  }
+
+  /** Sign in to an account on another device */
+  addSession(userId: string, session: Partial<Session> = {}): Session {
+    const number = ++this.tokens
+    const created: Session = {
+      id: `s${number}`,
+      userId,
+      token: `${userId}.${number}`,
+      browser: 'Firefox',
+      os: 'Linux',
+      created_at: Date.now(),
+      last_used_at: Date.now(),
+      ...session
+    }
+    this.sessions.push(created)
+    return created
+  }
+
+  endSessions(which: (session: Session) => boolean, code = 'session_revoked') {
+    const ending = this.sessions.filter(which)
+    for (const { token } of ending) this.ended.set(token, code)
+    this.sessions = this.sessions.filter((session) => !which(session))
+    return ending.length
   }
 
   paths = () => this.requests.map((request) => request.path)
@@ -89,7 +124,7 @@ export class FakeAuthServer {
   private loginAnswer(account: Account) {
     return {
       user_id: account.userId,
-      token: tokenOf(account),
+      token: this.addSession(account.userId).token,
       expires_at: Date.now() + 3_600_000,
       created_at: Date.now(),
       kdf: {
@@ -103,7 +138,10 @@ export class FakeAuthServer {
 
   private answer(route: string, body: Body, token?: string): Reply {
     const byLogin = this.accounts.get(body.login)
-    const user = [...this.accounts.values()].find((a) => tokenOf(a) === token)
+    const session = this.sessions.find((s) => s.token === token)
+    const user = [...this.accounts.values()].find(
+      (a) => a.userId === session?.userId
+    )
 
     switch (route) {
       case 'POST /auth/prelogin':
@@ -140,7 +178,26 @@ export class FakeAuthServer {
         return { status: 200, body: this.loginAnswer(byLogin) }
     }
 
-    if (!user) return error(401, 'Invalid session')
+    if (!user || !session) {
+      return error(401, 'Invalid session', this.ended.get(token ?? ''))
+    }
+    if (route === 'POST /auth/refresh') {
+      session.token = `${user.userId}.${++this.tokens}`
+      session.tokenExpired = false
+      return {
+        status: 200,
+        body: { token: session.token, expires_at: Date.now() + 3_600_000 }
+      }
+    }
+    if (session.tokenExpired) return error(401, 'Expired', 'token_invalid')
+    const isOther = (s: Session) =>
+      s.userId === user.userId && s.id !== session.id
+    if (route.startsWith('DELETE /auth/sessions/')) {
+      const id = route.split('/').pop()
+      return this.endSessions((s) => isOther(s) && s.id === id)
+        ? { status: 200, body: { ok: true } }
+        : error(404, 'Session not found')
+    }
     const manifest = this.manifests.get(user.userId)
     switch (route) {
       case 'POST /auth/upgrade':
@@ -165,8 +222,43 @@ export class FakeAuthServer {
         user.authKey = body.new_auth_key
         user.kdfSalt = body.new_kdf_salt
         user.wrappedMk = body.wrapped_mk
-        user.generation = (user.generation ?? 0) + 1
+        this.endSessions((s) => s.userId === user.userId)
         return { status: 200, body: this.loginAnswer(user) }
+
+      case 'POST /auth/delete':
+        if (!user.authKey) return error(409, 'Upgrade this account first')
+        if (body.auth_key !== user.authKey) {
+          return error(403, 'Invalid credentials')
+        }
+        this.endSessions((s) => s.userId === user.userId, 'account_deleted')
+        this.manifests.delete(user.userId)
+        for (const [login, account] of this.accounts) {
+          if (account === user) this.accounts.delete(login)
+        }
+        return { status: 200, body: { ok: true } }
+
+      case 'GET /auth/session':
+        return { status: 200, body: { user_id: user.userId, valid: true } }
+
+      case 'GET /auth/sessions':
+        return {
+          status: 200,
+          body: {
+            sessions: this.sessions
+              .filter((s) => s.userId === user.userId)
+              .map(({ id, browser, os, created_at, last_used_at }) => ({
+                id,
+                current: id === session.id,
+                browser,
+                os,
+                created_at,
+                last_used_at
+              }))
+          }
+        }
+
+      case 'DELETE /auth/sessions':
+        return { status: 200, body: { ended: this.endSessions(isOther) } }
 
       case 'GET /vault':
         return { status: 200, body: { vault_id: user.userId } }

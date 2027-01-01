@@ -26,6 +26,7 @@ import {
   getLockState
 } from '@/lib/lockState'
 import { decryptMakWithPin, verifyPin } from '@/lib/pin'
+import { withSessionLock } from '@/lib/sessionLock'
 import {
   getPinStore,
   getStorageItem,
@@ -38,14 +39,16 @@ import {
 /**
  * Reset the auto-lock timer by updating session.createdAt to current time
  */
-export async function resetLockTimer(): Promise<void> {
-  const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-  if (session?.userId && session?.token) {
-    await setStorageItem(STORAGE_KEYS.SESSION, {
-      ...session,
-      createdAt: Date.now()
-    })
-  }
+export function resetLockTimer(): Promise<void> {
+  return withSessionLock(async () => {
+    const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    if (session?.userId && session?.token) {
+      await setStorageItem(STORAGE_KEYS.SESSION, {
+        ...session,
+        createdAt: Date.now()
+      })
+    }
+  })
 }
 
 /**
@@ -264,17 +267,17 @@ export async function unlockWithPin(pin: string): Promise<UnlockResult> {
 
   // Atomically restore keystore, clear the lock flag, and refresh the timer so
   // observers never see keystore without a cleared is_locked (PIN screen flash).
-  const items: Record<string, unknown> = {
-    [STORAGE_KEYS.KEYSTORE]: keystoreData,
-    [STORAGE_KEYS.IS_SOFT_LOCKED]: false
-  }
-  if (session) {
-    items[STORAGE_KEYS.SESSION] = {
-      ...session,
-      createdAt: Date.now()
-    }
-  }
-  await setStorageItems(items)
+  await withSessionLock(async () => {
+    // Checking the PIN takes a moment, in which this device may have been signed
+    // out or the token refreshed
+    const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    if (current?.userId !== session.userId) throw new Error('No session found')
+    await setStorageItems({
+      [STORAGE_KEYS.KEYSTORE]: keystoreData,
+      [STORAGE_KEYS.IS_SOFT_LOCKED]: false,
+      [STORAGE_KEYS.SESSION]: { ...current, createdAt: Date.now() }
+    })
+  })
 
   // Reset lock state on successful unlock
   await resetLockState(pinStore.userId)
