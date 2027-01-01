@@ -17,6 +17,8 @@ interface PinnedListProps {
   searchQuery: string
   selectedTags: string[]
   selectedCollectionId?: string | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
   onEdit?: (bookmark: Bookmark) => void
   onAddTags?: (bookmark: Bookmark) => void
   selectedIds?: Set<string>
@@ -27,6 +29,8 @@ export default function PinnedList({
   searchQuery,
   selectedTags,
   selectedCollectionId,
+  open,
+  onOpenChange,
   onEdit,
   onAddTags,
   selectedIds = new Set(),
@@ -88,7 +92,8 @@ export default function PinnedList({
         icon={Pin}
         label='Pinned'
         count={pinnedBookmarks.length}
-        defaultOpen={true}
+        defaultOpen={open}
+        onOpenChange={onOpenChange}
       >
         <div className={styles.list}>
           {pinnedBookmarks.map((bookmark: Bookmark) => (

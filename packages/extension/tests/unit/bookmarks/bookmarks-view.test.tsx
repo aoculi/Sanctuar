@@ -94,6 +94,21 @@ describe('BookmarksView: selection', () => {
     expect(screen.getByText('4 selected')).toBeInTheDocument()
   })
 
+  it('"select all" leaves out pinned bookmarks while their section is closed', async () => {
+    const user = userEvent.setup()
+    render(<View />)
+    await user.click(checkboxOf('apple juice'))
+    await user.click(screen.getByRole('button', { name: /^Pinned/ }))
+    expect(screen.queryByText('1 selected')).not.toBeInTheDocument()
+
+    await user.click(selectAll())
+    await user.click(clickDelete())
+    expect(window.confirm).toHaveBeenCalledWith('Delete 2 bookmarks?')
+    await waitFor(() =>
+      expect(itemIds()).toEqual(['apple juice', 'apple secret'])
+    )
+  })
+
   it('drops selected bookmarks when a filter hides them', async () => {
     const user = userEvent.setup()
     render(<View />)
