@@ -248,7 +248,7 @@ export async function captureCurrentPage(): Promise<CaptureResult> {
 }
 
 /**
- * Extract favicon URL from HTML or construct default
+ * Extract the favicon URL declared in HTML, or an empty string if there is none
  */
 function extractFavicon(html: string, baseUrl: string): string {
   try {
@@ -277,8 +277,7 @@ function extractFavicon(html: string, baseUrl: string): string {
       }
     }
 
-    // Fallback to default favicon location
-    return `${baseOrigin}/favicon.ico`
+    return ''
   } catch {
     // If URL parsing fails, return empty string
     return ''

@@ -9,7 +9,7 @@ Local-only, encrypted bookmarks backend. Stores only ciphertext in SQLite via Dr
 - **JWT sessions**: Revocation support; refresh extends server session
 - **Rate limiting**: 5 auth attempts/min per IP and per login; refresh limited per user
 - **Optimistic concurrency**: ETags/If-Match on manifests and items
-- **Zero-knowledge**: Only encrypted data, wrapped master key, and Argon2id hashes stored
+- **Encrypted storage**: Bookmarks and the master key are stored encrypted, passwords as Argon2id hashes. Not zero-knowledge: the API receives the password on register and login, and the password can unwrap the master key
 
 ## Requirements
 
@@ -45,7 +45,10 @@ DATABASE_URL=sqlite.db
 JWT_SECRET=hex-encoded-32-bytes-secret   # use bun run generate:secret
 HOST=127.0.0.1                           # optional
 PORT=3500                                # optional
+TRUSTED_PROXIES=127.0.0.1                # optional, see below
 ```
+
+**Behind a reverse proxy, set `TRUSTED_PROXIES`** to the address the proxy connects from (comma-separated IPs or CIDR ranges, e.g. `127.0.0.0/8`). The proxy must add the client address to `X-Forwarded-For`. Without this setting the header is ignored, because any client can send it, and everyone behind the proxy shares one rate limit of 5 login attempts per minute.
 
 Session timing is defined in `src/config/index.ts` (not env vars today):
 
@@ -111,7 +114,9 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 
 ## Security
 
-- **Auth hashing**: Server-side Argon2id for password verification
+- **Auth hashing**: Server-side Argon2id (128 MiB, 3 iters) for password verification; older hashes are upgraded at login. At most 256 MiB is used by concurrent hashes (one 512 MiB hash at a time for accounts not upgraded yet), then requests wait, then get a 503
+- **Wrapped master key**: can be set once and is never replaced, because the vault cannot be decrypted without it
+- **Body limits**: 16 KB on register/login, 8 MB elsewhere, checked before parsing
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side
 - **Transport**: Loopback by default; adjust `HOST`/`PORT` to expose
 - **Rate limiting**: Per IP and per login on register/login; per user on refresh

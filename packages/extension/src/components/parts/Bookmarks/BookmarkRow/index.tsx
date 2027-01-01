@@ -1,4 +1,4 @@
-import { Edit, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
+import { Edit, Globe, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
 import { useMemo } from 'react'
 
 import { createTagMap, getTagNameFromMap } from '@/lib/bookmarkUtils'
@@ -44,7 +44,7 @@ export default function BookmarkRow({
 }: BookmarkRowProps) {
   const tagMap = useMemo(() => createTagMap(tags), [tags])
   const hostname = getHostname(bookmark.url)
-  const faviconUrl = getFaviconUrl(bookmark.url, bookmark.picture)
+  const faviconUrl = getFaviconUrl(bookmark.picture)
 
   const bookmarkTags = useMemo(() => {
     return bookmark.tags
@@ -87,8 +87,8 @@ export default function BookmarkRow({
         rel='noopener noreferrer'
         className={styles.component}
       >
-        {faviconUrl && (
-          <div className={styles.favicon}>
+        <div className={styles.favicon}>
+          {faviconUrl ? (
             <img
               src={faviconUrl}
               alt=''
@@ -98,8 +98,10 @@ export default function BookmarkRow({
                 e.currentTarget.style.display = 'none'
               }}
             />
-          </div>
-        )}
+          ) : (
+            <Globe size={16} className={styles.faviconPlaceholder} />
+          )}
+        </div>
 
         <div className={styles.info}>
           <span className={styles.title}>{bookmark.title || '(Untitled)'}</span>

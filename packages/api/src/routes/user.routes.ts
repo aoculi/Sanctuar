@@ -2,6 +2,7 @@
 import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { ERROR_MESSAGES, ERROR_NAMES } from '../libs/errors'
 import { createValidationErrorHandler } from '../libs/validation'
 import { requireAuth } from '../middleware/auth.middleware'
 import { uploadWrappedMasterKey } from '../services/user.service'
@@ -15,6 +16,7 @@ const wmkSchema = z.object({
   wrapped_mk: z
     .string()
     .min(1, 'Wrapped master key is required')
+    .max(1024, 'Wrapped master key is too long') // 96 characters in practice
     .refine(
       (val) => {
         try {
@@ -27,7 +29,7 @@ const wmkSchema = z.object({
       },
       { message: 'Invalid base64 or wrapped master key too short' }
     ),
-  label: z.string().optional()
+  label: z.string().max(64).optional()
 })
 
 /**
@@ -37,7 +39,7 @@ const wmkSchema = z.object({
  * - Client derives UEK from password + KDF params
  * - Client generates random Master Key (MK)
  * - Client encrypts MK with UEK → WMK (XChaCha20-Poly1305)
- * - Client uploads WMK to server
+ * - Client uploads WMK to server, once: an existing key is never replaced
  *
  * Auth: Authorization: Bearer <token>
  *
@@ -55,6 +57,7 @@ const wmkSchema = z.object({
  * Errors:
  *   - 400: Invalid payload
  *   - 401: Unauthorized
+ *   - 409: A different wrapped master key is already stored
  *   - 500: Server error
  */
 user.post(
@@ -88,6 +91,10 @@ user.post(
             },
             400
           )
+        }
+
+        if (error.name === ERROR_NAMES.CONFLICT) {
+          return c.json({ error: ERROR_MESSAGES.WMK_EXISTS }, 409)
         }
 
         // Log unexpected errors (no sensitive data)

@@ -124,3 +124,13 @@
   background: rgba(239, 68, 68, 0.15);
   color: rgb(239, 68, 68);
 }
+
+.testWarning {
+  background: color-mix(in srgb, var(--secondary) 15%, transparent);
+  color: var(--text);
+}
+
+.testIcon {
+  flex-shrink: 0;
+  color: var(--secondary);
+}

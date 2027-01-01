@@ -166,7 +166,7 @@ tags.get('/:id', requireAuth, async (c) => {
     const userId = (c.req.raw as any).userId as string
 
     // Get tag_id from URL parameter
-    const tagId = c.req.param('id')
+    const tagId = c.req.param('id')!
 
     // Fetch tag
     const tag = await getTag(userId, tagId)

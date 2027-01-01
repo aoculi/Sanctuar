@@ -1,7 +1,13 @@
 // Authentication service - handles user registration and login
 import { nanoid } from 'nanoid'
 import { formatKdfParams, formatWrappedMk } from '../libs/auth-helpers'
-import { generateKdfParams, hashPassword, verifyPassword } from '../libs/crypto'
+import {
+  generateKdfParams,
+  hashPassword,
+  needsRehash,
+  verifyAgainstNoUser,
+  verifyPassword
+} from '../libs/crypto'
 import {
   createConflictError,
   createUnauthorizedError,
@@ -141,6 +147,7 @@ export const loginUser = async (
   // Lookup user by login
   const user = await userRepository.findUserByLogin(login)
   if (!user) {
+    await verifyAgainstNoUser(password)
     throw createUnauthorizedError()
   }
 
@@ -149,6 +156,20 @@ export const loginUser = async (
   if (!isValid) {
     console.log(`Login failed for user: ${user.userId}`)
     throw createUnauthorizedError()
+  }
+
+  // Move hashes made with older cost parameters to the current ones
+  if (needsRehash(user.authHash)) {
+    try {
+      await userRepository.replaceUserAuthHash(
+        user.userId,
+        user.authHash,
+        await hashPassword(password)
+      )
+    } catch (error) {
+      // The old hash still works, so this can wait for the next login
+      logError('Password rehash failed', error)
+    }
   }
 
   // Generate session ID and JWT ID

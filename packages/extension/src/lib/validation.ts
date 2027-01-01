@@ -31,6 +31,26 @@ export function isValidUrl(url: string): boolean {
 }
 
 /**
+ * Whether an API URL would send the password and session over the network
+ * unencrypted: plain HTTP to anything but this machine
+ */
+export function isInsecureApiUrl(url: string): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(url.trim())
+  } catch {
+    return false
+  }
+  const { protocol, hostname } = parsed
+  const isLocal =
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname) ||
+    hostname === '[::1]'
+  return protocol === 'http:' && !isLocal
+}
+
+/**
  * Bookmark input validation
  */
 export function validateBookmarkInput(data: {
