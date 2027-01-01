@@ -29,7 +29,8 @@ export function filterVisibleBookmarks(
   const matchesTags = (bookmark: Bookmark) => {
     if (selectedTags.length === 0) return true
     if (selectedTags.includes('unsorted')) return bookmark.tags.length === 0
-    return selectedTags.some((tagId) => bookmark.tags.includes(tagId))
+    // Every selected tag: adding a tag narrows the results
+    return selectedTags.every((tagId) => bookmark.tags.includes(tagId))
   }
 
   const matchesCollection = (bookmark: Bookmark) => {

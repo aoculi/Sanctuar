@@ -43,6 +43,7 @@ export default function PinnedTags({
               <button
                 key={tag.id}
                 type='button'
+                aria-pressed={isSelected}
                 className={`${styles.tagButton} ${isSelected ? styles.selected : ''}`}
                 onClick={() => onTagClick(tag.id)}
               >

@@ -6,6 +6,8 @@ import {
   useState
 } from 'react'
 
+import { useToast } from '@/components/hooks/providers/useToastProvider'
+
 export type Route =
   | '/login'
   | '/register'
@@ -16,25 +18,33 @@ export type Route =
   | '/tags'
   | '/help'
 
+export type SettingsTab = 'api' | 'security' | 'popup' | 'import' | 'export'
+
 type NavigationOptions = {
   bookmark?: string | null
   tag?: string | null
+  /** Tab to open on the settings page */
+  settingsTab?: SettingsTab
 }
 
 type NavigationContextType = {
   route: Route
-  flash: string | null
   selectedBookmark: string | null
   selectedTag: string | null
+  settingsTab: SettingsTab | null
   navigate: (route: Route, options?: NavigationOptions) => void
+  /**
+   * Shows an error, or clears the messages with null.
+   * Kept for the auth and PIN hooks: new code should use `useToast`.
+   */
   setFlash: (message: string | null) => void
 }
 
 export const NavigationContext = createContext<NavigationContextType>({
   route: '/login',
-  flash: null,
   selectedBookmark: null,
   selectedTag: null,
+  settingsTab: null,
   navigate: () => {},
   setFlash: () => {}
 })
@@ -62,14 +72,16 @@ export function NavigationProvider({
   initialRoute = '/login'
 }: NavigationProviderProps) {
   const [route, setRoute] = useState<Route>(initialRoute)
-  const [flash, setFlashState] = useState<string | null>(null)
+  const toast = useToast()
   const [selectedBookmark, setSelectedBookmark] = useState<string | null>(null)
   const [selectedTag, setSelectedTagState] = useState<string | null>(null)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
 
   const navigate = useCallback(
     (newRoute: Route, options?: NavigationOptions) => {
-      setFlashState(null)
+      toast.clearForNavigation()
       setRoute(newRoute)
+      setSettingsTab(options?.settingsTab ?? null)
 
       if (options?.bookmark) {
         setSelectedBookmark(options.bookmark)
@@ -97,18 +109,22 @@ export function NavigationProvider({
       }
       window.history.replaceState({}, '', url.toString())
     },
-    []
+    [toast]
   )
 
-  const setFlash = useCallback((message: string | null) => {
-    setFlashState(message)
-  }, [])
+  const setFlash = useCallback(
+    (message: string | null) => {
+      if (message === null) toast.clear()
+      else toast.error(message)
+    },
+    [toast]
+  )
 
   const contextValue: NavigationContextType = {
     route,
-    flash,
     selectedBookmark,
     selectedTag,
+    settingsTab,
     navigate,
     setFlash
   }

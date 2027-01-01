@@ -41,6 +41,9 @@ export default function SmartHeader() {
       }
       if (event.key === 'Escape' && isOpen) {
         setIsOpen(false)
+        if (menuRef.current?.contains(document.activeElement)) {
+          triggerRef.current?.focus()
+        }
       }
     },
     [isOpen]
@@ -75,6 +78,7 @@ export default function SmartHeader() {
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
         aria-haspopup='menu'
+        aria-label='Main menu'
       >
         <Logo />
         <ChevronDown

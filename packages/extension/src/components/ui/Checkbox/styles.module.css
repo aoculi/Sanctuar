@@ -3,8 +3,15 @@
   height: 15px;
 }
 
+/* Transparent rather than hidden, so it can still be focused and announced */
 .checkboxContainer input[type='checkbox'] {
-  visibility: hidden;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.checkboxContainer input:focus-visible ~ .checkmark {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .checkmark {

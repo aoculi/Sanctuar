@@ -1,13 +1,17 @@
-import { useMemo, useState } from 'react'
+import { BookmarkPlus } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
 
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useBookmarkSelection } from '@/components/hooks/useBookmarkSelection'
+import { useLibrarySort } from '@/components/hooks/useLibrarySort'
 import { useTagManageModal } from '@/components/hooks/useTagManageModal'
 import type { Bookmark } from '@/lib/types'
 import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
+import BookmarkCreateModal from '@/components/parts/Bookmarks/BookmarkCreateModal'
 import BookmarkEditModal from '@/components/parts/Bookmarks/BookmarkEditModal'
+import BookmarksEmptyState from '@/components/parts/Bookmarks/BookmarksEmptyState'
 import BulkActionBar from '@/components/parts/Bookmarks/BulkActionBar'
 import CreateCollection from '@/components/parts/Bookmarks/CreateCollection'
 import PinnedList from '@/components/parts/Bookmarks/PinnedList'
@@ -17,6 +21,8 @@ import CollectionHeader from '@/components/parts/CollectionHeader'
 import CollectionTree from '@/components/parts/CollectionTree'
 import PinnedTags from '@/components/parts/Tags/PinnedTags'
 import TagManageModal from '@/components/parts/Tags/TagManageModal'
+import ActionBtn from '@/components/ui/ActionBtn'
+import VisuallyHidden from '@/components/ui/VisuallyHidden'
 
 import styles from './styles.module.css'
 
@@ -29,16 +35,27 @@ interface BookmarksViewProps {
 
 export default function BookmarksView({
   searchQuery,
-  selectedTags,
+  selectedTags: requestedTags,
   onSearchChange,
   onSelectedTagsChange
 }: BookmarksViewProps) {
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null)
-  const [pinnedOpen, setPinnedOpen] = useState(true)
   const [editingBookmark, setEditingBookmark] = useState<Bookmark | null>(null)
+  const [isAdding, setIsAdding] = useState(false)
+  const [sort, setSort] = useLibrarySort()
+  const mainRef = useRef<HTMLDivElement>(null)
 
   const { manifest } = useManifest()
   const { settings } = useSettings()
+  // A tag from an old link, or deleted since: nothing would show that it still
+  // filters the list
+  const selectedTags = useMemo(
+    () =>
+      requestedTags.filter(
+        (id) => id === 'unsorted' || manifest?.tags?.some((t) => t.id === id)
+      ),
+    [requestedTags, manifest]
+  )
   const visibleBookmarks = useMemo(
     () =>
       filterVisibleBookmarks(manifest?.items ?? [], {
@@ -58,6 +75,7 @@ export default function BookmarksView({
   )
 
   // Rows in the collapsed "Pinned" section cannot be seen either
+  const [pinnedOpen, setPinnedOpen] = useState(true)
   const selectableBookmarks = useMemo(
     () =>
       pinnedOpen ? visibleBookmarks : visibleBookmarks.filter((b) => !b.pinned),
@@ -81,6 +99,20 @@ export default function BookmarksView({
     )
   }
 
+  const isFiltering = searchQuery.trim() !== '' || selectedTags.length > 0
+
+  const handleClearSearch = () => {
+    onSearchChange('')
+    onSelectedTagsChange([])
+    // The button that was clicked goes away
+    mainRef.current?.focus()
+  }
+
+  const handleShowAllCollections = () => {
+    setSelectedCollectionId(null)
+    mainRef.current?.focus()
+  }
+
   return (
     <>
       {/* Top section - full width */}
@@ -101,27 +133,61 @@ export default function BookmarksView({
       {/* Two column section */}
       <div className={styles.twoColumns}>
         <div className={styles.sidebar}>
-          <CreateCollection />
+          <div className={styles.sidebarActions}>
+            <ActionBtn
+              icon={BookmarkPlus}
+              label='Add bookmark'
+              size='lg'
+              onClick={() => setIsAdding(true)}
+            />
+            <CreateCollection />
+          </div>
           <CollectionTree
             selectedCollectionId={selectedCollectionId}
             onSelectCollection={setSelectedCollectionId}
+            onBookmarksMoved={(ids) => {
+              if (ids.some((id) => selectedIds.has(id))) handleClearSelection()
+            }}
           />
         </div>
-        <div className={styles.main}>
+        <div
+          ref={mainRef}
+          className={styles.main}
+          tabIndex={-1}
+          data-bookmarks-main=''
+        >
           <CollectionHeader
             collectionId={selectedCollectionId}
             onCollectionDeleted={() => setSelectedCollectionId(null)}
           />
-          <BulkActionBar
-            totalCount={selectableBookmarks.length}
-            selectedIds={selectedIds}
-            onSelectAll={handleSelectAll}
-            onClearSelection={handleClearSelection}
-          />
+          {!!manifest?.items?.length && (
+            <BulkActionBar
+              totalCount={selectableBookmarks.length}
+              selectedIds={selectedIds}
+              onSelectAll={handleSelectAll}
+              onClearSelection={handleClearSelection}
+              sort={sort}
+              onSortChange={setSort}
+            />
+          )}
+          <VisuallyHidden role='status'>
+            {isFiltering &&
+              `${visibleBookmarks.length} bookmark${visibleBookmarks.length === 1 ? '' : 's'} found`}
+          </VisuallyHidden>
+          {visibleBookmarks.length === 0 && (
+            <BookmarksEmptyState
+              isFiltering={isFiltering}
+              collectionId={selectedCollectionId}
+              onAddBookmark={() => setIsAdding(true)}
+              onClearSearch={handleClearSearch}
+              onShowAllCollections={handleShowAllCollections}
+            />
+          )}
           <PinnedList
             searchQuery={searchQuery}
             selectedTags={selectedTags}
             selectedCollectionId={selectedCollectionId}
+            sort={sort}
             open={pinnedOpen}
             onOpenChange={setPinnedOpen}
             onEdit={setEditingBookmark}
@@ -133,6 +199,7 @@ export default function BookmarksView({
             searchQuery={searchQuery}
             selectedTags={selectedTags}
             selectedCollectionId={selectedCollectionId}
+            sort={sort}
             onEdit={setEditingBookmark}
             onAddTags={tagModal.openForBookmark}
             selectedIds={selectedIds}
@@ -141,6 +208,15 @@ export default function BookmarksView({
         </div>
       </div>
 
+      <BookmarkCreateModal
+        open={isAdding}
+        onClose={() => setIsAdding(false)}
+        collectionId={
+          selectedCollectionId && selectedCollectionId !== 'uncategorized'
+            ? selectedCollectionId
+            : undefined
+        }
+      />
       <BookmarkEditModal
         bookmark={editingBookmark}
         onClose={() => setEditingBookmark(null)}

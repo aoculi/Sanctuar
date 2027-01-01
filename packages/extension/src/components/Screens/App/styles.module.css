@@ -56,3 +56,38 @@
   justify-content: center;
   height: 100%;
 }
+
+@media (max-width: 800px) {
+  .component {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+
+  .content {
+    padding: 12px;
+    overflow: visible;
+  }
+
+  .container {
+    gap: 20px;
+    height: auto;
+    overflow: visible;
+  }
+
+  .loading {
+    height: 100vh;
+  }
+}
+
+/* No room for the menu between the toggles and the edge */
+@media (max-width: 560px) {
+  .header {
+    justify-content: space-between;
+  }
+
+  .headerToggles {
+    position: static;
+    padding-right: 12px;
+  }
+}

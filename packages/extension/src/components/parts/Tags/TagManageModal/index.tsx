@@ -1,8 +1,10 @@
 import { Edit, Pin, PinOff, Search, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
+import { useLatest } from '@/components/hooks/useLatest'
 import { useTags } from '@/components/hooks/useTags'
 import type { Bookmark, Tag } from '@/lib/types'
 
@@ -29,8 +31,10 @@ export default function TagManageModal({
   bookmarkIds
 }: TagManageModalProps) {
   const { tags, createTag, deleteTag, togglePinTag } = useTags()
-  const { updateBookmark, updateBookmarks, bookmarks } = useBookmarks()
-  const { setFlash } = useNavigation()
+  const { updateBookmark, setTagOnBookmarks, bookmarks } = useBookmarks()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const latest = useLatest({ deleteTag })
 
   const [searchQuery, setSearchQuery] = useState('')
   const [editingTag, setEditingTag] = useState<Tag | null>(null)
@@ -67,16 +71,10 @@ export default function TagManageModal({
 
   const handleTagClick = async (tag: Tag) => {
     if (isBulkMode) {
-      const isSelected = isTagSelected(tag.id)
       try {
-        for (const b of bulkBookmarks) {
-          const newTags = isSelected
-            ? b.tags.filter((id: string) => id !== tag.id)
-            : [...b.tags, tag.id]
-          await updateBookmark(b.id, { tags: newTags })
-        }
+        await setTagOnBookmarks(bookmarkIds, tag.id, !isTagSelected(tag.id))
       } catch (error) {
-        setFlash(`Failed to update tags: ${(error as Error).message}`)
+        toast.error(`Failed to update tags: ${(error as Error).message}`)
       }
       return
     }
@@ -91,7 +89,7 @@ export default function TagManageModal({
     try {
       await updateBookmark(currentBookmark.id, { tags: newTags })
     } catch (error) {
-      setFlash(`Failed to update tags: ${(error as Error).message}`)
+      toast.error(`Failed to update tags: ${(error as Error).message}`)
     }
   }
 
@@ -100,16 +98,19 @@ export default function TagManageModal({
       b.tags.includes(tag.id)
     ).length
 
-    const message =
-      count === 0
-        ? `Delete tag "${tag.name}"?`
-        : `Delete tag "${tag.name}"? It will be removed from ${count} bookmark${count === 1 ? '' : 's'}.`
-
-    if (confirm(message)) {
+    const confirmed = await confirm({
+      title: `Delete tag "${tag.name}"?`,
+      description:
+        count === 0
+          ? undefined
+          : `It will be removed from ${count} bookmark${count === 1 ? '' : 's'}.`,
+      confirmLabel: 'Delete tag'
+    })
+    if (confirmed) {
       try {
-        await deleteTag(tag.id)
+        await latest.current.deleteTag(tag.id)
       } catch (error) {
-        setFlash(`Failed to delete tag: ${(error as Error).message}`)
+        toast.error(`Failed to delete tag: ${(error as Error).message}`)
       }
     }
   }
@@ -118,7 +119,7 @@ export default function TagManageModal({
     try {
       await togglePinTag(tag.id)
     } catch (error) {
-      setFlash(`Failed to update tag: ${(error as Error).message}`)
+      toast.error(`Failed to update tag: ${(error as Error).message}`)
     }
   }
 
@@ -131,15 +132,11 @@ export default function TagManageModal({
     )
 
     if (existing) {
-      if (isBulkMode && bulkBookmarks.length > 0) {
+      if (isBulkMode) {
         try {
-          for (const b of bulkBookmarks) {
-            if (!b.tags.includes(existing.id)) {
-              await updateBookmark(b.id, { tags: [...b.tags, existing.id] })
-            }
-          }
+          await setTagOnBookmarks(bookmarkIds, existing.id, true)
         } catch (error) {
-          setFlash(`Failed to add tag: ${(error as Error).message}`)
+          toast.error(`Failed to add tag: ${(error as Error).message}`)
         }
       } else if (currentBookmark && !isTagSelected(existing.id)) {
         try {
@@ -147,7 +144,7 @@ export default function TagManageModal({
             tags: [...currentBookmark.tags, existing.id]
           })
         } catch (error) {
-          setFlash(`Failed to add tag: ${(error as Error).message}`)
+          toast.error(`Failed to add tag: ${(error as Error).message}`)
         }
       }
       setSearchQuery('')
@@ -157,9 +154,7 @@ export default function TagManageModal({
     try {
       const newTag = await createTag({ name })
       if (isBulkMode && newTag) {
-        for (const b of bulkBookmarks) {
-          await updateBookmark(b.id, { tags: [...b.tags, newTag.id] })
-        }
+        await setTagOnBookmarks(bookmarkIds, newTag.id, true)
       } else if (currentBookmark && newTag) {
         await updateBookmark(currentBookmark.id, {
           tags: [...currentBookmark.tags, newTag.id]
@@ -167,7 +162,7 @@ export default function TagManageModal({
       }
       setSearchQuery('')
     } catch (error) {
-      setFlash(`Failed to create tag: ${(error as Error).message}`)
+      toast.error(`Failed to create tag: ${(error as Error).message}`)
     }
   }
 
@@ -202,6 +197,7 @@ export default function TagManageModal({
               <Input
                 type='text'
                 placeholder='Search or create tag...'
+                aria-label='Search or create tag'
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleCreateTag()}
@@ -223,6 +219,14 @@ export default function TagManageModal({
               ) : (
                 filteredTags.map((tag: Tag) => {
                   const selected = isTagSelected(tag.id)
+                  const tagItem = (
+                    <TagItem
+                      tagId={tag.id}
+                      tagName={tag.name}
+                      tags={tags}
+                      size='default'
+                    />
+                  )
                   return (
                     <div
                       key={tag.id}
@@ -231,14 +235,18 @@ export default function TagManageModal({
                         isBulkMode || currentBookmark ? () => handleTagClick(tag) : undefined
                       }
                     >
-                      <div className={styles.tagContent}>
-                        <TagItem
-                          tagId={tag.id}
-                          tagName={tag.name}
-                          tags={tags}
-                          size='default'
-                        />
-                      </div>
+                      {isBulkMode || currentBookmark ? (
+                        // Its click is handled by the row
+                        <button
+                          type='button'
+                          className={`${styles.tagContent} ${styles.tagToggle}`}
+                          aria-pressed={selected}
+                        >
+                          {tagItem}
+                        </button>
+                      ) : (
+                        <div className={styles.tagContent}>{tagItem}</div>
+                      )}
                       <div
                         className={styles.tagActions}
                         onClick={(e) => e.stopPropagation()}
@@ -248,12 +256,14 @@ export default function TagManageModal({
                           size='sm'
                           onClick={() => handleTogglePin(tag)}
                           title={tag.pinned ? 'Unpin tag' : 'Pin tag'}
+                          aria-label={`${tag.pinned ? 'Unpin' : 'Pin'} tag ${tag.name}`}
                         />
                         <ActionBtn
                           icon={Edit}
                           size='sm'
                           onClick={() => setEditingTag(tag)}
                           title='Edit tag'
+                          aria-label={`Edit tag ${tag.name}`}
                         />
                         <ActionBtn
                           icon={Trash2}
@@ -261,6 +271,7 @@ export default function TagManageModal({
                           danger
                           onClick={() => handleDelete(tag)}
                           title='Delete tag'
+                          aria-label={`Delete tag ${tag.name}`}
                         />
                       </div>
                     </div>

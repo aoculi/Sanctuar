@@ -17,8 +17,14 @@ vi.mock('@/components/hooks/useCollections', () => ({
 vi.mock('@/components/hooks/providers/useSettingsProvider', () => ({
   useSettings: () => ({ settings: { showHiddenBookmarks: false } })
 }))
-vi.mock('@/components/hooks/providers/useNavigationProvider', () => ({
-  useNavigation: () => ({ setFlash: vi.fn() })
+vi.mock('@/components/hooks/providers/useToastProvider', () => ({
+  useToast: () => ({ success: vi.fn(), error: vi.fn() })
+}))
+vi.mock('@/components/hooks/providers/useConfirmProvider', () => ({
+  useConfirm: () => vi.fn()
+}))
+vi.mock('@/components/hooks/useBookmarkActions', () => ({
+  useBookmarkActions: () => ({ moveToCollection: vi.fn() })
 }))
 
 import CollectionHeader from '@/components/parts/CollectionHeader'

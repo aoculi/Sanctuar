@@ -9,25 +9,12 @@ import { validateBookmarkInput } from '@/lib/validation'
 export function useBookmarks() {
   const { manifest, save } = useManifest()
 
-  const validateBookmark = useCallback(
-    (data: {
-      url: string
-      title: string
-      note: string
-      picture: string
-      tags: string[]
-    }) => {
-      return validateBookmarkInput(data)
-    },
-    []
-  )
-
   const addBookmark = useCallback(
     async (bookmark: Omit<Bookmark, 'id' | 'created_at' | 'updated_at'>) => {
       if (!manifest) return
 
       // Validate input
-      const validationError = validateBookmark({
+      const validationError = validateBookmarkInput({
         url: bookmark.url,
         title: bookmark.title,
         note: bookmark.note,
@@ -52,19 +39,28 @@ export function useBookmarks() {
       })
       return newBookmark
     },
-    [manifest, validateBookmark, save]
+    [manifest, save]
   )
 
   /**
-   * Put a previously deleted bookmark back exactly as it was (same id and
-   * timestamps). Used by "Undo" after removing a bookmark.
+   * Put a bookmark back as it was before it was deleted or edited. Used by
+   * "Undo", so it is not validated: what was in the vault may always return.
    */
   const restoreBookmark = useCallback(
     async (bookmark: Bookmark) => {
       if (!manifest) return
       const items = manifest.items || []
-      if (items.some((item: Bookmark) => item.id === bookmark.id)) return
-      await save({ ...manifest, items: [...items, bookmark] })
+      const exists = items.some((item: Bookmark) => item.id === bookmark.id)
+      await save({
+        ...manifest,
+        items: exists
+          ? items.map((item: Bookmark) =>
+              item.id === bookmark.id
+                ? { ...bookmark, updated_at: Date.now() }
+                : item
+            )
+          : [...items, bookmark]
+      })
     },
     [manifest, save]
   )
@@ -85,7 +81,7 @@ export function useBookmarks() {
 
       // Validate all bookmarks first
       for (const bookmark of bookmarks) {
-        const validationError = validateBookmark({
+        const validationError = validateBookmarkInput({
           url: bookmark.url,
           title: bookmark.title,
           note: bookmark.note,
@@ -112,7 +108,7 @@ export function useBookmarks() {
         items: [...(manifest.items || []), ...newBookmarks]
       })
     },
-    [manifest, validateBookmark, save]
+    [manifest, save]
   )
 
   const updateBookmark = useCallback(
@@ -135,7 +131,10 @@ export function useBookmarks() {
             picture: updates.picture ?? existingBookmark.picture,
             tags: updates.tags ?? existingBookmark.tags
           }
-          const validationError = validateBookmark(validationData)
+          const validationError = validateBookmarkInput(
+            validationData,
+            existingBookmark.url
+          )
           if (validationError) {
             throw new Error(validationError)
           }
@@ -151,7 +150,7 @@ export function useBookmarks() {
         )
       })
     },
-    [manifest, validateBookmark, save]
+    [manifest, save]
   )
 
   const deleteBookmark = useCallback(
@@ -198,6 +197,39 @@ export function useBookmarks() {
     [manifest, save]
   )
 
+  /**
+   * Add a tag to several bookmarks, or remove it from them, in a single save.
+   * Bookmarks that are already right are left untouched.
+   */
+  const setTagOnBookmarks = useCallback(
+    async (ids: string[], tagId: string, tagged: boolean) => {
+      if (!manifest) return
+
+      const idSet = new Set(ids)
+      const needsChange = (item: Bookmark) =>
+        idSet.has(item.id) && item.tags.includes(tagId) !== tagged
+      const items = manifest.items || []
+      if (!items.some(needsChange)) return
+
+      const now = Date.now()
+      await save({
+        ...manifest,
+        items: items.map((item: Bookmark) =>
+          needsChange(item)
+            ? {
+                ...item,
+                tags: tagged
+                  ? [...item.tags, tagId]
+                  : item.tags.filter((id) => id !== tagId),
+                updated_at: now
+              }
+            : item
+        )
+      })
+    },
+    [manifest, save]
+  )
+
   const getBookmark = useCallback(
     (id: string): Bookmark | undefined => {
       return manifest?.items?.find((item: Bookmark) => item.id === id)
@@ -228,6 +260,7 @@ export function useBookmarks() {
     addBookmarks,
     updateBookmark,
     updateBookmarks,
+    setTagOnBookmarks,
     deleteBookmark,
     deleteBookmarks,
     restoreBookmark,

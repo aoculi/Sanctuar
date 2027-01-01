@@ -127,3 +127,20 @@
   color: var(--text-light);
   margin: 0 0 20px;
 }
+
+@media (max-width: 560px) {
+  .component {
+    padding: 12px;
+  }
+
+  .menu {
+    left: 12px;
+    transform: translateY(-8px) scale(0.95);
+    min-width: min(320px, calc(100vw - 24px));
+    padding: 20px;
+  }
+
+  .menuOpen {
+    transform: none;
+  }
+}

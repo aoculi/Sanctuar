@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -34,9 +35,21 @@ vi.mock('@/components/hooks/useLockTimerReset', () => ({
 }))
 vi.mock('@/components/parts/SmartHeader', () => ({ default: () => null }))
 
+const renderApp = () =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <App />
+    </QueryClientProvider>
+  )
+
+// The toaster keeps an empty alert region on the page, so look for the text
+const findAlert = async (message: RegExp) =>
+  expect((await screen.findByText(message)).closest('[role=alert]')).not.toBe(
+    null
+  )
+
 describe('full page: failed saves', () => {
   beforeEach(() => {
-    vi.stubGlobal('confirm', () => true)
     // about:blank: happy-dom follows the row's link when a button in it is clicked
     startFrom(manifest({ items: [bookmark('a', { url: 'about:blank' })] }))
   })
@@ -50,35 +63,36 @@ describe('full page: failed saves', () => {
     ]
   ])('tells the user when %s', async (_, error, message) => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     save.mockRejectedValueOnce(error)
 
     await user.click(await screen.findByTitle('Delete'))
+    await user.click(screen.getByRole('button', { name: 'Delete bookmark' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    await findAlert(message)
   })
 
   it('tells the user when a collection cannot be created', async () => {
     const user = userEvent.setup()
-    render(<App />)
+    renderApp()
     save.mockRejectedValueOnce(new VaultFullError())
 
     await user.click(await screen.findByText(/new collection|create collection|add collection/i))
     await user.keyboard('Recipes{Enter}')
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/vault is full/)
+    await findAlert(/vault is full/)
   })
 
   it('warns before the vault is full, and only then', async () => {
-    const { unmount } = render(<App />)
+    const { unmount } = renderApp()
     await screen.findByText('a', { selector: 'a span' })
-    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/% full/)).toBeNull()
     unmount()
 
     startFrom(
       manifest({ items: [bookmark('a', { note: 'x'.repeat(4_600_000) })] })
     )
-    render(<App />)
-    expect(await screen.findByRole('alert')).toHaveTextContent(/92% full/)
+    renderApp()
+    await findAlert(/92% full/)
   })
 })

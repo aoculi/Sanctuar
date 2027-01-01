@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
 import usePopupSize from '@/components/hooks/usePopupSize'
@@ -65,7 +66,8 @@ const emptyBookmark = {
 
 export default function Bookmark() {
   usePopupSize('compact')
-  const { selectedBookmark, setFlash } = useNavigation()
+  const { selectedBookmark } = useNavigation()
+  const toast = useToast()
   const { isSaving, isLoading: manifestLoading } = useManifest()
   const { settings, isLoading: settingsLoading } = useSettings()
   const {
@@ -152,7 +154,7 @@ export default function Bookmark() {
 
     const loadCurrentPage = async () => {
       setIsLoading(true)
-      setFlash(null)
+      toast.clear()
 
       const result = await captureCurrentPage()
       if (result.ok) {
@@ -197,7 +199,8 @@ export default function Bookmark() {
           setInitialFormData(captured)
         }
       } else {
-        setFlash(result.error)
+        // Stays until dismissed: it explains why the form is empty
+        toast.error(result.error, { duration: null })
         // Set empty form data so BookmarkForm renders instead of showing a spinner
         setInitialFormData({ url: '', title: '', note: '', description: '', picture: '', tags: [], collectionId: undefined, hidden: false })
       }
@@ -207,7 +210,7 @@ export default function Bookmark() {
     }
 
     loadCurrentPage()
-  }, [selectedBookmark, setFlash, bookmarks, manifestLoading, settingsLoading])
+  }, [selectedBookmark, toast, bookmarks, manifestLoading, settingsLoading])
 
   const handleRefreshMetadata = async () => {
     if (!initialFormData.url?.trim()) {
@@ -215,7 +218,7 @@ export default function Bookmark() {
     }
 
     setIsRefreshing(true)
-    setFlash(null)
+    toast.clear()
 
     try {
       const result = await refreshBookmarkMetadata(initialFormData.url.trim())
@@ -229,12 +232,12 @@ export default function Bookmark() {
           ...(result.description ? { description: result.description } : {})
         }))
       } else {
-        setFlash(result.error)
+        toast.error(result.error)
       }
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : 'Failed to refresh metadata'
-      setFlash(errorMessage)
+      toast.error(errorMessage)
     } finally {
       setIsRefreshing(false)
     }
@@ -262,7 +265,7 @@ export default function Bookmark() {
       if (created) setOutcome({ kind: 'created', bookmark: created })
       return !!created
     } catch (error) {
-      setFlash(
+      toast.error(
         'Failed to save bookmark: ' +
           ((error as Error).message ?? 'Unknown error')
       )
@@ -291,7 +294,7 @@ export default function Bookmark() {
         await createBookmark(data)
       }
     } catch (error) {
-      setFlash(
+      toast.error(
         'Failed to save bookmark: ' +
           ((error as Error).message ?? 'Unknown error')
       )
@@ -310,7 +313,7 @@ export default function Bookmark() {
       await deleteBookmark(snapshot.id)
       setOutcome({ kind: 'removed', bookmark: snapshot })
     } catch (error) {
-      setFlash(
+      toast.error(
         'Failed to remove bookmark: ' +
           ((error as Error).message ?? 'Unknown error')
       )
@@ -330,12 +333,7 @@ export default function Bookmark() {
         setIsEditingSaved(false)
         setInitialFormData(toFormData(outcome.bookmark))
       } else if (outcome.kind === 'updated') {
-        const { id, created_at, updated_at, ...fields } = outcome.previous
-        // Explicit description: an absent key would keep the edited value
-        await updateBookmark(id, {
-          ...fields,
-          description: outcome.previous.description
-        })
+        await restoreBookmark(outcome.previous)
         setInitialFormData(toFormData(outcome.previous))
       } else {
         await restoreBookmark(outcome.bookmark)
@@ -346,7 +344,7 @@ export default function Bookmark() {
       }
       setOutcome(null)
     } catch (error) {
-      setFlash('Undo failed: ' + ((error as Error).message ?? 'Unknown error'))
+      toast.error('Undo failed: ' + ((error as Error).message ?? 'Unknown error'))
     } finally {
       setIsWorking(false)
     }
@@ -547,6 +545,7 @@ export default function Bookmark() {
             initialData={initialFormData}
             onSubmit={handleSubmit}
             isSubmitting={isSaving}
+            savedUrl={bookmark?.id ? bookmark.url : undefined}
             submitLabel={submitLabel}
             layout='popup'
             autoFocusNote={!bookmark?.id}

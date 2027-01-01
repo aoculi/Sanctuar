@@ -1,30 +1,9 @@
-.container {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  overflow: hidden;
-  position: relative;
-}
-
-.content {
-  position: relative;
-  flex: 1;
+.component {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 30px;
-  margin: 0 auto;
-  padding: 0 50px;
-  z-index: 2;
-  height: auto;
   width: 100%;
-}
-
-.header {
-  text-align: center;
-  margin-bottom: 10px;
 }
 
 .error {
