@@ -7,7 +7,7 @@ import {
   useState
 } from 'react'
 
-import { STORAGE_KEYS } from '@/lib/constants'
+import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
 import {
   clearStorageItem,
   getAutoLockTimeout,
@@ -111,11 +111,11 @@ export async function checkAndApplyAutoLock(): Promise<void> {
   if (timeSinceCreation > autoLockTimeoutMs) {
     // If PIN is configured, lock and require PIN (soft lock - keep session)
     if (pinStore) {
+      // Remove secrets before setting the lock flag so observers never see
+      // keystore + is_locked at the same time (which would flash the PIN screen).
+      // Only clear keystore — encrypted manifest can stay for offline PIN unlock
+      await storageApi.local.remove([STORAGE_KEYS.KEYSTORE])
       await storageApi.local.set({ [STORAGE_KEYS.IS_SOFT_LOCKED]: true })
-      await storageApi.local.remove([
-        STORAGE_KEYS.KEYSTORE,
-        STORAGE_KEYS.MANIFEST
-      ])
     }
     // If no PIN configured but timeout expired, this shouldn't happen
     // (timeout should be Infinity), but if it does, keep session unlocked
@@ -123,7 +123,7 @@ export async function checkAndApplyAutoLock(): Promise<void> {
   }
 }
 
-async function calculateUnlockState(
+export async function calculateUnlockState(
   isAuthenticated: boolean,
   session: AuthSession
 ): Promise<UnlockStateResult> {
@@ -131,30 +131,30 @@ async function calculateUnlockState(
     return { state: 'not-authenticated', canUnlockWithPin: false }
   }
 
-  const [keystore, isLocked, pinStore] = await Promise.all([
-    getStorageItem(STORAGE_KEYS.KEYSTORE),
-    getStorageItem<boolean>(STORAGE_KEYS.IS_SOFT_LOCKED),
-    getPinStore(session.userId)
+  const storageApi =
+    typeof browser !== 'undefined' && browser.storage
+      ? browser.storage
+      : chrome.storage
+
+  // Single snapshot read — avoids inconsistent keystore vs lock-flag pairs
+  const snapshot = await storageApi.local.get([
+    STORAGE_KEYS.KEYSTORE,
+    STORAGE_KEYS.IS_SOFT_LOCKED,
+    getPinStoreKey(session.userId)
   ])
 
-  // Can unlock with PIN if PIN store exists
+  const keystore = snapshot[STORAGE_KEYS.KEYSTORE]
+  const pinStore = snapshot[getPinStoreKey(session.userId)]
   const canUnlockWithPin = !!pinStore
 
-  // Explicit soft lock flag takes precedence
-  if (isLocked) {
-    return { state: 'locked', canUnlockWithPin }
+  // Keystore presence is the source of truth for "unlocked". A stale is_locked
+  // flag can remain true briefly during unlock/auto-lock writes while keystore
+  // still exists; treating that as locked incorrectly flashes the PIN screen.
+  if (keystore) {
+    return { state: 'unlocked', canUnlockWithPin: false }
   }
 
-  // No keystore means locked (need to unlock with password or PIN)
-  if (!keystore) {
-    return { state: 'locked', canUnlockWithPin }
-  }
-
-  // If keystore exists and not explicitly locked, user is unlocked
-  // Auto-lock is handled separately by checkAndApplyAutoLock on popup open
-  // This prevents race conditions where calculateUnlockState would re-lock
-  // during an active unlock operation
-  return { state: 'unlocked', canUnlockWithPin: false }
+  return { state: 'locked', canUnlockWithPin }
 }
 
 export function UnlockStateProvider({ children }: UnlockStateProviderProps) {
@@ -185,6 +185,7 @@ export function UnlockStateProvider({ children }: UnlockStateProviderProps) {
       // This prevents unmounting components (like PinUnlock) during state updates
       if (!hasInitialized) {
         setIsLoading(true)
+        await checkAndApplyAutoLock()
       }
       await refreshUnlockState()
       setIsLoading(false)

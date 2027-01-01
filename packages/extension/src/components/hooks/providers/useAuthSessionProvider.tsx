@@ -11,6 +11,10 @@ import type { KdfParams, LoginResponse } from '@/api/auth-api'
 import { fetchRefreshToken } from '@/api/auth-api'
 import { MIN_REFRESH_INTERVAL, STORAGE_KEYS } from '@/lib/constants'
 import {
+  bootstrapAuthSession,
+  loginResponseToSession
+} from '@/lib/sessionBootstrap'
+import {
   clearStorageItem,
   getPinStore,
   getStorageItem,
@@ -79,7 +83,7 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
         if (pinStore) {
           await Promise.allSettled([
             clearStorageItem(STORAGE_KEYS.KEYSTORE).catch(() => {}),
-            clearStorageItem(STORAGE_KEYS.MANIFEST).catch(() => {})
+            setStorageItem(STORAGE_KEYS.IS_SOFT_LOCKED, true).catch(() => {})
           ])
           return
         }
@@ -104,72 +108,44 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
 
   useEffect(() => {
     const loadAndRefreshSession = async () => {
-      const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+      const storedSession = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+      const result = await bootstrapAuthSession({
+        storedSession,
+        minRefreshIntervalMs: MIN_REFRESH_INTERVAL,
+        fetchRefreshToken,
+        getPinStore
+      })
 
-      if (
-        !session ||
-        !session.token ||
-        !session.expiresAt ||
-        !session.createdAt
-      ) {
+      if (result.kind === 'none') {
+        setSessionState(result.session)
         setIsAuthenticated(false)
+        if (!storedSession?.token) {
+          setIsLoading(false)
+          return
+        }
+        await clearStorageItem(STORAGE_KEYS.SESSION).catch(() => {})
         setIsLoading(false)
         return
       }
 
-      const now = Date.now()
-      const timeUntilExpiry = session.expiresAt - now
-
-      // Determine if we should attempt token refresh:
-      // 1. Token is expired (timeUntilExpiry <= 0)
-      // 2. Token needs refresh based on MIN_REFRESH_INTERVAL
-      const timeSinceCreation = now - session.createdAt
-      const shouldRefresh = timeUntilExpiry <= 0 || timeSinceCreation > MIN_REFRESH_INTERVAL
-
-      if (shouldRefresh) {
+      setSessionState(result.session)
+      setIsAuthenticated(true)
+      if (result.persistSession) {
         try {
-          const refreshResponse = await fetchRefreshToken()
-          const updatedSession: AuthSession = {
-            ...session,
-            token: refreshResponse.token,
-            expiresAt: refreshResponse.expires_at
-            // Keep original createdAt - don't reset auto-lock timer on token refresh
-          }
-          setSessionState(updatedSession)
-          setIsAuthenticated(true)
-          try {
-            await setStorageItem(STORAGE_KEYS.SESSION, updatedSession)
-          } catch (storageError) {
-            console.warn(
-              'Failed to save refreshed session to storage:',
-              storageError
-            )
-          }
-          setIsLoading(false)
-          return
-        } catch (error) {
-          // Token refresh failed (network error, server error, etc.)
-          // We keep the existing session but mark it as needing refresh
-          // User will still be "authenticated" but API calls may fail until refresh succeeds
-          console.warn('Token refresh failed, keeping existing session:', error)
-          
-          // If token is actually expired, we'll still keep the session
-          // The PIN unlock flow will handle refreshing before API calls
-          setSessionState(session)
-          setIsAuthenticated(true)
-          setIsLoading(false)
-          return
+          await setStorageItem(STORAGE_KEYS.SESSION, result.persistSession)
+        } catch (storageError) {
+          console.warn(
+            'Failed to save refreshed session to storage:',
+            storageError
+          )
         }
       }
-
-      // Session is still valid and within timeout
-      setSessionState(session)
-      setIsAuthenticated(true)
       setIsLoading(false)
     }
 
     loadAndRefreshSession()
-  }, [clearSession])
+    // Initial bootstrap only — do not re-run when clearSession identity changes
+  }, [])
 
   // Listen for storage changes to sync authentication state across windows/tabs
   useEffect(() => {
@@ -205,14 +181,7 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
   }, [])
 
   const setSession = useCallback(async (response: LoginResponse) => {
-    const data: AuthSession = {
-      userId: response.user_id,
-      token: response.token,
-      expiresAt: response.expires_at,
-      createdAt: response.created_at,
-      kdf: response.kdf,
-      wrappedMk: response.wrapped_mk
-    }
+    const data = loginResponseToSession(response)
 
     setSessionState(data)
     setIsAuthenticated(true)

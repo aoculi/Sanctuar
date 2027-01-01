@@ -144,6 +144,41 @@ export function setStorageItem(key: string, value: unknown): Promise<void> {
 }
 
 /**
+ * Set multiple values in chrome.storage.local atomically.
+ * All changes fire as a single storage onChanged event, preventing race
+ * conditions where observers see a partial update.
+ */
+export function setStorageItems(items: Record<string, unknown>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (!isStorageAvailable()) {
+      reject(
+        new StorageError(
+          'chrome.storage.local is not available',
+          'set',
+          Object.keys(items).join(',')
+        )
+      )
+      return
+    }
+
+    chrome.storage.local.set(items, () => {
+      if (chrome.runtime.lastError) {
+        reject(
+          new StorageError(
+            `Failed to set storage items: ${chrome.runtime.lastError.message}`,
+            'set',
+            Object.keys(items).join(','),
+            chrome.runtime.lastError
+          )
+        )
+        return
+      }
+      resolve()
+    })
+  })
+}
+
+/**
  * Remove value from chrome.storage.local
  * @param key - Storage key
  * @returns Promise resolving to void on success

@@ -9,6 +9,7 @@ import { fetchRefreshToken } from '@/api/auth-api'
 import { fetchVaultManifest } from '@/api/vault-api'
 import {
   useManifest,
+  loadManifestData,
   saveManifestData
 } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
@@ -40,10 +41,8 @@ export type PinPhase = 'idle' | 'verifying' | 'unlocking' | 'loading'
  * preventing the extension from being stuck in a partial "unlocked" state.
  */
 async function relockVault(): Promise<void> {
-  await Promise.allSettled([
-    setStorageItem(STORAGE_KEYS.IS_SOFT_LOCKED, true),
-    clearStorageItem(STORAGE_KEYS.KEYSTORE)
-  ])
+  await clearStorageItem(STORAGE_KEYS.KEYSTORE).catch(() => {})
+  await setStorageItem(STORAGE_KEYS.IS_SOFT_LOCKED, true).catch(() => {})
 }
 
 export const useQueryPin = () => {
@@ -113,9 +112,16 @@ export const useQueryPin = () => {
         await saveManifestData(manifestData)
         setManifestFromLogin(manifestData)
       } catch (error) {
-        // Re-lock the vault so the extension doesn't end up in an inconsistent
-        // state where the keystore is set but no manifest is loaded.
-        // The user will be prompted for their PIN again on next popup open.
+        const apiError = error as ApiError
+        // Offline or API unreachable: use encrypted manifest already on disk
+        if (apiError?.status === -1) {
+          const cached = await loadManifestData()
+          if (cached) {
+            setManifestFromLogin(cached)
+            setPhase('idle')
+            return result
+          }
+        }
         await relockVault()
         throw error
       }

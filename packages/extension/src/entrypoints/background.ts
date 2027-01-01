@@ -193,20 +193,17 @@ async function checkAuthState(): Promise<boolean> {
 
     const result = await storageApi.local.get([
       STORAGE_KEYS.SESSION,
-      STORAGE_KEYS.KEYSTORE,
-      STORAGE_KEYS.IS_SOFT_LOCKED
+      STORAGE_KEYS.KEYSTORE
     ])
     const authSession = result[STORAGE_KEYS.SESSION] as AuthSession | undefined
     const keystore = result[STORAGE_KEYS.KEYSTORE]
-    const isLocked = result[STORAGE_KEYS.IS_SOFT_LOCKED] as boolean | undefined
 
     return !!(
       authSession &&
       authSession.token &&
       authSession.expiresAt &&
       authSession.expiresAt > Date.now() &&
-      keystore &&
-      !isLocked
+      keystore
     )
   } catch (error) {
     console.error('Failed to check auth state:', error)
