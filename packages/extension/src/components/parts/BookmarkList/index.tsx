@@ -5,8 +5,8 @@ import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useDragReorder, type SimpleDropZone } from '@/components/hooks/useDragReorder'
 import { useTags } from '@/components/hooks/useTags'
-import { filterBookmarks } from '@/lib/bookmarkUtils'
 import type { Bookmark } from '@/lib/types'
+import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
 import BookmarkRow from '@/components/parts/Bookmarks/BookmarkRow'
 
@@ -50,33 +50,13 @@ export default function BookmarkList({
   } = useDragReorder<SimpleDropZone>()
 
   const filteredBookmarks = useMemo(() => {
-    let filtered = bookmarks.filter((b: Bookmark) => !b.pinned)
-
-    if (!settings.showHiddenBookmarks) {
-      filtered = filtered.filter((bookmark) => !bookmark.hidden)
-    }
-
-    filtered = filterBookmarks(filtered, tags, searchQuery)
-
-    if (selectedTags.length > 0) {
-      if (selectedTags.includes('unsorted')) {
-        filtered = filtered.filter((bookmark) => bookmark.tags.length === 0)
-      } else {
-        filtered = filtered.filter((bookmark) =>
-          selectedTags.some((tagId) => bookmark.tags.includes(tagId))
-        )
-      }
-    }
-
-    if (selectedCollectionId) {
-      if (selectedCollectionId === 'uncategorized') {
-        filtered = filtered.filter((bookmark) => !bookmark.collectionId)
-      } else {
-        filtered = filtered.filter(
-          (bookmark) => bookmark.collectionId === selectedCollectionId
-        )
-      }
-    }
+    const filtered = filterVisibleBookmarks(bookmarks, {
+      tags,
+      searchQuery,
+      selectedTags,
+      collectionId: selectedCollectionId,
+      showHidden: settings.showHiddenBookmarks
+    }).filter((bookmark) => !bookmark.pinned)
 
     return filtered.sort((a: Bookmark, b: Bookmark) => {
       const orderA = a.order ?? Number.MAX_SAFE_INTEGER

@@ -5,8 +5,8 @@ import { useNavigation } from '@/components/hooks/providers/useNavigationProvide
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useTags } from '@/components/hooks/useTags'
-import { filterBookmarks } from '@/lib/bookmarkUtils'
 import type { Bookmark } from '@/lib/types'
+import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
 import BookmarkRow from '@/components/parts/Bookmarks/BookmarkRow'
 import Collapsible from '@/components/ui/Collapsible'
@@ -38,38 +38,13 @@ export default function PinnedList({
   const { setFlash } = useNavigation()
 
   const pinnedBookmarks = useMemo(() => {
-    // Get pinned bookmarks
-    let filtered = bookmarks.filter((bookmark: Bookmark) => bookmark.pinned)
-
-    // Filter out hidden bookmarks when showHiddenBookmarks is false
-    if (!settings.showHiddenBookmarks) {
-      filtered = filtered.filter((bookmark) => !bookmark.hidden)
-    }
-
-    // Apply search filter
-    filtered = filterBookmarks(filtered, tags, searchQuery)
-
-    // Apply tag filter
-    if (selectedTags.length > 0) {
-      if (selectedTags.includes('unsorted')) {
-        filtered = filtered.filter((bookmark) => bookmark.tags.length === 0)
-      } else {
-        filtered = filtered.filter((bookmark) =>
-          selectedTags.some((tagId) => bookmark.tags.includes(tagId))
-        )
-      }
-    }
-
-    // Apply collection filter
-    if (selectedCollectionId) {
-      if (selectedCollectionId === 'uncategorized') {
-        filtered = filtered.filter((bookmark) => !bookmark.collectionId)
-      } else {
-        filtered = filtered.filter(
-          (bookmark) => bookmark.collectionId === selectedCollectionId
-        )
-      }
-    }
+    const filtered = filterVisibleBookmarks(bookmarks, {
+      tags,
+      searchQuery,
+      selectedTags,
+      collectionId: selectedCollectionId,
+      showHidden: settings.showHiddenBookmarks
+    }).filter((bookmark) => bookmark.pinned)
 
     return filtered.sort(
       (a: Bookmark, b: Bookmark) => b.updated_at - a.updated_at
