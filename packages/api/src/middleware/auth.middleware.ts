@@ -60,8 +60,9 @@ export async function requireAuth(c: Context, next: Next) {
 }
 
 /**
- * Auth for POST /auth/refresh — accepts expired access tokens while the DB
- * session is still valid (long offline + PIN unlock scenario).
+ * Auth for POST /auth/refresh and POST /auth/logout — accepts expired access
+ * tokens while the DB session is still valid (long offline + PIN unlock
+ * scenario). Any token that can refresh a session must also be able to end it.
  */
 export async function requireAuthForRefresh(c: Context, next: Next) {
   const authHeader = c.req.header('Authorization')

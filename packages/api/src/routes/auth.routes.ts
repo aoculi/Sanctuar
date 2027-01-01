@@ -166,7 +166,8 @@ auth.post(
  * POST /auth/logout
  *
  * Invalidate current session (server-side revocation)
- * - Verifies Bearer token
+ * - Verifies Bearer token; an expired access token is accepted while the
+ *   server session is valid, otherwise that session could still be refreshed
  * - Marks session as revoked in database
  * - Returns success confirmation
  *
@@ -178,10 +179,10 @@ auth.post(
  *   }
  *
  * Errors:
- *   - 401: Missing, invalid, or expired token
+ *   - 401: Missing or invalid token, or session already expired/revoked
  *   - 500: Server error
  */
-auth.post('/logout', requireAuth, async (c) => {
+auth.post('/logout', requireAuthForRefresh, async (c) => {
   try {
     // Get JWT ID from authenticated context (attached by middleware)
     const jwtId = (c.req.raw as any).jwtId as string

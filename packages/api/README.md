@@ -91,6 +91,9 @@ POST /auth/refresh
   → requireAuthForRefresh: expired JWT allowed if signature valid
   → DB session must exist, not revoked, expires_at > now
   → new access token + extended DB session
+
+POST /auth/logout
+  → same check as refresh, so an expired access token still ends the session
 ```
 
 After **30 days** without a successful refresh (or explicit logout), the user must log in with password again.
@@ -146,7 +149,7 @@ Base URL: `http://127.0.0.1:3500`
 # Auth
 POST   /auth/register
 POST   /auth/login
-POST   /auth/logout            (requires Bearer token, non-expired)
+POST   /auth/logout            (Bearer token; expired access token OK if server session valid)
 POST   /auth/refresh           (Bearer token; expired access token OK if server session valid)
 GET    /auth/session           (requires Bearer token, non-expired)
 
@@ -186,7 +189,7 @@ Tests **never use `sqlite.db` or production data**:
 - Each route test file calls `createTestDatabase()` and `mock.module('…/database/db')` for an isolated in-memory DB
 - `src/database/db.ts` refuses non-test URLs when `BUN_TEST=1` (e.g. `sqlite.db` from a stray `.env`)
 
-Use `.env.test` via `bun run test` (`--env-file=.env.test`). Do not point tests at `.env` / `.env.production`.
+No `.env` file is needed: the preload sets everything, and overrides `JWT_SECRET` and `DATABASE_URL` even if a local `.env` defines them. `bun run test` also reads an optional `.env.test`. Do not point tests at `.env` / `.env.production`.
 
 ```bash
 bun test                  # full suite (from packages/api)

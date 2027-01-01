@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
+import {
+  expireDbSession,
+  getJwtId,
+  signExpiredAccessToken
+} from '../../helpers/auth'
 import { testUsers } from '../../helpers/fixtures'
 import { clearDatabase, createTestDatabase } from '../../helpers/setup'
 import { generateHeaders } from '../../helpers/utils'
@@ -20,6 +25,7 @@ describe('POST /auth/logout', () => {
   const app = new Hono().route('/auth', authRoutes)
   const client = testClient(app) as any
   let token: string
+  let userId: string
 
   beforeEach(async () => {
     clearDatabase(sqlite)
@@ -31,6 +37,7 @@ describe('POST /auth/logout', () => {
     })
     const loginData: any = await loginRes.json()
     token = loginData.token
+    userId = loginData.user_id
   })
 
   afterEach(() => {
@@ -118,6 +125,31 @@ describe('POST /auth/logout', () => {
     // Try to check session with revoked token
     const res = await client.auth.session.$get({}, generateHeaders(token))
 
+    expect(res.status).toBe(401)
+  })
+
+  it('should revoke the session with an expired access token', async () => {
+    const expiredToken = await signExpiredAccessToken(userId, getJwtId(token))
+
+    const res = await client.auth.logout.$post({}, generateHeaders(expiredToken))
+    expect(res.status).toBe(200)
+
+    // Neither the expired token nor the original one can revive the session
+    for (const oldToken of [expiredToken, token]) {
+      const refreshRes = await client.auth.refresh.$post(
+        {},
+        generateHeaders(oldToken)
+      )
+      expect(refreshRes.status).toBe(401)
+      const data: any = await refreshRes.json()
+      expect(data.error).toBe('Session has been revoked')
+    }
+  })
+
+  it('should return 401 when the server session has expired', async () => {
+    expireDbSession(sqlite, getJwtId(token))
+
+    const res = await client.auth.logout.$post({}, generateHeaders(token))
     expect(res.status).toBe(401)
   })
 })
