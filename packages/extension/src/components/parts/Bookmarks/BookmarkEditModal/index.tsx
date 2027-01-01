@@ -32,7 +32,8 @@ export default function BookmarkEditModal({
         description: data.description || undefined,
         picture: data.picture,
         tags: data.tags,
-        collectionId: data.collectionId
+        collectionId: data.collectionId,
+        hidden: data.hidden
       })
       onClose()
     } catch (error) {
@@ -61,7 +62,8 @@ export default function BookmarkEditModal({
               description: bookmark.description ?? '',
               picture: bookmark.picture,
               tags: bookmark.tags,
-              collectionId: bookmark.collectionId
+              collectionId: bookmark.collectionId,
+              hidden: bookmark.hidden ?? false
             }}
             savedUrl={bookmark.url}
             onSubmit={handleSubmit}

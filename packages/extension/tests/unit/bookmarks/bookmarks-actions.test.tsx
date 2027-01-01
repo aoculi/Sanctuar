@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import BookmarksView from '@/components/parts/BookmarksView'
+import type { Settings } from '@/lib/storage'
 import { BOOKMARKLET_ERROR } from '@/lib/validation'
 
 import { bookmark, collection, manifest, tag } from '../../helpers/manifest'
@@ -28,11 +29,17 @@ vi.mock(
     (await import('../../helpers/manifest-provider')).manifestProviderMock
 )
 
-function View({ tags = [] }: { tags?: string[] }) {
+function View({
+  tags = [],
+  settings
+}: {
+  tags?: string[]
+  settings?: Partial<Settings>
+}) {
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedTags, setSelectedTags] = useState<string[]>(tags)
   return (
-    <TestProviders>
+    <TestProviders settings={settings}>
       <BookmarksView
         searchQuery={searchQuery}
         selectedTags={selectedTags}
@@ -258,6 +265,34 @@ describe('library actions', () => {
     await user.click(button('Save'))
     await screen.findByRole('dialog', { name: 'You already saved this page' })
     expect(save).not.toHaveBeenCalled()
+  })
+})
+
+describe('editing a bookmark', () => {
+  const hideBox = () => screen.getByRole('checkbox', { name: 'Hide from list' })
+
+  it('hides a bookmark with "Hide from list"', async () => {
+    startFrom(manifest({ items: [bookmark('a', { title: 'Page' })] }))
+    const user = userEvent.setup()
+    render(<View />)
+    await user.click(button('Edit Page'))
+    expect(hideBox()).not.toBeChecked()
+    await user.click(hideBox())
+    await user.click(button('Save'))
+    await waitFor(() => expect(getManifest().items[0].hidden).toBe(true))
+  })
+
+  it('shows that a bookmark is hidden, and can reveal it', async () => {
+    startFrom(
+      manifest({ items: [bookmark('a', { title: 'Page', hidden: true })] })
+    )
+    const user = userEvent.setup()
+    render(<View settings={{ showHiddenBookmarks: true }} />)
+    await user.click(button('Edit Page'))
+    expect(hideBox()).toBeChecked()
+    await user.click(hideBox())
+    await user.click(button('Save'))
+    await waitFor(() => expect(getManifest().items[0].hidden).toBe(false))
   })
 })
 
