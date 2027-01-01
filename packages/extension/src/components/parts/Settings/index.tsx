@@ -739,7 +739,8 @@ export default function Settings() {
                   <Text size='2' color='light'>
                     Export your bookmarks to an HTML file that Sanctuar, Chrome
                     and Firefox can import. {EXPORT_CONTENTS} Browsers do not
-                    import the notes and descriptions.
+                    import the notes and descriptions, and show hidden bookmarks
+                    like the others.
                   </Text>
                 </div>
 

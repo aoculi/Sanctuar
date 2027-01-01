@@ -8,7 +8,7 @@ React + WXT browser extension for encrypted bookmarks. Everything is encrypted c
 - **Local API integration**: Default `http://127.0.0.1:3500`
 - **Vault sync**: Optimistic concurrency with ETag support
 - **Bookmark & tag management**: Encrypted storage with metadata
-- **Export and import**: one HTML file that browsers import too. An import into Sanctuar brings back titles, addresses, notes, descriptions, tags and collections, but not the dates in the file. Pins, icons, tag colors, unused tags and which bookmarks are hidden are not in the file. Format: `lib/bookmarkExport.ts`
+- **Export and import**: one HTML file that browsers import too. An import into Sanctuar brings back titles, addresses, notes, descriptions, tags, collections, pins, dates and which bookmarks are hidden. Icons, tag colors, unused tags and the manual order are not in the file. Format: `lib/bookmarkExport.ts`
 
 ## Requirements
 

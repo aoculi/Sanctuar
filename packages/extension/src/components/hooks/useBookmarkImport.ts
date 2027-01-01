@@ -90,6 +90,7 @@ export function useBookmarkImport(
       const prepareResult = prepareBookmarksForImport({
         bookmarksWithPaths: processResult.bookmarksWithPaths,
         tagByFolder: preserveFolderStructure && !processResult.isSanctuarFile,
+        pinnedTags: processResult.pinnedTags,
         importDuplicates,
         tags: manifest.tags || [],
         existingBookmarks: manifest.items || []
@@ -107,10 +108,10 @@ export function useBookmarkImport(
       }
 
       // Step 4: Create bookmarks with collection IDs
-      const now = Date.now()
       const newBookmarks: Bookmark[] = []
       let invalidCount = 0
-      for (const { bookmark, folderPath } of prepareResult.bookmarksToImport) {
+      for (const imported of prepareResult.bookmarksToImport) {
+        const { bookmark, folderPath } = imported
         const validationError = validateBookmarkInput({
           url: bookmark.url,
           title: bookmark.title,
@@ -132,8 +133,8 @@ export function useBookmarkImport(
           ...bookmark,
           id: generateId(),
           collectionId,
-          created_at: now,
-          updated_at: now
+          created_at: imported.createdAt,
+          updated_at: imported.updatedAt
         })
       }
 

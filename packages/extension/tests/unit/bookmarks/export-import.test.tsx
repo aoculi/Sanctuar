@@ -70,9 +70,13 @@ function contents({ items, tags = [], collections = [] }: ManifestV1) {
       note: b.note,
       description: b.description ?? '',
       tags: b.tags.map((id) => tags.find((t) => t.id === id)?.name),
-      collection: pathOf(b.collectionId)
+      collection: pathOf(b.collectionId),
+      pinned: b.pinned ?? false,
+      hidden: b.hidden ?? false,
+      dates: [b.created_at, b.updated_at]
     })),
     tags: tags.map((t) => t.name).sort(),
+    pinnedTags: tags.filter((t) => t.pinned).map((t) => t.name),
     collections: collections.map((c) => pathOf(c.id)).sort()
   }
 }
@@ -110,9 +114,9 @@ beforeEach(() => {
 })
 
 describe('export, then import into a new account', () => {
-  it('brings back notes, descriptions, tags and collections', async () => {
+  it('brings back every field', async () => {
     const before = makeVault({
-      tags: [makeTag('reading'), makeTag('Work')],
+      tags: [makeTag('reading'), { ...makeTag('Work'), pinned: true }],
       collections: [
         makeCollection({ name: 'Projects', order: 0 }),
         makeCollection({ name: 'Alpha', parentId: 'Projects', order: 0 }),
@@ -126,7 +130,11 @@ describe('export, then import into a new account', () => {
           note: 'First line\n\n  Second line',
           description: 'What the page is about',
           tags: ['t_reading', 't_Work'],
-          collectionId: 'Projects'
+          collectionId: 'Projects',
+          pinned: true,
+          hidden: true,
+          created_at: 3 * DAY,
+          updated_at: 9 * DAY
         }),
         makeBookmark({
           url: 'https://a.test/2',
@@ -137,8 +145,8 @@ describe('export, then import into a new account', () => {
           url: 'https://a.test/3',
           description: 'Only a description'
         }),
-        makeBookmark({ url: 'https://a.test/4', tags: ['t_Work'] }),
-        makeBookmark({ url: 'https://a.test/5', title: 'None' })
+        makeBookmark({ url: 'https://a.test/4', tags: ['t_Work'], hidden: true }),
+        makeBookmark({ url: 'https://a.test/5', title: 'None', pinned: true })
       ]
     })
     const after = await roundTrip(before)
@@ -161,7 +169,7 @@ describe('export, then import into a new account', () => {
     'HREF="https://evil.test" TAGS="x"'
   ])('keeps %s in every field', async (text) => {
     const before = makeVault({
-      tags: [makeTag(text), makeTag('plain')],
+      tags: [{ ...makeTag(text), pinned: true }, makeTag('plain')],
       collections: [
         makeCollection({ id: 'c1', name: text }),
         makeCollection({ id: 'c2', name: text, parentId: 'c1' })
@@ -306,7 +314,13 @@ describe('files from elsewhere', () => {
     ].join('\n')
     const after = await importInto(makeVault({ tags: [makeTag('work')] }), html)
 
-    const none = { note: '', description: '' }
+    const none = {
+      note: '',
+      description: '',
+      pinned: false,
+      hidden: false,
+      dates: [DAY, DAY]
+    }
     expect(contents(after)).toEqual({
       bookmarks: [
         {
@@ -332,6 +346,7 @@ describe('files from elsewhere', () => {
         }
       ],
       tags: ['work'],
+      pinnedTags: [],
       collections: [['Uncategorized'], ['Work'], ['Work', 'Nested']]
     })
   })
@@ -347,7 +362,7 @@ describe('files from elsewhere', () => {
     <DD>About A &amp; more
     <DT><A HREF="https://b.test/">B</A>
 </DL>`
-    expect(contents(await importInto(makeVault(), html)).bookmarks).toEqual([
+    expect(contents(await importInto(makeVault(), html)).bookmarks).toMatchObject([
       {
         url: 'https://a.test/',
         title: 'A',
@@ -365,6 +380,35 @@ describe('files from elsewhere', () => {
         collection: []
       }
     ])
+  })
+})
+
+describe('dates of a file', () => {
+  const NOW = 100 * DAY
+  const link = (attributes: string) =>
+    `<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>
+<DT><A HREF="https://a.test/" ${attributes}>A</A>
+</DL>`
+
+  it.each([
+    ['both', 'ADD_DATE="86400" LAST_MODIFIED="172800"', [DAY, 2 * DAY]],
+    ['only the first', 'ADD_DATE="86400"', [DAY, DAY]],
+    ['none', '', [NOW, NOW]],
+    ['zero or no number', 'ADD_DATE="0" LAST_MODIFIED="x"', [NOW, NOW]],
+    [
+      'the future',
+      'ADD_DATE="86400" LAST_MODIFIED="99999999999"',
+      [DAY, DAY]
+    ],
+    [
+      'a change before the creation',
+      'ADD_DATE="172800" LAST_MODIFIED="86400"',
+      [2 * DAY, 2 * DAY]
+    ]
+  ])('%s', async (_, attributes, dates) => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
+    const after = await importInto(makeVault(), link(attributes))
+    expect(contents(after).bookmarks[0].dates).toEqual(dates)
   })
 })
 

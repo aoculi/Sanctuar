@@ -2,7 +2,7 @@ import type { Bookmark, Collection, Tag } from './types'
 
 /** What users are told before they rely on the file */
 export const EXPORT_CONTENTS =
-  'The file has titles, addresses, notes, descriptions, tags, collections and dates. It leaves out the rest, such as pins, icons and which bookmarks are hidden. It is not encrypted.'
+  'The file has titles, addresses, notes, descriptions, tags, collections, pins and dates. Hidden bookmarks are in it too. It leaves out the rest, such as icons, tag colors and unused tags. It is not encrypted.'
 
 /** In a <META NAME="generator">: tells the import that Sanctuar wrote the file */
 export const EXPORT_GENERATOR = 'Sanctuar'
@@ -17,6 +17,11 @@ export const EXPORT_ATTRIBUTES = {
   /** JSON array of names, only if one has a comma: `TAGS` cannot hold it */
   tagsJson: 'TAGS_JSON',
   description: 'DESCRIPTION',
+  pinned: 'IS_PINNED',
+  /** Not `HIDDEN`, which hides the link when the file is opened as a page */
+  hidden: 'IS_HIDDEN',
+  /** On the <H1>: JSON array of the names of the pinned tags */
+  pinnedTags: 'PINNED_TAGS',
   /** On the folder of the bookmarks that are in no collection */
   noCollection: 'NO_COLLECTION'
 } as const
@@ -63,8 +68,11 @@ function formatBookmark(
   const description = bookmark.description
     ? ` ${EXPORT_ATTRIBUTES.description}="${escapeAttribute(bookmark.description)}"`
     : ''
+  const marks =
+    (bookmark.pinned ? ` ${EXPORT_ATTRIBUTES.pinned}="true"` : '') +
+    (bookmark.hidden ? ` ${EXPORT_ATTRIBUTES.hidden}="true"` : '')
 
-  const link = `<DT><A HREF="${escapeAttribute(bookmark.url)}" ADD_DATE="${addDate}" LAST_MODIFIED="${lastModified}"${formatTags(names)}${description}>${escapeLine(bookmark.title)}</A></DT>`
+  const link = `<DT><A HREF="${escapeAttribute(bookmark.url)}" ADD_DATE="${addDate}" LAST_MODIFIED="${lastModified}"${formatTags(names)}${description}${marks}>${escapeLine(bookmark.title)}</A></DT>`
   return bookmark.note ? `${link}\n<DD>${escapeHtml(bookmark.note)}</DD>` : link
 }
 
@@ -106,7 +114,7 @@ function groupByParent(
 
 /**
  * Write bookmarks to a file that browsers import, and that
- * `processBookmarkImport` reads back with notes, descriptions and tags.
+ * `processBookmarkImport` reads back with what browsers have no place for.
  *
  * The note goes in the <DD> that may follow a bookmark, since it can have
  * several lines. Browsers skip it, and the attributes they do not know.
@@ -151,12 +159,18 @@ export function createBookmarkFile({
     )
   }
 
+  const pinnedTags = tags.filter((tag) => tag.pinned).map((tag) => tag.name)
+  const pinnedAttribute =
+    pinnedTags.length > 0
+      ? ` ${EXPORT_ATTRIBUTES.pinnedTags}="${escapeAttribute(JSON.stringify(pinnedTags))}"`
+      : ''
+
   return [
     '<!DOCTYPE NETSCAPE-Bookmark-file-1>',
     '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
     `<META NAME="generator" CONTENT="${EXPORT_GENERATOR}">`,
     '<TITLE>Bookmarks</TITLE>',
-    '<H1>Bookmarks</H1>',
+    `<H1${pinnedAttribute}>Bookmarks</H1>`,
     '<DL><p>',
     ...content,
     '</DL><p>'

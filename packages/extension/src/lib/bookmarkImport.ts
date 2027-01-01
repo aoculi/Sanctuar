@@ -15,6 +15,8 @@ export interface ParsedBookmark {
   description?: string
   /** Names, not ids */
   tags?: string[]
+  pinned?: boolean
+  hidden?: boolean
 }
 
 export interface ImportResult {
@@ -25,6 +27,8 @@ export interface ImportResult {
    * They were collections, so the empty ones come back too.
    */
   collectionPaths?: string[][]
+  /** Names of the tags that were pinned */
+  pinnedTags?: string[]
   errors: string[]
   /** `javascript:` links left out of `bookmarks` */
   bookmarkletCount: number
@@ -141,7 +145,10 @@ function addBookmark(
   folderPath: string[],
   addDate?: number,
   lastModified?: number,
-  details: Pick<ParsedBookmark, 'note' | 'description' | 'tags'> = {}
+  details: Pick<
+    ParsedBookmark,
+    'note' | 'description' | 'tags' | 'pinned' | 'hidden'
+  > = {}
 ): void {
   if (!url) {
     collector.errors.push(`Bookmark missing URL: ${title || 'Unknown'}`)
@@ -290,21 +297,27 @@ function parseFirefoxJsonBookmarkFile(content: string): ImportResult {
   return toImportResult(collector)
 }
 
+/** The names in a JSON attribute, or null if it is not there or not valid */
+function readJsonNames(
+  element: Element | null,
+  attribute: string
+): string[] | null {
+  try {
+    const names: unknown = JSON.parse(element?.getAttribute(attribute) ?? '')
+    return Array.isArray(names)
+      ? names.filter((name) => typeof name === 'string')
+      : null
+  } catch {
+    return null
+  }
+}
+
 /** The tag names of a link, from a file of Sanctuar, Firefox or others */
 function readTagNames(link: Element): string[] {
-  let names: unknown
-  try {
-    names = JSON.parse(link.getAttribute(EXPORT_ATTRIBUTES.tagsJson) ?? '')
-  } catch {
-    // Not there, or changed by hand
-  }
-  if (!Array.isArray(names)) {
-    names = (link.getAttribute(EXPORT_ATTRIBUTES.tags) ?? '').split(',')
-  }
-  return (names as unknown[])
-    .filter((name) => typeof name === 'string')
-    .map((name) => name.trim())
-    .filter(Boolean)
+  const names =
+    readJsonNames(link, EXPORT_ATTRIBUTES.tagsJson) ??
+    (link.getAttribute(EXPORT_ATTRIBUTES.tags) ?? '').split(',')
+  return names.map((name) => name.trim()).filter(Boolean)
 }
 
 /** The text of the <DD> that may follow the <DT> of a link */
@@ -389,7 +402,9 @@ function parseHtmlBookmarkFile(content: string): ImportResult {
           description: normalizeDescription(
             link.getAttribute(EXPORT_ATTRIBUTES.description)
           ),
-          tags: readTagNames(link)
+          tags: readTagNames(link),
+          pinned: link.hasAttribute(EXPORT_ATTRIBUTES.pinned),
+          hidden: link.hasAttribute(EXPORT_ATTRIBUTES.hidden)
         }
       )
     } catch (error) {
@@ -414,6 +429,8 @@ function parseHtmlBookmarkFile(content: string): ImportResult {
       .filter((h3) => !h3.hasAttribute(EXPORT_ATTRIBUTES.noCollection))
       .map((h3) => [...getFolderPath(h3), h3.textContent?.trim() ?? ''])
       .filter((path) => path.every(Boolean))
+    result.pinnedTags =
+      readJsonNames(doc.querySelector('H1'), EXPORT_ATTRIBUTES.pinnedTags) ?? []
   }
   return result
 }
@@ -553,9 +570,21 @@ export interface ImportedBookmark {
   bookmark: Omit<Bookmark, 'id' | 'created_at' | 'updated_at'>
   folderPath: string[]
   tagNames: string[]
+  createdAt: number
+  updatedAt: number
+}
+
+/**
+ * A date from the file. One in the future is wrong, and as `updated_at` it
+ * would win over every later edit when two devices changed the bookmark.
+ */
+function readDate(date: number | undefined, now: number): number | undefined {
+  return date && date > 0 && date <= now ? date : undefined
 }
 
 function convertToBookmark(parsed: ParsedBookmark): ImportedBookmark {
+  const now = Date.now()
+  const createdAt = readDate(parsed.addDate, now) ?? now
   return {
     bookmark: {
       url: parsed.url,
@@ -563,10 +592,14 @@ function convertToBookmark(parsed: ParsedBookmark): ImportedBookmark {
       note: parsed.note ?? '',
       ...(parsed.description ? { description: parsed.description } : {}),
       picture: '',
-      tags: []
+      tags: [],
+      ...(parsed.pinned ? { pinned: true } : {}),
+      ...(parsed.hidden ? { hidden: true } : {})
     },
     folderPath: parsed.folderPath,
-    tagNames: parsed.tags ?? []
+    tagNames: parsed.tags ?? [],
+    createdAt,
+    updatedAt: Math.max(createdAt, readDate(parsed.lastModified, now) ?? 0)
   }
 }
 
@@ -596,6 +629,8 @@ export interface ProcessBookmarkImportResult {
   folderTree: FolderNode
   /** Sanctuar wrote the file, so it says itself which tags a bookmark has */
   isSanctuarFile: boolean
+  /** Names of the tags to pin if the import creates them */
+  pinnedTags: string[]
   errors: string[]
   browserType: BrowserType
   /** `javascript:` links left out of the import */
@@ -624,6 +659,7 @@ export async function processBookmarkImport(
         bookmarksWithPaths: [],
         folderTree: emptyFolderTree,
         isSanctuarFile: false,
+        pinnedTags: [],
         errors,
         browserType: 'auto',
         bookmarkletCount: 0
@@ -647,6 +683,7 @@ export async function processBookmarkImport(
           bookmarksWithPaths: [],
           folderTree: emptyFolderTree,
           isSanctuarFile: false,
+          pinnedTags: [],
           errors,
           browserType: 'auto',
           bookmarkletCount: 0
@@ -675,6 +712,7 @@ export async function processBookmarkImport(
         ...parseResult.bookmarks.map((b) => b.folderPath)
       ]),
       isSanctuarFile: parseResult.collectionPaths !== undefined,
+      pinnedTags: parseResult.pinnedTags ?? [],
       errors,
       browserType,
       bookmarkletCount: parseResult.bookmarkletCount
@@ -687,6 +725,7 @@ export async function processBookmarkImport(
       bookmarksWithPaths: [],
       folderTree: emptyFolderTree,
       isSanctuarFile: false,
+      pinnedTags: [],
       errors,
       browserType: 'auto',
       bookmarkletCount: 0
@@ -698,6 +737,7 @@ export interface PrepareBookmarksForImportOptions {
   bookmarksWithPaths: ImportedBookmark[]
   /** Also give bookmarks the existing tags that have the name of a folder */
   tagByFolder: boolean
+  pinnedTags: string[]
   importDuplicates: boolean
   tags: Tag[]
   existingBookmarks: Bookmark[]
@@ -718,6 +758,7 @@ export function prepareBookmarksForImport(
   const {
     bookmarksWithPaths,
     tagByFolder,
+    pinnedTags,
     importDuplicates,
     tags,
     existingBookmarks
@@ -739,12 +780,15 @@ export function prepareBookmarksForImport(
   const existingTagIds = new Map(
     tags.map((tag) => [tag.name.toLowerCase(), tag.id])
   )
+  const pinnedNames = new Set(
+    pinnedTags.map((name) => name.trim().toLowerCase())
+  )
   const newTags = new Map<string, Tag>()
   const getTagId = (name: string): string => {
     const key = name.toLowerCase()
     const existingId = existingTagIds.get(key) ?? newTags.get(key)?.id
     if (existingId) return existingId
-    const tag: Tag = { id: generateId(), name, pinned: false }
+    const tag: Tag = { id: generateId(), name, pinned: pinnedNames.has(key) }
     newTags.set(key, tag)
     return tag.id
   }
