@@ -24,6 +24,9 @@ pnpm test:auth            # API + extension auth-related tests
 | `unit/lib/session-bootstrap.test.ts` | Session load, refresh, 401 + PIN, network errors |
 | `unit/unlock/unlock-state.test.ts` | Auto-lock, keystore vs PIN, stale lock flag |
 | `unit/auth/auth-session-provider.test.tsx` | Provider integration with storage + refresh |
+| `unit/auth/pin-screen-logout.test.tsx` | PIN screen logout: server revocation, offline |
+| `unit/unlock/pin-unlock-offline.test.tsx` | Offline PIN unlock from the encrypted manifest |
+| `unit/manifest/manifest-at-rest.test.tsx` | What stays on disk and in memory after a lock |
 | `unit/lib/storage.test.ts` | Atomic `setStorageItems` |
 | `integration/cold-start-flow.test.ts` | Long idle → PIN screen with session preserved |
 

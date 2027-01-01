@@ -12,6 +12,7 @@ import { useQueryVault } from '@/components/hooks/queries/useQueryVault'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { hashUrls, sendSavedUrls } from '@/lib/savedBadge'
 import { STORAGE_KEYS } from '@/lib/constants'
+import { encryptManifest, type EncryptedManifestPayload } from '@/lib/manifest'
 import { clearStorageItem, getStorageItem, setStorageItem } from '@/lib/storage'
 import type { ManifestV1 } from '@/lib/types'
 
@@ -42,10 +43,45 @@ export async function loadManifestData(): Promise<StoredManifestData | null> {
   return null
 }
 
+/** The manifest as it may stay on disk while the vault is locked */
+export type StoredEncryptedManifest = EncryptedManifestPayload & {
+  etag: string | null
+}
+
+export function loadEncryptedManifestData(): Promise<StoredEncryptedManifest | null> {
+  return getStorageItem<StoredEncryptedManifest>(
+    STORAGE_KEYS.ENCRYPTED_MANIFEST
+  )
+}
+
+/**
+ * Store the decrypted manifest for the unlocked vault, plus an encrypted copy
+ * that survives a lock.
+ * @throws KeysNotAvailableError if the vault is locked: nothing is written
+ */
 export async function saveManifestData(
   data: StoredManifestData
 ): Promise<void> {
+  const encrypted: StoredEncryptedManifest = {
+    ...(await encryptManifest(data.manifest, data.serverVersion)),
+    etag: data.etag
+  }
   await setStorageItem(STORAGE_KEYS.MANIFEST, data)
+
+  // The vault may have been locked while we were encrypting or writing
+  if (!(await getStorageItem(STORAGE_KEYS.KEYSTORE))) {
+    await clearStorageItem(STORAGE_KEYS.MANIFEST)
+    return
+  }
+
+  try {
+    await setStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST, encrypted)
+  } catch (error) {
+    // Most likely the storage quota on a very large vault. Only offline PIN
+    // unlock needs this copy, so drop the outdated one and carry on.
+    console.warn('Failed to store the encrypted manifest:', error)
+    await clearStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST).catch(() => {})
+  }
 }
 
 type ManifestContextType = {
@@ -77,13 +113,22 @@ type ManifestProviderProps = {
 }
 
 export function ManifestProvider({ children }: ManifestProviderProps) {
-  const { saveManifest: saveManifestMutation } = useQueryVault()
+  const { saveManifest: saveManifestMutation, forgetSavedManifests } =
+    useQueryVault()
 
   const [manifest, setManifest] = useState<ManifestV1 | null>(null)
   const [etag, setEtag] = useState<string | null>(null)
   const [serverVersion, setServerVersion] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
   const isSavingRef = useRef(false)
+
+  /** Drop every decrypted copy this page holds in memory */
+  const forgetManifest = useCallback(() => {
+    setManifest(null)
+    setEtag(null)
+    setServerVersion(0)
+    forgetSavedManifests()
+  }, [forgetSavedManifests])
 
   const loadManifest = useCallback(async () => {
     try {
@@ -107,6 +152,21 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
   useEffect(() => {
     loadManifest()
   }, [loadManifest])
+
+  // A save or a load that was in flight when the vault locked ends up here with
+  // a decrypted manifest: the keystore tells whether we may keep it.
+  useEffect(() => {
+    if (!manifest) return
+    let cancelled = false
+    getStorageItem(STORAGE_KEYS.KEYSTORE)
+      .then((keystore) => {
+        if (!cancelled && !keystore) forgetManifest()
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [manifest, forgetManifest])
 
   // Keep the background's "already saved" badge set current. Only hashes of
   // normalized URLs leave this page, and the background keeps them in memory.
@@ -135,9 +195,16 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
       changes: { [key: string]: chrome.storage.StorageChange },
       areaName: string
     ) => {
-      if (areaName !== 'local' || !changes[STORAGE_KEYS.MANIFEST]) {
+      if (areaName !== 'local') return
+
+      // Locked or logged out, here or in another page
+      const keystoreChange = changes[STORAGE_KEYS.KEYSTORE]
+      if (keystoreChange && !keystoreChange.newValue) {
+        forgetManifest()
         return
       }
+
+      if (!changes[STORAGE_KEYS.MANIFEST]) return
 
       // Skip if we're the ones who triggered the save
       if (isSavingRef.current) {
@@ -148,9 +215,7 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
       const newData = change.newValue as StoredManifestData | undefined
 
       if (!newData || !newData.manifest) {
-        setManifest(null)
-        setEtag(null)
-        setServerVersion(0)
+        forgetManifest()
         return
       }
 
@@ -163,14 +228,12 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
     return () => {
       chrome.storage.onChanged.removeListener(handleStorageChange)
     }
-  }, [])
+  }, [forgetManifest])
 
   const clear = useCallback(() => {
-    setManifest(null)
-    setEtag(null)
-    setServerVersion(0)
+    forgetManifest()
     clearStorageItem(STORAGE_KEYS.MANIFEST).catch(() => {})
-  }, [])
+  }, [forgetManifest])
 
   /**
    * Save an updated manifest to server and storage

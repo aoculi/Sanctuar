@@ -15,11 +15,11 @@ import {
   loginResponseToSession
 } from '@/lib/sessionBootstrap'
 import {
-  clearStorageItem,
   getPinStore,
   getStorageItem,
   setStorageItem
 } from '@/lib/storage'
+import { clearVaultStorage, lockVault } from '@/lib/vaultLock'
 
 export type AuthSession = {
   userId: string | null
@@ -75,16 +75,13 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
   const clearSession = useCallback(
     async (lockMode: 'soft' | 'hard' = 'hard') => {
       if (lockMode === 'soft') {
-        // Soft lock: Keep SESSION, clear only KEYSTORE + MANIFEST
+        // Soft lock: Keep SESSION and the encrypted manifest
         // Check if PIN is configured to determine if soft lock is possible
         const pinStore = session.userId
           ? await getPinStore(session.userId)
           : null
         if (pinStore) {
-          await Promise.allSettled([
-            clearStorageItem(STORAGE_KEYS.KEYSTORE).catch(() => {}),
-            setStorageItem(STORAGE_KEYS.IS_SOFT_LOCKED, true).catch(() => {})
-          ])
+          await lockVault().catch(() => {})
           return
         }
       }
@@ -95,13 +92,7 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
       setSessionState(defaultSession)
       setIsAuthenticated(false)
 
-      await Promise.allSettled([
-        clearStorageItem(STORAGE_KEYS.SESSION).catch(() => {}),
-        clearStorageItem(STORAGE_KEYS.KEYSTORE).catch(() => {}),
-        clearStorageItem(STORAGE_KEYS.MANIFEST).catch(() => {}),
-        clearStorageItem(STORAGE_KEYS.IS_SOFT_LOCKED).catch(() => {}),
-        clearStorageItem(STORAGE_KEYS.LAST_COLLECTION).catch(() => {})
-      ])
+      await clearVaultStorage().catch(() => {})
     },
     [session.userId]
   )
@@ -123,7 +114,8 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
           setIsLoading(false)
           return
         }
-        await clearStorageItem(STORAGE_KEYS.SESSION).catch(() => {})
+        // Signed out: the key and the manifest must not outlive the session
+        await clearVaultStorage().catch(() => {})
         setIsLoading(false)
         return
       }

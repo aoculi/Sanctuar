@@ -10,13 +10,11 @@ import {
 import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
 import {
   clearStorageItem,
-  getAutoLockTimeout,
   getPinStore,
   getSettings,
-  getStorageItem,
-  parseAutoLockTimeout,
-  setStorageItem
+  parseAutoLockTimeout
 } from '@/lib/storage'
+import { lockVault } from '@/lib/vaultLock'
 import { useAuthSession, type AuthSession } from './useAuthSessionProvider'
 
 declare const browser: typeof chrome | undefined
@@ -82,13 +80,18 @@ export async function checkAndApplyAutoLock(): Promise<void> {
     !session ||
     !session.userId ||
     !session.token ||
-    !session.createdAt ||
-    isLocked
+    !session.createdAt
   ) {
     return
   }
 
   if (!keystore) {
+    // Already locked. Earlier builds left the decrypted manifest behind on lock
+    await clearStorageItem(STORAGE_KEYS.MANIFEST)
+    return
+  }
+
+  if (isLocked) {
     return
   }
 
@@ -111,11 +114,7 @@ export async function checkAndApplyAutoLock(): Promise<void> {
   if (timeSinceCreation > autoLockTimeoutMs) {
     // If PIN is configured, lock and require PIN (soft lock - keep session)
     if (pinStore) {
-      // Remove secrets before setting the lock flag so observers never see
-      // keystore + is_locked at the same time (which would flash the PIN screen).
-      // Only clear keystore — encrypted manifest can stay for offline PIN unlock
-      await storageApi.local.remove([STORAGE_KEYS.KEYSTORE])
-      await storageApi.local.set({ [STORAGE_KEYS.IS_SOFT_LOCKED]: true })
+      await lockVault()
     }
     // If no PIN configured but timeout expired, this shouldn't happen
     // (timeout should be Infinity), but if it does, keep session unlocked

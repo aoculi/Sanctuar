@@ -104,7 +104,7 @@ function normalizeManifest(data: unknown, version: number): ManifestV1 {
  * @throws ManifestDecryptionError if decryption fails
  */
 export async function decryptManifest(
-  encryptedManifest: EncryptedManifest
+  encryptedManifest: EncryptedManifestPayload
 ): Promise<ManifestV1> {
   // Ensure crypto environment (libsodium) is initialized
   await whenCryptoReady()

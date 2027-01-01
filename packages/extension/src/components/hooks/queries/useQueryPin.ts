@@ -9,7 +9,7 @@ import { fetchRefreshToken } from '@/api/auth-api'
 import { fetchVaultManifest } from '@/api/vault-api'
 import {
   useManifest,
-  loadManifestData,
+  loadEncryptedManifestData,
   saveManifestData
 } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
@@ -21,13 +21,9 @@ import { type ApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { getLockState } from '@/lib/lockState'
 import { decryptManifest } from '@/lib/manifest'
-import {
-  clearStorageItem,
-  getStorageItem,
-  setStorageItem,
-  type LockState
-} from '@/lib/storage'
+import { getStorageItem, setStorageItem, type LockState } from '@/lib/storage'
 import { unlockWithPin } from '@/lib/unlock'
+import { lockVault } from '@/lib/vaultLock'
 
 export const QUERY_KEYS = {
   unlockWithPin: () => ['pin', 'unlock'] as const
@@ -41,8 +37,7 @@ export type PinPhase = 'idle' | 'verifying' | 'unlocking' | 'loading'
  * preventing the extension from being stuck in a partial "unlocked" state.
  */
 async function relockVault(): Promise<void> {
-  await clearStorageItem(STORAGE_KEYS.KEYSTORE).catch(() => {})
-  await setStorageItem(STORAGE_KEYS.IS_SOFT_LOCKED, true).catch(() => {})
+  await lockVault().catch(() => {})
 }
 
 export const useQueryPin = () => {
@@ -100,7 +95,15 @@ export const useQueryPin = () => {
       // Phase 3: Fetch and decrypt manifest from server
       setPhase('loading')
       try {
-        const vaultManifestResponse = await fetchVaultManifest()
+        const vaultManifestResponse = await fetchVaultManifest().catch(
+          async (error: ApiError) => {
+            // Offline or API unreachable: use the encrypted manifest on disk
+            const cached =
+              error?.status === -1 ? await loadEncryptedManifestData() : null
+            if (cached) return cached
+            throw error
+          }
+        )
         const decryptedManifest = await decryptManifest(vaultManifestResponse)
 
         // Save to storage and set in provider
@@ -112,16 +115,8 @@ export const useQueryPin = () => {
         await saveManifestData(manifestData)
         setManifestFromLogin(manifestData)
       } catch (error) {
-        const apiError = error as ApiError
-        // Offline or API unreachable: use encrypted manifest already on disk
-        if (apiError?.status === -1) {
-          const cached = await loadManifestData()
-          if (cached) {
-            setManifestFromLogin(cached)
-            setPhase('idle')
-            return result
-          }
-        }
+        // Re-lock the vault so the extension doesn't end up in an inconsistent
+        // state where the keystore is set but no manifest is loaded.
         await relockVault()
         throw error
       }

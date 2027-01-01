@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback } from 'react'
 
 import {
   fetchVault,
@@ -80,11 +81,23 @@ export function useQueryVault() {
     mutationFn: (input) => saveManifestFn(input, manifestApi)
   })
 
+  // React Query keeps the variables and result of a save, which hold the
+  // decrypted manifest. A save still in flight completes normally.
+  const { reset: resetSaveManifest } = saveManifest
+  const forgetSavedManifests = useCallback(() => {
+    resetSaveManifest()
+    const cache = queryClient.getMutationCache()
+    cache
+      .findAll({ mutationKey: QUERY_KEYS.manifestSave() })
+      .forEach((mutation) => cache.remove(mutation))
+  }, [queryClient, resetSaveManifest])
+
   return {
     getVault,
     getManifest,
     prefetchVaultManifest,
-    saveManifest
+    saveManifest,
+    forgetSavedManifests
   }
 }
 
