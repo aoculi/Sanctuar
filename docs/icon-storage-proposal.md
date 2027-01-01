@@ -8,7 +8,7 @@ _Date: 2027-01-01. Status: waiting for approval. No code changed._
 
 - An average icon goes from about 3,250 to 760 bytes, so a vault holds about 3,800 bookmarks instead of 1,300.
 - The vault format and the API do not change, so older versions keep working.
-- One merge rule must change first (step 1 of the migration). Without it, deleted bookmarks can come back.
+- It depends on a merge rule in [PR 17](https://github.com/aoculi/Sanctuar/pull/17), which is not merged yet (step 1 of the migration). Without it, deleted bookmarks can come back.
 
 If vaults later get close to 3,800 bookmarks, move the icons to a separate encrypted blob. The shrinking is still needed then, so none of this work is lost.
 
@@ -85,7 +85,7 @@ Tested on the same 106 icons in Firefox:
 
 ## Migration path
 
-1. **Merge rule first.** In `conflictResolution.ts`, `isEdited()` must ignore `picture`, as it already ignores `order`. I ran the merge code of `claude/data-loss-fixes-d4109b`: when one device converts an icon and another deletes that bookmark, the bookmark comes back. With `picture` ignored, it stays deleted. This change should ship in the same release as that branch, or earlier than the conversion.
+1. **Merge rule: done in [PR 17](https://github.com/aoculi/Sanctuar/pull/17), not merged yet** (`claude/data-loss-fixes-d4109b`, commit b48d604). `isEdited()` in `conflictResolution.ts` now ignores `picture`. Before that, a bookmark deleted on one device came back if another device had converted its icon. I ran the same case on the new code and it stays deleted. PR 17 must be released before the conversion, or with it.
 2. **Shrink new icons** when they are captured or refreshed.
 3. **Convert existing icons in `ManifestProvider.save()`**, the 200 largest at each save (about 0.3 s), or all of them if the vault is over the limit. A full vault can then be saved again. `updated_at` stays unchanged, so a conversion never wins over a real edit.
 4. **Nothing to do on the server.** No database migration and no API release.
@@ -108,4 +108,3 @@ Version 0.9.2 (`origin/main`) does not use `picture` in its list at all: it asks
 
 1. Option B, with a 32×32 WebP and the 1,000-character threshold.
 2. Converting existing icons without keeping the originals.
-3. Adding the merge rule to the data-loss branch before it is released.
