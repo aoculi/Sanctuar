@@ -162,7 +162,8 @@ describe('deleting the account', () => {
     ['has an older account', { status: 409, body: {} }, 'signInAgain' as const],
     ['does not know it', { status: 401, body: {} }, 'signInAgain' as const]
   ])('keeps the local data if the server %s', async (_name, reply, message) => {
-    server.override = (path) => (path === '/auth/delete' ? reply : undefined)
+    server.override = (path) =>
+      path === '/auth/delete' || path === '/auth/refresh' ? reply : undefined
     const { dialog, before } = await submit()
     await dialog.findByText(DELETE_ACCOUNT_ERRORS[message])
     expect(localData()).toEqual(before)

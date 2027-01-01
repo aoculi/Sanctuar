@@ -5,7 +5,12 @@
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { storeRefreshedToken } from '@/lib/sessionBootstrap'
-import { endSession, getSessionEnd } from '@/lib/sessionEnd'
+import {
+  endSession,
+  getSessionEnd,
+  isUnexplainedRefusal,
+  markSessionUnknown
+} from '@/lib/sessionEnd'
 import { getApiUrl, getStorageItem } from '@/lib/storage'
 
 /**
@@ -18,6 +23,8 @@ export type ApiClientOptions = {
   signal?: AbortSignal
   /** Let the request finish even if the page closes (the popup does on blur) */
   keepalive?: boolean
+  /** Without the token of the stored session: signing in has nothing to do with it */
+  anonymous?: boolean
 }
 
 export type ApiSuccess<T = unknown> = {
@@ -99,11 +106,14 @@ async function parseResponseBody(response: Response): Promise<unknown> {
  * Main API client function
  *
  * Uses the token of the stored session, unless the caller gives an
- * `Authorization` header. If the server refuses the stored one:
- * - an expired access token is refreshed, and the request sent again
+ * `Authorization` header or asks for none. If the server refuses the stored one:
+ * - an expired access token is refreshed, and the request sent again. Servers of
+ *   earlier versions do not say that it expired, so this is tried whenever there
+ *   is no other reason
  * - if the session itself is over, this device is signed out before this throws
  *   (see lib/sessionEnd)
- * - for any other reason the session stays: see the README of the API
+ * - for any other reason the session stays, marked as unknown to the server, and
+ *   so does the copy of the vault: see the README of the API
  * @param path - API endpoint path
  * @param options - Request options
  * @returns Promise with response data and status
@@ -113,9 +123,10 @@ export async function apiClient<T = unknown>(
   path: string,
   options: ApiClientOptions = {}
 ): Promise<ApiSuccess<T>> {
-  const session = options.headers?.Authorization
-    ? null
-    : await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+  const session =
+    options.anonymous || options.headers?.Authorization
+      ? null
+      : await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
   if (!session?.token) return sendRequest(path, options)
 
   let { token } = session
@@ -123,10 +134,8 @@ export async function apiClient<T = unknown>(
     return await sendRequest(path, options, token)
   } catch (error) {
     let refusal = error
-    if (
-      (error as ApiError).code === 'token_invalid' &&
-      path !== REFRESH_PATH
-    ) {
+    if (isUnexplainedRefusal(error) && path !== REFRESH_PATH) {
+      // Only refusing the refresh marks the session as unknown, below
       const refreshed = await refreshToken(session)
       if (!refreshed) throw error
       token = refreshed
@@ -140,6 +149,10 @@ export async function apiClient<T = unknown>(
     if (reason) {
       await endSession(token, reason).catch((endError) => {
         console.error('Failed to sign out:', endError)
+      })
+    } else if (isUnexplainedRefusal(refusal) && path === REFRESH_PATH) {
+      await markSessionUnknown(token).catch((markError) => {
+        console.error('Failed to mark the session:', markError)
       })
     }
     throw refusal

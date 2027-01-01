@@ -3,6 +3,7 @@ import type { AuthSession } from '@/components/hooks/providers/useAuthSessionPro
 import type { ApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { storeRefreshedToken } from '@/lib/sessionBootstrap'
+import { markSessionKnown } from '@/lib/sessionEnd'
 import { getStorageItem, setStorageItem } from '@/lib/storage'
 
 /** Renew a token that expires sooner than this */
@@ -15,6 +16,31 @@ const REFRESH_THRESHOLD_MS = 5 * 60 * 1000
  * checks is skipped.
  */
 const MIN_CHECK_INTERVAL_MS = 4 * 60 * 1000
+
+/**
+ * Ask the server whether it knows the stored session
+ * @throws ApiError if it does not, which the API client has already acted on, or
+ *   Error if something else than the API answered
+ */
+export async function askAboutSession(userId: string): Promise<void> {
+  const answer = await fetchSession()
+  if (answer?.valid !== true || answer.user_id !== userId) {
+    throw new Error('Not an answer of the API')
+  }
+}
+
+/** The server did not know the session. If it does now, go on as before */
+export async function confirmUnknownSession(): Promise<void> {
+  try {
+    const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    if (!session?.unknownToServer || !session.token || !session.userId) return
+    await askAboutSession(session.userId)
+    // Renewing an expired token on the way has the same effect
+    await markSessionKnown(session.token)
+  } catch {
+    // Still unknown, or out of reach
+  }
+}
 
 /**
  * Run by the background every few minutes and when it starts: keeps the session alive, and lets an
@@ -39,7 +65,8 @@ export async function checkSession(): Promise<void> {
         return
       }
       await setStorageItem(STORAGE_KEYS.LAST_SESSION_CHECK, Date.now())
-      await fetchSession()
+      if (session.unknownToServer) await confirmUnknownSession()
+      else await fetchSession()
     }
   } catch (error) {
     console.warn(

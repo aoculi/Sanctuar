@@ -1,13 +1,28 @@
 /**
- * What happens on this device when the server says that the session is over: it
- * was signed out from another device, the password changed, or the account is gone.
+ * What happens on this device when the server refuses the session.
+ *
+ * If it says that the session is over (signed out from another device, password
+ * changed, account gone), the copy of the vault is erased. If it gives no such
+ * reason, it does not know the session, for example because it was started with an
+ * empty or older database. This device may then hold the last copy: nothing is
+ * erased, and lib/localCopy opens it. Servers of earlier versions never give a
+ * reason, so they never make a device erase anything.
  */
 
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { withSessionLock } from '@/lib/sessionLock'
-import { getPinStore, getStorageItem, setStorageItem } from '@/lib/storage'
-import { clearAccountStorage, clearVaultStorage } from '@/lib/vaultLock'
+import {
+  clearStorageItem,
+  getPinStore,
+  getStorageItem,
+  setStorageItem
+} from '@/lib/storage'
+import {
+  clearAccountStorage,
+  clearVaultStorage,
+  hasVaultCopy
+} from '@/lib/vaultLock'
 
 const END_REASONS = [
   'session_revoked',
@@ -30,6 +45,43 @@ export type SignOutNotice = {
 export function getSessionEnd(error: unknown): SessionEndReason | null {
   const code = (error as { code?: unknown } | null)?.code
   return END_REASONS.find((reason) => reason === code) ?? null
+}
+
+/**
+ * Was the token refused without saying that the session is over? The local copy
+ * must stay, and may be used as if the server were out of reach.
+ */
+export function isUnexplainedRefusal(error: unknown): boolean {
+  return (
+    (error as { status?: unknown } | null)?.status === 401 &&
+    !getSessionEnd(error)
+  )
+}
+
+/** Remember that the server does not know the session with this token */
+export function markSessionUnknown(token: string): Promise<void> {
+  return withSessionLock(async () => {
+    const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    if (session?.token !== token || session.unknownToServer) return
+    if (!(await hasVaultCopy())) return
+    await setStorageItem(STORAGE_KEYS.SESSION, {
+      ...session,
+      unknownToServer: true
+    })
+    // A logout does not wait for the lock: do not bring its session back
+    if (!(await hasVaultCopy())) await clearStorageItem(STORAGE_KEYS.SESSION)
+  })
+}
+
+/** The server knows the session with this token after all */
+export function markSessionKnown(token: string): Promise<void> {
+  return withSessionLock(async () => {
+    const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    if (session?.token !== token || !session.unknownToServer) return
+    const { unknownToServer: _, ...known } = session
+    await setStorageItem(STORAGE_KEYS.SESSION, known)
+    if (!(await hasVaultCopy())) await clearStorageItem(STORAGE_KEYS.SESSION)
+  })
 }
 
 /** Call with the lock held */

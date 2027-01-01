@@ -29,6 +29,7 @@ import {
   zeroize
 } from '@/lib/crypto'
 import { getCryptoEnv, whenCryptoReady } from '@/lib/cryptoEnv'
+import { isUnexplainedRefusal } from '@/lib/sessionEnd'
 import { withSessionLock } from '@/lib/sessionLock'
 import {
   clearPinStore,
@@ -60,7 +61,9 @@ export const PIN_ERRORS = {
   wrongPin: 'Invalid PIN',
   needsPassword: 'Too many failed attempts. Please login with password.',
   offline: 'No connection to the server.',
-  signedOut: 'You were signed out. Please sign in again.'
+  signedOut: 'You were signed out. Please sign in again.',
+  unknownSession:
+    'The server does not know this session, so the PIN does not work now. Use your password.'
 }
 
 /** A wrong PIN. `attemptsLeft` is missing if the server did not count it */
@@ -80,7 +83,7 @@ export class PinRevokedError extends Error {
 }
 
 /** The server's half, kept in memory while the browser runs */
-type HeldShare = { pinId: string; share: string }
+export type HeldShare = { pinId: string; share: string }
 
 async function hashPin(pin: string, salt: Uint8Array): Promise<Uint8Array> {
   const hash = await argon2id({
@@ -307,10 +310,14 @@ async function getShare(pinId: string, proof: string): Promise<string> {
     }
     // Not any 404: a wrong API address must not give up the PIN
     if (status === 404 && message === 'PIN not set') throw new PinRevokedError()
-    if (status === -1) {
+    // Offline, or the server does not know the session. Both allow the same few
+    // tries, counted on this device
+    if (status === -1 || isUnexplainedRefusal(error)) {
       const held = await getStorageItem<HeldShare>(STORAGE_KEYS.PIN_SHARE)
       if (held?.pinId === pinId) return held.share
-      throw new Error(PIN_ERRORS.offline)
+      throw new Error(
+        status === -1 ? PIN_ERRORS.offline : PIN_ERRORS.unknownSession
+      )
     }
     throw error
   }

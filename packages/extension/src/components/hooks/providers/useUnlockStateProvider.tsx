@@ -7,7 +7,7 @@ import {
   useState
 } from 'react'
 
-import { STORAGE_KEYS } from '@/lib/constants'
+import { getLockStateKey, STORAGE_KEYS } from '@/lib/constants'
 import {
   clearLegacyItems,
   getPinStore,
@@ -16,7 +16,7 @@ import {
   ownChanges,
   parseAutoLockTimeout
 } from '@/lib/storage'
-import { lockVault } from '@/lib/vaultLock'
+import { lockVault, pinWorksWithoutServer } from '@/lib/vaultLock'
 import { useAuthSession, type AuthSession } from './useAuthSessionProvider'
 
 export type UnlockState =
@@ -107,7 +107,10 @@ export async function calculateUnlockState(
   if (await getStorageItem(STORAGE_KEYS.KEYSTORE)) {
     return { state: 'unlocked', canUnlockWithPin: false }
   }
-  const canUnlockWithPin = !!(await getPinStore(session.userId))
+  const pinStore = await getPinStore(session.userId)
+  const canUnlockWithPin =
+    !!pinStore &&
+    (!session.unknownToServer || (await pinWorksWithoutServer(pinStore)))
   return { state: 'locked', canUnlockWithPin }
 }
 
@@ -165,7 +168,10 @@ export function UnlockStateProvider({ children }: UnlockStateProviderProps) {
       const relevantKeys = [
         STORAGE_KEYS.SESSION,
         STORAGE_KEYS.KEYSTORE,
-        STORAGE_KEYS.SETTINGS
+        STORAGE_KEYS.SETTINGS,
+        // After too many wrong PINs
+        STORAGE_KEYS.PIN_SHARE,
+        ...(session.userId ? [getLockStateKey(session.userId)] : [])
       ]
 
       const changed = ownChanges(changes, areaName)
@@ -178,7 +184,7 @@ export function UnlockStateProvider({ children }: UnlockStateProviderProps) {
     return () => {
       chrome.storage.onChanged.removeListener(handleStorageChange)
     }
-  }, [refreshUnlockState])
+  }, [refreshUnlockState, session.userId])
 
   const isUnlocked = unlockState === 'unlocked'
   const isLocked = unlockState === 'locked'

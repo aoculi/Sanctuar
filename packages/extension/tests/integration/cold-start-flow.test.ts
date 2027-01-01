@@ -46,8 +46,7 @@ describe('cold start after long idle', () => {
       minRefreshIntervalMs: 2 * 60 * 1000,
       fetchRefreshToken: async () => {
         throw { status: 401 }
-      },
-      getPinStore: async () => pinStore
+      }
     })
 
     expect(auth.isAuthenticated).toBe(true)

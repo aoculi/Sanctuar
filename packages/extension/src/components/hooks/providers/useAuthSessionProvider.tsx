@@ -15,6 +15,7 @@ import {
   loginResponseToSession,
   storeRefreshedToken
 } from '@/lib/sessionBootstrap'
+import { confirmUnknownSession } from '@/lib/sessionCheck'
 import { withSessionLock } from '@/lib/sessionLock'
 import {
   clearStorageItem,
@@ -23,7 +24,7 @@ import {
   ownChanges,
   setStorageItem
 } from '@/lib/storage'
-import { clearVaultStorage, lockVault } from '@/lib/vaultLock'
+import { clearVaultStorage, hasVaultCopy, lockVault } from '@/lib/vaultLock'
 
 export type AuthSession = {
   userId: string | null
@@ -32,6 +33,13 @@ export type AuthSession = {
   createdAt: number | null
   kdf: KdfParams | null
   wrappedMk: string | null
+  /**
+   * The server refused the token without saying that the session is over. It may
+   * have lost its data, so this device keeps its copy of the vault until the user
+   * decides (see lib/localCopy). Part of the session, so a sign-in or a logout
+   * ends it.
+   */
+  unknownToServer?: boolean
 }
 
 type AuthSessionContextType = {
@@ -109,8 +117,7 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
       const result = await bootstrapAuthSession({
         storedSession,
         minRefreshIntervalMs: MIN_REFRESH_INTERVAL,
-        fetchRefreshToken,
-        getPinStore
+        fetchRefreshToken
       })
 
       if (result.kind === 'none') {
@@ -145,6 +152,21 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
             'Failed to save refreshed session to storage:',
             storageError
           )
+        }
+      } else {
+        // The API client may have marked the session as unknown to the server, or
+        // another page may have signed in or out
+        session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+        if (!session?.token) session = null
+      }
+      if (session?.unknownToServer) {
+        if (await hasVaultCopy()) {
+          // The server may know it again. Not awaited: what is on this device
+          // must open even if the server never answers
+          void confirmUnknownSession()
+        } else {
+          await clearVaultStorage().catch(() => {})
+          session = null
         }
       }
       // null: logged out in another page during the refresh
