@@ -1,6 +1,7 @@
 import { Folder, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useCollections } from '@/components/hooks/useCollections'
 
 import ActionBtn from '@/components/ui/ActionBtn'
@@ -9,6 +10,7 @@ import styles from './styles.module.css'
 
 export default function CreateCollection() {
   const { createCollection } = useCollections()
+  const { setFlash } = useNavigation()
   const [isCreating, setIsCreating] = useState(false)
   const [collectionName, setCollectionName] = useState('')
   const containerRef = useRef<HTMLDivElement>(null)
@@ -35,12 +37,12 @@ export default function CreateCollection() {
       setIsCreating(false)
       setCollectionName('')
     } catch (error) {
-      // Handle error silently or show a message
-      console.error('Failed to create collection:', error)
+      setFlash(`Failed to create collection: ${(error as Error).message}`)
+      setTimeout(() => setFlash(null), 5000)
       setIsCreating(false)
       setCollectionName('')
     }
-  }, [createCollection])
+  }, [createCollection, setFlash])
 
   useEffect(() => {
     if (isCreating && inputRef.current) {

@@ -165,7 +165,8 @@ export function useBookmarkImport(
       setFlash(successMessage)
       setImportFile(null)
     } catch (error) {
-      const errorMessage = `Import failed: ${error instanceof Error ? error.message : 'Unknown error'}`
+      // API errors are plain objects, not Error instances
+      const errorMessage = `Import failed: ${(error as Error)?.message ?? 'Unknown error'}`
       setFlash(errorMessage)
     } finally {
       setIsImporting(false)

@@ -1,5 +1,3 @@
-import { TriangleAlert } from 'lucide-react'
-
 import {
   AuthSessionProvider,
   useAuthSession
@@ -24,8 +22,8 @@ import Bookmark from '@/components/Screens/Bookmark'
 import Login from '@/components/Screens/Login'
 import PinUnlock from '@/components/Screens/PinUnlock'
 import Register from '@/components/Screens/Register'
+import { Notice, VaultSizeNotice } from '@/components/parts/Notices'
 import LoadingScreen from '@/components/ui/LoadingScreen'
-import Text from '@/components/ui/Text'
 
 import styles from './styles.module.css'
 
@@ -66,13 +64,9 @@ function RootContent() {
   return (
     <div className={styles.container}>
       {flash && (route !== '/login' && route !== '/register') && (
-        <div className={styles.flash}>
-          <TriangleAlert size={16} className={styles.flashIcon} />
-          <Text size='2' weight='regular' color='text'>
-            {flash}
-          </Text>
-        </div>
+        <Notice>{flash}</Notice>
       )}
+      {route === '/bookmark' && <VaultSizeNotice />}
       {renderRoute()}
     </div>
   )

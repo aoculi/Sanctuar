@@ -24,6 +24,7 @@ import BookmarksView from '@/components/parts/BookmarksView'
 import Help from '@/components/parts/Help'
 import HiddenToggle from '@/components/parts/HiddenToggle'
 import LockMessage from '@/components/parts/LockMessage'
+import { Notice, VaultSizeNotice } from '@/components/parts/Notices'
 import Settings from '@/components/parts/Settings'
 import SmartHeader from '@/components/parts/SmartHeader'
 import Tags from '@/components/parts/Tags'
@@ -48,7 +49,7 @@ function AppContent() {
   const { isLoading: authLoading, isAuthenticated } = useAuthSession()
   const { isLocked, canUnlockWithPin, isLoading: unlockLoading } = useUnlockState()
   const { isLoading: manifestLoading } = useManifest()
-  const { route, selectedTag } = useNavigation()
+  const { route, selectedTag, flash } = useNavigation()
 
   const [isAppLoading, setIsAppLoading] = useState(true)
   const initialLoadComplete = useRef(false)
@@ -119,6 +120,9 @@ function AppContent() {
           <ThemeToggle />
         </div>
       </div>
+      {/* Settings shows its own messages */}
+      {flash && route !== '/settings' && <Notice>{flash}</Notice>}
+      <VaultSizeNotice />
       <div className={styles.content}>
         <div className={styles.container}>
           {isBookmarksRoute ? (
