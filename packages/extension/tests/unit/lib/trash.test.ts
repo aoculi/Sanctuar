@@ -364,6 +364,20 @@ describe('time', () => {
     expect(ok.deleted_at).toBe(now + HOUR)
   })
 
+  it.each([
+    ['the clock and the session are both late', -400 * DAY, -35 * DAY],
+    ['only the clock is late', -400 * DAY, 0],
+    ['only the session is old', 0, -35 * DAY]
+  ])('leaves the dates alone when %s', async (_, clock, session) => {
+    withServerTime(now + session)
+    vi.spyOn(Date, 'now').mockReturnValue(now + clock)
+    const trash = [trashed('a', now - DAY), trashed('b', now + 2 * DAY)]
+    const saved = await prepareForSave(manifest({ trash })).finally(() =>
+      vi.mocked(Date.now).mockRestore()
+    )
+    expect(saved.trash).toEqual(trash)
+  })
+
   it('works without a session', async () => {
     expect(await getDeletionTime()).toBeGreaterThanOrEqual(now)
     expect(await getCleanUpTime()).toBeGreaterThanOrEqual(now)

@@ -12,7 +12,8 @@ import { getStorageItem } from '@/lib/storage'
 import type { Bookmark, ManifestV1, TrashedBookmark } from '@/lib/types'
 import { getManifestSize, MANIFEST_MAX_SIZE, shrinkIcons } from '@/lib/vaultSize'
 
-const DAY_MS = 24 * 60 * 60 * 1000
+const HOUR_MS = 60 * 60 * 1000
+const DAY_MS = 24 * HOUR_MS
 
 export const TRASH_DAYS = 30
 
@@ -150,6 +151,16 @@ export async function getCleanUpTime(): Promise<number> {
   return Math.min(Date.now(), (await getServerTime()) ?? Date.now())
 }
 
+/**
+ * The time, or null if this device cannot be sure of it: its clock may be wrong,
+ * or its session too old to tell
+ */
+async function getSureTime(): Promise<number | null> {
+  const now = Date.now()
+  const serverTime = await getServerTime()
+  return serverTime && Math.abs(serverTime - now) <= 2 * HOUR_MS ? now : null
+}
+
 export const isExpired = (entry: TrashedBookmark, now: number) =>
   entry.deleted_at + TRASH_DAYS * DAY_MS <= now
 
@@ -173,14 +184,15 @@ export async function prepareForSave(manifest: ManifestV1): Promise<ManifestV1> 
 
   const live = await shrinkIcons(setTrash(manifest, []))
   const now = await getCleanUpTime()
-  const latest = await getDeletionTime()
+  const sureTime = await getSureTime()
   const current = manifest.trash
     .filter((entry) => !isExpired(entry, now))
     // Deleted in the future, on a device whose clock is ahead: it would stay for
-    // as much longer
+    // as much longer. Only a device that is sure of the time corrects it: to one
+    // whose clock is late, every date looks like the future.
     .map((entry) =>
-      entry.deleted_at > latest + DAY_MS
-        ? { ...entry, deleted_at: latest }
+      sureTime && entry.deleted_at > sureTime + DAY_MS
+        ? { ...entry, deleted_at: sureTime }
         : entry
     )
   const { items } = await shrinkIcons({ version: 0, items: current })
