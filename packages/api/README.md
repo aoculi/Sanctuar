@@ -104,11 +104,24 @@ A 401 about the token or session has a `code` that says what the device should d
 
 | `code` | Meaning | What the extension does |
 |--------|---------|-------------------------|
-| `token_invalid` | The access token expired | Refreshes it, then repeats the request |
+| `token_invalid` | The access token expired | Refreshes it, then repeats the request. It also tries that for a 401 without a code, as earlier versions of the server sent none here |
 | `session_revoked` | Signed out from another device, or the password changed | Erases its copy of the vault and shows the sign-in form, which says why. The PIN works again after signing in, unless an earlier version set it up |
 | `session_expired` | Not used for 30 days | Same |
 | `account_deleted` | The account was deleted | Erases everything about the account |
-| none | The session is unknown, for example after restoring an older backup | Keeps what is open, so it can still be exported. A page opened after that signs out: see below |
+| none | The session is unknown, for example after restoring an older backup | Erases nothing, says so, and lets the user open and export its copy: see below |
+
+Only the three codes that end a session erase anything. `token_invalid` in the answer to `/auth/refresh` itself, as from a server with another `JWT_SECRET`, counts as no code.
+
+**A server that does not know the session** may have an empty or older database, so the device may hold the last copy of the vault. The extension then marks the session as unknown and keeps its encrypted copy:
+
+- **Opening it** needs no server: the password last used on the device always works, and the PIN until the browser closes (an older PIN that never needed the server also works after that). What is open stays open.
+- **Signing in again** replaces the copy only if the server has the same version of the vault or a later one, under the same key. Otherwise, as with an empty or re-created account, the sign-in stops before anything is stored or uploaded, and the user exports or deletes the copy first. Creating an account stops the same way.
+- **If an older database still knows the session**, there is no 401 at all. Signing in or unlocking with the PIN then goes on with the newer copy, and the next change is merged and saved to the server. If that database has no vault for the account, nothing can be saved to it, but the copy stays and can be exported.
+- **If the server knows the session again**, for example once the right database is back, everything goes on as before.
+
+A database restored from a backup more than 30 days old can answer `session_expired` for a device that was in use since, and that device then erases its copy. Export the bookmarks on one device before restoring such a backup.
+
+Servers from before these codes never send one, so they never make a device erase its copy. A device that was signed out there by a password change also shows this message, and keeps its encrypted copy until its user signs in again or deletes it. The last password used on that device still opens it. Update the server to have such devices erased.
 
 ### Active sessions
 
@@ -120,7 +133,7 @@ A 401 about the token or session has a `code` that says what the device should d
 
 `POST /auth/delete {auth_key}` needs the login key again, like a password change (scheme 2 only, and the same rate limit). It deletes the user, sessions, PIN shares, vaults, manifests and all items in one transaction.
 
-- **What stays:** the random user ID and the date, in `deleted_accounts`. It is how the other devices learn that they have to erase their copy. An account that is merely missing does not have that effect, for example after the server was started with an empty or older database. Pages that are open then keep the vault, so it can still be exported. Do that first: a page opened afterwards signs out and clears the local copy, at once on a device without a PIN, otherwise at the next unlock with the PIN. Each device also keeps a hash of the login, which protects the password at a later sign-in (`login_key_account` in the extension).
+- **What stays:** the random user ID and the date, in `deleted_accounts`. It is how the other devices learn that they have to erase their copy. An account that is merely missing does not have that effect, for example after the server was started with an empty or older database. The devices then keep their copy, which can still be opened and exported (see [Authentication model](#authentication-model)). Each device also keeps a hash of the login, which protects the password at a later sign-in (`login_key_account` in the extension).
 - **Backups** made before the deletion still contain the account. SQLite also leaves the (encrypted) bytes of deleted rows in the file until they are overwritten; `VACUUM` removes them.
 - **Foreign keys are not enforced:** SQLite ignores them unless a connection asks for it, and this API does not, so no `ON DELETE CASCADE` in the schema has any effect. A new table with user data must be added to `deleteUserAccount()`. The test in `tests/routes/auth/account.test.ts` fails if it is forgotten. (Turning enforcement on breaks deleting tags: `bookmark_tags` references `tags.tag_id`, which is not unique on its own.)
 
