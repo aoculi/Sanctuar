@@ -37,6 +37,8 @@ export function clearDatabase(sqlite: Database) {
   sqlite.run('DELETE FROM bookmark_tags')
   sqlite.run('DELETE FROM bookmarks')
   sqlite.run('DELETE FROM tags')
+  sqlite.run('DELETE FROM manifest_history')
+  sqlite.run('DELETE FROM manifest_lineage')
   sqlite.run('DELETE FROM manifests')
   sqlite.run('DELETE FROM vaults')
   sqlite.run('DELETE FROM device_pins')

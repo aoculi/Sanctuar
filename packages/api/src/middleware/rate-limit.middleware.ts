@@ -22,13 +22,15 @@ interface RateLimitEntry {
  * - preloginLimits: Track salt lookups per IP address
  * - credentialLimits: Track login upgrades, password changes and account
  *   deletions per user ID
+ * - saveLimits: Track saves of the manifest per user ID
  */
 const rateLimitStore = {
   ipLimits: new Map<string, RateLimitEntry>(),
   loginLimits: new Map<string, RateLimitEntry>(),
   refreshLimits: new Map<string, RateLimitEntry>(),
   preloginLimits: new Map<string, RateLimitEntry>(),
-  credentialLimits: new Map<string, RateLimitEntry>()
+  credentialLimits: new Map<string, RateLimitEntry>(),
+  saveLimits: new Map<string, RateLimitEntry>()
 }
 
 /**
@@ -202,6 +204,18 @@ export const requireAuthForCredentials = every(
     await next()
   }
 )
+
+/**
+ * Limit saves of the manifest per user. Use it after requireAuth
+ */
+export async function rateLimitSaves(c: Context, next: Next) {
+  cleanupExpiredEntries()
+  const limits = config.rateLimit.saves
+  const userId = (c.req.raw as any).userId as string
+  const limit = checkRateLimit(rateLimitStore.saveLimits, userId, limits)
+  if (limit.isLimited) return tooManyRequests(c, limits.maxAttempts, limit)
+  await next()
+}
 
 function tooManyRequests(
   c: Context,

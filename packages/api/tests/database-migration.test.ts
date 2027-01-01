@@ -82,3 +82,29 @@ describe('0007_active_sessions migration', () => {
     expect(sqlite.prepare('SELECT * FROM deleted_accounts').all()).toEqual([])
   })
 })
+
+describe('0008_vault_history migration', () => {
+  it('leaves the vault as it is, and starts with an empty history', () => {
+    const sqlite = new Database(':memory:')
+    files.filter((f) => f < '0008').forEach((f) => apply(sqlite, f))
+    sqlite.run(
+      `INSERT INTO vaults (vault_id, user_id, version, bytes_total) VALUES ('v', 'u', 7, 3)`
+    )
+    sqlite.run(
+      `INSERT INTO manifests (vault_id, etag, version, nonce, ciphertext, size)
+       VALUES ('v', 'e', 7, x'0102', x'030405', 3)`
+    )
+    const dump = () =>
+      ['vaults', 'manifests'].map((table) =>
+        sqlite.prepare(`SELECT * FROM ${table}`).all()
+      )
+    const before = dump()
+
+    apply(sqlite, files.find((f) => f.startsWith('0008'))!)
+
+    expect(dump()).toEqual(before)
+    for (const table of ['manifest_history', 'manifest_lineage']) {
+      expect(sqlite.prepare(`SELECT * FROM ${table}`).all()).toEqual([])
+    }
+  })
+})
