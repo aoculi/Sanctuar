@@ -7,7 +7,12 @@ type Account = {
   wrappedMk: string | null
   password?: string
   authKey?: string
+  /** Goes up when all sessions end */
+  generation?: number
 }
+
+const tokenOf = ({ userId, generation = 0 }: Account) =>
+  `${userId}.${generation}`
 
 type Manifest = { version: number; nonce: string; ciphertext: string }
 
@@ -30,9 +35,14 @@ export class FakeAuthServer {
   accounts = new Map<string, Account>()
   manifests = new Map<string, Manifest>()
   requests: { path: string; body: string }[] = []
-  /** Answer a path differently: return undefined to go on as usual */
-  override: (path: string, body: Body) => Reply | 'offline' | undefined = () =>
-    undefined
+  /**
+   * Answer a path differently: return undefined to go on as usual.
+   * 'offline' never reaches the server, 'lost' does but without an answer.
+   */
+  override: (
+    path: string,
+    body: Body
+  ) => Reply | 'offline' | 'lost' | undefined = () => undefined
 
   install() {
     vi.stubGlobal('fetch', this.fetch)
@@ -63,19 +73,37 @@ export class FakeAuthServer {
     this.requests.push({ path, body: text })
 
     const token = (init.headers as Body).Authorization?.replace('Bearer ', '')
+    const override = this.override(path, body)
     const reply =
-      this.override(path, body) ??
-      this.answer(`${init.method ?? 'GET'} ${path}`, body, token)
-    if (reply === 'offline') throw new TypeError('Failed to fetch')
+      override && override !== 'lost'
+        ? override
+        : this.answer(`${init.method ?? 'GET'} ${path}`, body, token)
+    if (reply === 'offline' || override === 'lost')
+      throw new TypeError('Failed to fetch')
     return new Response(
       reply.body === undefined ? null : JSON.stringify(reply.body),
       { status: reply.status }
     )
   }
 
+  private loginAnswer(account: Account) {
+    return {
+      user_id: account.userId,
+      token: tokenOf(account),
+      expires_at: Date.now() + 3_600_000,
+      created_at: Date.now(),
+      kdf: {
+        algo: 'argon2id',
+        salt: account.kdfSalt,
+        hkdf_salt: account.hkdfSalt
+      },
+      wrapped_mk: account.wrappedMk
+    }
+  }
+
   private answer(route: string, body: Body, token?: string): Reply {
     const byLogin = this.accounts.get(body.login)
-    const user = [...this.accounts.values()].find((a) => a.userId === token)
+    const user = [...this.accounts.values()].find((a) => tokenOf(a) === token)
 
     switch (route) {
       case 'POST /auth/prelogin':
@@ -109,21 +137,7 @@ export class FakeAuthServer {
         ) {
           return error(401, 'Invalid credentials')
         }
-        return {
-          status: 200,
-          body: {
-            user_id: byLogin.userId,
-            token: byLogin.userId,
-            expires_at: Date.now() + 3_600_000,
-            created_at: Date.now(),
-            kdf: {
-              algo: 'argon2id',
-              salt: byLogin.kdfSalt,
-              hkdf_salt: byLogin.hkdfSalt
-            },
-            wrapped_mk: byLogin.wrappedMk
-          }
-        }
+        return { status: 200, body: this.loginAnswer(byLogin) }
     }
 
     if (!user) return error(401, 'Invalid session')
@@ -142,6 +156,17 @@ export class FakeAuthServer {
         if (user.wrappedMk) return error(409, 'Already set')
         user.wrappedMk = body.wrapped_mk
         return { status: 200, body: { ok: true } }
+
+      case 'POST /auth/password':
+        if (!user.authKey) return error(409, 'Upgrade this account first')
+        if (body.auth_key !== user.authKey) {
+          return error(403, 'Invalid credentials')
+        }
+        user.authKey = body.new_auth_key
+        user.kdfSalt = body.new_kdf_salt
+        user.wrappedMk = body.wrapped_mk
+        user.generation = (user.generation ?? 0) + 1
+        return { status: 200, body: this.loginAnswer(user) }
 
       case 'GET /vault':
         return { status: 200, body: { vault_id: user.userId } }

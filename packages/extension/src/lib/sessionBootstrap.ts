@@ -115,6 +115,16 @@ export async function storeRefreshedToken(
   return updated
 }
 
+/**
+ * A first unlock makes the wrapped master key after the login answer: keep it,
+ * as changing the password needs it
+ */
+export async function storeWrappedMk(wrappedMk: string): Promise<void> {
+  const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+  if (!current?.token) return
+  await setStorageItem(STORAGE_KEYS.SESSION, { ...current, wrappedMk })
+}
+
 export function loginResponseToSession(response: LoginResponse): AuthSession {
   return {
     userId: response.user_id,

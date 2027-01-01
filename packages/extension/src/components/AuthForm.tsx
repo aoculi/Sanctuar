@@ -2,12 +2,12 @@ import { Loader2, Mail, TriangleAlert } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 
 import { useAuthForm } from '@/components/hooks/useAuthForm'
-import { getPasswordStrength, PASSWORD_MIN_LENGTH } from '@/lib/registration'
 
 import Button from '@/components/ui/Button'
 import ErrorMessage from '@/components/ui/ErrorMessage'
 import Input from '@/components/ui/Input'
 import PasswordInput from '@/components/ui/PasswordInput'
+import PasswordStrength from '@/components/ui/PasswordStrength'
 import Text from '@/components/ui/Text'
 
 import type { AuthPhase } from '@/components/hooks/queries/useQueryAuth'
@@ -43,43 +43,6 @@ function getButtonLabel(phase: AuthPhase, defaultLabel: string): string {
     default:
       return defaultLabel
   }
-}
-
-function PasswordStrength({
-  id,
-  password,
-  login
-}: {
-  id: string
-  password: string
-  login: string
-}) {
-  const strength = getPasswordStrength(password, login)
-
-  return (
-    <div id={id} className={styles.strength} aria-live='polite'>
-      {strength ? (
-        <>
-          <span className={styles.strengthBar} aria-hidden='true'>
-            {[1, 2, 3, 4].map((step) => (
-              <span
-                key={step}
-                className={`${styles.strengthStep} ${
-                  step <= strength.score ? styles.strengthStepOn : ''
-                }`}
-              />
-            ))}
-          </span>
-          <span>{strength.label} password</span>
-        </>
-      ) : (
-        <span>
-          At least {PASSWORD_MIN_LENGTH} characters. A few random words work
-          well.
-        </span>
-      )}
-    </div>
-  )
 }
 
 /**
