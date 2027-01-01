@@ -9,7 +9,7 @@ Local-only, encrypted bookmarks backend. Stores only ciphertext in SQLite via Dr
 - **JWT sessions**: Revocation support; refresh extends server session
 - **Rate limiting**: 5 auth attempts/min per IP and per login; refresh limited per user
 - **Optimistic concurrency**: ETags/If-Match on manifests and items
-- **Zero-knowledge**: Only encrypted data, wrapped master key, and Argon2id hashes stored
+- **Encrypted storage**: Bookmarks and the master key are stored encrypted, passwords as Argon2id hashes. Not zero-knowledge: the API receives the password on register and login, and the password can unwrap the master key
 
 ## Requirements
 
