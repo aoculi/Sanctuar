@@ -61,7 +61,9 @@ type UnlockStateProviderProps = {
 }
 
 export async function checkAndApplyAutoLock(): Promise<void> {
-  await clearLegacyItems()
+  await clearLegacyItems().catch((error) => {
+    console.warn('Failed to remove old data:', error)
+  })
 
   const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
   if (!session?.userId || !session.token || !session.createdAt) return

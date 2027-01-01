@@ -244,6 +244,16 @@ it('keeps the PIN working', async () => {
   expect(mak()).toBe(keystore.mak)
 })
 
+it('ends the session it replaces when signing in after a restart', async () => {
+  seedChromeStorage({
+    [STORAGE_KEYS.SESSION]: { ...session(), token: 'before-restart' }
+  })
+  closeBrowser()
+  await authenticate('login', OLD)
+  expect(server.paths()).toContain('/auth/logout')
+  expect(session().token).not.toBe('before-restart')
+})
+
 it('does not sign in again after a logout during the change', async () => {
   server.override = (path) => {
     if (path === '/auth/password') void clearVaultStorage()

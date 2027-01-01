@@ -78,7 +78,7 @@ export function openDevicePin(
 
       if (verifyLoginKey(pin.proofHash, proof)) {
         tx.update(devicePins)
-          .set({ failedAttempts: 0 })
+          .set({ failedAttempts: 0, updatedAt: Date.now() })
           .where(isPin(userId, pinId))
           .run()
         return { ok: true as const, share: pin.share }

@@ -62,7 +62,7 @@ export const config = {
     // Wrong PINs in a row before the server destroys its half. The extension
     // counts to the same number (PIN_FAILED_ATTEMPTS_THRESHOLD).
     maxAttempts: 3,
-    // Browsers with a PIN per account; the one set longest ago goes first
+    // Browsers with a PIN per account; the one unused the longest goes first
     maxPerUser: 20
   },
 

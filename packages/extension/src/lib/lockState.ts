@@ -36,10 +36,11 @@ export async function recordFailedPinAttempt(
   attemptsLeft?: number
 ): Promise<LockState> {
   const state = await getLockState(userId)
-  const failedPinAttempts =
-    attemptsLeft === undefined
-      ? state.failedPinAttempts + 1
-      : PIN_FAILED_ATTEMPTS_THRESHOLD - attemptsLeft
+  // The higher count, or going offline and back would give more attempts
+  const failedPinAttempts = Math.max(
+    state.failedPinAttempts + 1,
+    PIN_FAILED_ATTEMPTS_THRESHOLD - (attemptsLeft ?? Infinity)
+  )
   const isHardLocked = failedPinAttempts >= PIN_FAILED_ATTEMPTS_THRESHOLD
 
   const newState: LockState = {

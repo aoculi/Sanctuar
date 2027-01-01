@@ -164,6 +164,8 @@ async function storePin(
   await setPinStore(pinStore, store.userId)
   await holdShare({ pinId, share })
   await clearUserLockState(store.userId)
+  // Logged out meanwhile
+  if (!(await getStorageItem(STORAGE_KEYS.SESSION))) await forgetShare()
 
   if (previous?.version === 2) deletePinShare(previous.pinId).catch(() => {})
   return pinStore

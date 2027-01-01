@@ -119,6 +119,17 @@ describe('PIN setup', () => {
     expect(await getPinStore(TEST_USER_ID)).toEqual(before)
   })
 
+  it('keeps the earlier PIN if the answer to a new one gets lost', async () => {
+    await setup()
+    server.override = () => 'lost'
+    await expect(setup('111111')).rejects.toThrow('No connection')
+    server.override = () => undefined
+    await lockVault()
+
+    await unlockWithPin(PIN)
+    expect(stored(STORAGE_KEYS.KEYSTORE)).toEqual(makeKeystore())
+  })
+
   it('ties the encrypted key to the user, the vault and the PIN', async () => {
     const pinStore = await setup()
     const altered = base64ToUint8Array(pinStore.encryptedMak)
@@ -234,6 +245,27 @@ describe('PIN unlock', () => {
     expect(stored(STORAGE_KEYS.PIN_SHARE)).toBeUndefined()
     await expect(unlockWithPin(PIN)).rejects.toThrow('Too many failed attempts')
     expect(stored(STORAGE_KEYS.KEYSTORE)).toBeUndefined()
+  })
+
+  it('gives no extra attempts for going offline and back', async () => {
+    goOffline()
+    await fail()
+    await fail()
+    server.override = () => undefined
+    await fail()
+
+    await expect(unlockWithPin(PIN)).rejects.toThrow('Too many failed attempts')
+  })
+
+  it('does not bring the key back after a logout during the unlock', async () => {
+    server.override = (path) => {
+      if (path.endsWith('/unlock')) void clearVaultStorage()
+      return undefined
+    }
+    await expect(unlockWithPin(PIN)).rejects.toThrow('No session found')
+
+    expect(stored(STORAGE_KEYS.KEYSTORE)).toBeUndefined()
+    expect(stored(STORAGE_KEYS.PIN_SHARE)).toBeUndefined()
   })
 
   it('counts on the server, whatever the disk says', async () => {

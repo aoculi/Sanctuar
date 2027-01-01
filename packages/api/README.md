@@ -156,7 +156,7 @@ POST   /pin/:id/unlock {proof}     → {share}, or 403 {details: {attempts_left}
 DELETE /pin/:id
 ```
 
-The third wrong PIN in a row deletes the share, and only the password opens the vault on that device. A copy of the browser profile does not allow trying PINs without the server, and the server cannot try them without the salt. Someone who has both the database and the browser profile can.
+The third wrong PIN in a row deletes the share, and only the password opens the vault on that device. A copy of the browser profile does not allow trying PINs without the server. With its session token it gets those three tries, or two between the owner's own unlocks, until that session ends. The server cannot try PINs without the salt. Someone who has both the database and the browser profile can.
 
 After **30 days** without a successful refresh (or explicit logout), the user must log in with password again.
 

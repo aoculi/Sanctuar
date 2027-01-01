@@ -77,7 +77,7 @@ ZIP outputs can be loaded directly into browsers for testing or side-loading.
 - **Sign-in**: the server gets a login key derived from the UEK, never the password. Accounts from older versions send their password at the next sign-in, which switches them automatically, but never over plain HTTP to another machine. Protocol: `packages/api/README.md`, "Login keys"
 - **Password change**: Settings → Security. Only the wrapped master key is replaced; the vault and the PIN stay, other devices must sign in again
 - **On this device**: bookmarks are on disk only encrypted. The vault key stays in memory (`storage.session`), so closing the browser locks the vault
-- **PIN**: unlocks after an auto-lock or a browser restart. The server holds half of what is needed and deletes it after 3 wrong PINs, so a copy of the browser profile does not allow trying PINs (`packages/api/README.md`, "PIN unlock"). After a restart it needs the server. Without a PIN, the password is needed after each restart
+- **PIN**: unlocks after an auto-lock or a browser restart. The server holds half of what is needed and deletes it after 3 wrong PINs, so a copy of the browser profile only allows a few tries (`packages/api/README.md`, "PIN unlock"). After a restart it needs the server. Without a PIN, the password is needed after each restart or update of the extension
 - **Master key**: Generated client-side, wrapped with UEK; only ciphertext/nonces sent to API
 - **Session handling**: JWT refresh with background scripts (`entrypoints/lib/background/`)
 

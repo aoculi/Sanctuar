@@ -270,6 +270,14 @@ export async function unlockWithPin(pin: string): Promise<UnlockResult> {
     aadContext: pinStore.aadContext
   }
 
+  // Logged out in another page meanwhile: the key must not come back
+  const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+  if (current?.userId !== session.userId) {
+    await forgetShare()
+    cryptoZeroize(mak)
+    throw new Error('No session found')
+  }
+
   // The idle timer first, or the next check could lock the vault right away
   await resetLockTimer()
   await setStorageItem(STORAGE_KEYS.KEYSTORE, keystoreData)

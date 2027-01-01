@@ -132,6 +132,18 @@ describe('PIN share', () => {
     expect((await unlock(proof, 'another-device-000')).status).toBe(200)
   })
 
+  it('does not drop one that is in use', async () => {
+    sqlite.run('UPDATE device_pins SET updated_at = 1')
+    await set('unused-device-000')
+    sqlite.run("UPDATE device_pins SET updated_at = 2 WHERE pin_id LIKE 'un%'")
+    await unlock(proof)
+    for (let i = 1; i < config.pin.maxPerUser; i++) {
+      await set(`another-device-${i.toString().padStart(3, '0')}`)
+    }
+    expect((await unlock(proof)).status).toBe(200)
+    expect((await unlock(proof, 'unused-device-000')).status).toBe(404)
+  })
+
   it.each([
     ['a short proof', ID, { proof: 'AAAA', share }],
     ['no share', ID, { proof }],
