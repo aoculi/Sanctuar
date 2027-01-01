@@ -12,6 +12,7 @@
     "dev": "bun run --hot src/index.ts",
     "generate:secret": "bun run scripts/generate-jwt-secret.ts",
     "format": "bunx prettier --write \"{scripts,src,tests}/**/*.{ts,tsx,js,jsx,json}\"",
+    "compile": "tsc --noEmit",
     "test": "bun test --env-file=.env.test",
     "test:watch": "bun test --watch --env-file=.env.test",
     "test:auth": "bun test tests/routes/auth tests/libs/jwt.test.ts",
@@ -28,10 +29,10 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/bun": "latest",
+    "@types/bun": "1.3.1",
     "@types/node": "^24.9.1",
     "drizzle-kit": "^0.31.5",
     "prettier": "^3.7.4",
-    "vitest": "^4.0.4"
+    "typescript": "^5.9.2"
   }
 }

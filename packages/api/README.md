@@ -69,6 +69,7 @@ bun run db:generate:run   # generate and immediately apply
 
 # Dev and tests
 bun run dev               # start API with hot reload
+bun run compile           # type check
 bun test                  # run full test suite
 bun run test:watch        # watch mode
 bun run test:auth         # auth routes + JWT unit tests only
