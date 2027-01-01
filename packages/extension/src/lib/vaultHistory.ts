@@ -51,6 +51,9 @@ export class NothingToRestoreError extends Error {
 export function getRestoreError(error: unknown): string {
   if (isUnreadable(error)) return 'This version cannot be opened.'
   if (hasStatus(error, 404)) return 'The server no longer has this version.'
+  if (hasStatus(error, 429)) {
+    return 'The vault was saved too many times in the last minute, maybe by someone else. Try again in a minute.'
+  }
   if (
     error instanceof VaultChangedError ||
     error instanceof NothingToRestoreError ||
@@ -66,42 +69,52 @@ export type VaultContents = {
   bookmarks: number
   collections: number
   tags: number
-  /** Compared with the open vault, if there is one */
-  comparison: {
-    /** Bookmarks that the open vault does not have */
+}
+
+export const countContents = (manifest: ManifestV1): VaultContents => ({
+  bookmarks: manifest.items.length,
+  collections: manifest.collections?.length ?? 0,
+  tags: manifest.tags?.length ?? 0
+})
+
+export type RestorePreview = {
+  contents: VaultContents
+  /** Compared with what the server has now, if that opens */
+  changes: {
+    /** Bookmarks that come back */
     added: number
-    /** Bookmarks of the open vault that this one does not have */
-    missing: number
+    /** Bookmarks that will be gone */
+    removed: number
   } | null
+}
+
+const countMissing = (from: ManifestV1, items: ManifestV1['items']) => {
+  const ids = new Set(from.items.map(({ id }) => id))
+  return items.filter(({ id }) => !ids.has(id)).length
 }
 
 /** Opens a version on this device, and keeps nothing of it but these numbers */
 export async function inspectVersion(
   version: number,
-  open: ManifestV1 | null,
-  api: Pick<HistoryApi, 'fetchVersion'>
+  api: HistoryApi
 ): Promise<VaultContents> {
-  return countContents(
-    await decryptManifest(await api.fetchVersion(version)),
-    open
-  )
+  return countContents((await openVersion(version, api)).manifest)
 }
 
-export function countContents(
-  manifest: ManifestV1,
-  open: ManifestV1 | null
-): VaultContents {
-  const without = (list: ManifestV1, other: ManifestV1) => {
-    const ids = new Set(other.items.map(({ id }) => id))
-    return list.items.filter(({ id }) => !ids.has(id)).length
-  }
+/** What restoring a version would do, also to what other devices saved since */
+export async function previewRestore(
+  version: number,
+  api: HistoryApi
+): Promise<RestorePreview> {
+  const [{ manifest }, current] = await Promise.all([
+    openVersion(version, api),
+    fetchCurrent(api)
+  ])
   return {
-    bookmarks: manifest.items.length,
-    collections: manifest.collections?.length ?? 0,
-    tags: manifest.tags?.length ?? 0,
-    comparison: open && {
-      added: without(manifest, open),
-      missing: without(open, manifest)
+    contents: countContents(manifest),
+    changes: current.manifest && {
+      added: countMissing(current.manifest, manifest.items),
+      removed: countMissing(manifest, current.manifest.items)
     }
   }
 }

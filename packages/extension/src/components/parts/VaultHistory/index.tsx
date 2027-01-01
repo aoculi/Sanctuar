@@ -13,6 +13,8 @@ import {
   countContents,
   getRestoreError,
   inspectVersion,
+  previewRestore,
+  type RestorePreview,
   type VaultContents
 } from '@/lib/vaultHistory'
 
@@ -23,10 +25,12 @@ import styles from './styles.module.css'
 
 export const VAULT_HISTORY_KEY = ['vault-history']
 
+/** With seconds: several changes in a minute are common */
 const formatDate = (timestamp: number) =>
-  new Date(timestamp).toLocaleString(undefined, {
+  // English like the text around it, as in formatRelativeTime
+  new Date(timestamp).toLocaleString('en', {
     dateStyle: 'medium',
-    timeStyle: 'short'
+    timeStyle: 'medium'
   })
 
 const formatSize = (bytes: number) =>
@@ -41,15 +45,14 @@ const describe = ({ bookmarks, collections, tags }: VaultContents) =>
     countOf(tags, 'tag')
   ].join(', ')
 
-/** What restoring would do to the open vault */
-function describeRestore({ bookmarks, comparison }: VaultContents): string {
-  if (!comparison) return `It has ${countOf(bookmarks, 'bookmark')}.`
-  const { added, missing } = comparison
+function describeRestore({ contents, changes }: RestorePreview): string {
+  if (!changes) return `It has ${describe(contents)}.`
+  const { added, removed } = changes
   return [
     'Your bookmarks, collections and tags go back to how they were then.',
     added > 0 && `${countOf(added, 'bookmark')} will come back.`,
-    missing > 0 &&
-      `${countOf(missing, 'bookmark')} that you have now will be gone.`,
+    removed > 0 &&
+      `${countOf(removed, 'bookmark')} that you have now will be gone.`,
     'What you have now stays in this list, so you can undo this.'
   ]
     .filter(Boolean)
@@ -80,15 +83,16 @@ export function VaultHistory() {
     gcTime: 0
   })
 
-  /** @returns null if the version could not be opened, which the user then sees */
-  const inspect = async (
-    entry: VaultHistoryEntry
-  ): Promise<VaultContents | null> => {
+  const isBusy = busy !== null || isSaving
+
+  /** @returns null if it failed, which the user then sees */
+  const open = async <T,>(
+    entry: VaultHistoryEntry,
+    read: () => Promise<T>
+  ): Promise<T | null> => {
     setBusy(entry.etag)
     try {
-      const found = await inspectVersion(entry.version, manifest, manifestApi)
-      setContents((all) => ({ ...all, [entry.etag]: found }))
-      return found
+      return await read()
     } catch (error) {
       if (isUnreadable(error)) {
         setContents((all) => ({ ...all, [entry.etag]: 'unreadable' }))
@@ -101,14 +105,22 @@ export function VaultHistory() {
     }
   }
 
+  const handleShow = async (entry: VaultHistoryEntry) => {
+    const found = await open(entry, () =>
+      inspectVersion(entry.version, manifestApi)
+    )
+    if (found) setContents((all) => ({ ...all, [entry.etag]: found }))
+  }
+
   const handleRestore = async (entry: VaultHistoryEntry) => {
-    // Again if it was already shown: the open vault may have changed since
-    const found = await inspect(entry)
-    if (!found) return
+    const preview = await open(entry, () =>
+      previewRestore(entry.version, manifestApi)
+    )
+    if (!preview) return
     const date = formatDate(entry.created_at)
     const confirmed = await confirm({
       title: `Restore the version of ${date}?`,
-      description: describeRestore(found),
+      description: describeRestore(preview),
       confirmLabel: 'Restore'
     })
     if (!confirmed) return
@@ -127,8 +139,6 @@ export function VaultHistory() {
     }
   }
 
-  const isBusy = busy !== null || isSaving
-
   return (
     <section className={styles.component} aria-labelledby='vault-history'>
       <div id='vault-history'>
@@ -143,7 +153,7 @@ export function VaultHistory() {
         your devices can open them. Numbers include hidden bookmarks.
       </Text>
       {manifest && (
-        <Text size='2'>Now: {describe(countContents(manifest, null))}</Text>
+        <Text size='2'>Now: {describe(countContents(manifest))}</Text>
       )}
 
       {isPending && (
@@ -217,7 +227,7 @@ export function VaultHistory() {
                         color='light'
                         disabled={isBusy}
                         aria-label={`Show what is in the version of ${date}`}
-                        onClick={() => inspect(entry)}
+                        onClick={() => handleShow(entry)}
                       >
                         {busy === entry.etag ? 'Opening...' : 'Show contents'}
                       </Button>

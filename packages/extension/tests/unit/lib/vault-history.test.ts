@@ -5,8 +5,9 @@ import { STORAGE_KEYS } from '@/lib/constants'
 import { ManifestDecryptionError, UnreadableVaultError } from '@/lib/manifest'
 import type { ManifestV1 } from '@/lib/types'
 import {
-  countContents,
+  inspectVersion,
   NothingToRestoreError,
+  previewRestore,
   restoreVersion,
   VaultChangedError
 } from '@/lib/vaultHistory'
@@ -251,17 +252,23 @@ describe('saving to a server that went back to a backup', () => {
   })
 })
 
-it('counts what a version has, and how it differs', () => {
-  const open = manifest({ items: [bookmark('a'), bookmark('b')] })
-  const old = manifest({
-    items: [bookmark('b'), bookmark('c'), bookmark('d')],
-    tags: [tag('t')]
+it('shows what restoring a version would do to what the server has now', async () => {
+  await server.set(
+    manifest({
+      items: [bookmark('b'), bookmark('c'), bookmark('d')],
+      tags: [tag('t')]
+    })
+  )
+  await server.set(withItems('a', 'b'))
+  const contents = { bookmarks: 3, collections: 0, tags: 1 }
+  expect(await inspectVersion(1, server.api)).toEqual(contents)
+  expect(await previewRestore(1, server.api)).toEqual({
+    contents,
+    changes: { added: 2, removed: 1 }
   })
-  expect(countContents(old, open)).toEqual({
-    bookmarks: 3,
-    collections: 0,
-    tags: 1,
-    comparison: { added: 2, missing: 1 }
+  server.overwrite()
+  expect(await previewRestore(1, server.api)).toEqual({
+    contents,
+    changes: null
   })
-  expect(countContents(old, null).comparison).toBeNull()
 })
