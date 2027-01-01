@@ -125,17 +125,18 @@ export function getExpirationTimestamp(expiresInMs?: number): number {
 }
 
 /**
- * Verify JWT signature and claims for refresh, allowing expired access tokens
- * within the configured session window (DB session expiry is checked separately).
+ * Verify only the signature, for refresh and logout. How long a session lasts is
+ * decided by its row in the database, which also tells why it ended.
  */
-export async function verifyTokenForRefresh(token: string): Promise<JwtPayload> {
+export async function verifyTokenForRefresh(
+  token: string
+): Promise<JwtPayload> {
   const secret = new TextEncoder().encode(config.jwt.secret)
-  const clockTolerance = parseExpirationTime(config.jwt.sessionExpiresIn)
 
   try {
     const { payload } = await jwtVerify(token, secret, {
       algorithms: ['HS256'],
-      clockTolerance
+      clockTolerance: Number.MAX_SAFE_INTEGER
     })
 
     return {

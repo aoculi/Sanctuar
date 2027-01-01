@@ -1,7 +1,12 @@
 // Session repository - handles all database operations for sessions
-import { and, eq, lt } from 'drizzle-orm'
+import { and, desc, eq, gte, isNull, lt, ne, sql } from 'drizzle-orm'
 import { db } from '../database/db'
-import { NewSession, sessions, users } from '../database/schema'
+import {
+  type NewSession,
+  type SessionRow,
+  sessions,
+  users
+} from '../database/schema'
 
 /**
  * Find a session by JWT ID (jti)
@@ -52,17 +57,77 @@ export function createSession(
   )
 }
 
-/**
- * Revoke a session by session ID
- * @param sessionId - The session ID to revoke
- */
-async function revokeSession(sessionId: string): Promise<void> {
-  const now = Date.now()
+/** Sessions that can still be used: neither ended nor expired */
+const isActive = () =>
+  and(isNull(sessions.revokedAt), gte(sessions.expiresAt, Date.now()))
 
-  await db
+/**
+ * List the active sessions of a user, last used first
+ * @param userId - The user ID
+ */
+export async function findActiveSessionsByUserId(userId: string) {
+  return db
+    .select({
+      sessionId: sessions.sessionId,
+      jwtId: sessions.jwtId,
+      browser: sessions.browser,
+      os: sessions.os,
+      createdAt: sessions.createdAt,
+      lastUsedAt: sessions.lastUsedAt
+    })
+    .from(sessions)
+    .where(and(eq(sessions.userId, userId), isActive()))
+    .orderBy(desc(sql`coalesce(${sessions.lastUsedAt}, ${sessions.createdAt})`))
+}
+
+/**
+ * Revoke one active session of a user
+ * @param userId - The user ID: sessions of others are never touched
+ * @param sessionId - The session ID to revoke
+ * @returns True if there was such a session
+ */
+export async function revokeUserSession(
+  userId: string,
+  sessionId: string
+): Promise<boolean> {
+  const revoked = await db
     .update(sessions)
-    .set({ revokedAt: now })
-    .where(eq(sessions.sessionId, sessionId))
+    .set({ revokedAt: Date.now() })
+    .where(
+      and(
+        eq(sessions.userId, userId),
+        eq(sessions.sessionId, sessionId),
+        isActive()
+      )
+    )
+    .returning({ sessionId: sessions.sessionId })
+
+  return revoked.length > 0
+}
+
+/**
+ * Revoke all active sessions of a user but one
+ * @param userId - The user ID: sessions of others are never touched
+ * @param keepJwtId - JWT ID of the session to keep
+ * @returns How many sessions were revoked
+ */
+export async function revokeOtherUserSessions(
+  userId: string,
+  keepJwtId: string
+): Promise<number> {
+  const revoked = await db
+    .update(sessions)
+    .set({ revokedAt: Date.now() })
+    .where(
+      and(
+        eq(sessions.userId, userId),
+        ne(sessions.jwtId, keepJwtId),
+        isActive()
+      )
+    )
+    .returning({ sessionId: sessions.sessionId })
+
+  return revoked.length
 }
 
 /**
@@ -88,22 +153,13 @@ async function deleteExpiredSessions(beforeTimestamp: number): Promise<void> {
 }
 
 /**
- * Get all sessions for a user
- * @param userId - The user ID
- * @returns Array of session records
- */
-async function findSessionsByUserId(userId: string) {
-  return db.select().from(sessions).where(eq(sessions.userId, userId))
-}
-
-/**
- * Update session expiration time
+ * Extend a session when it is refreshed
  * @param jwtId - The JWT ID to update
- * @param expiresAt - New expiration timestamp
+ * @param refreshed - New expiration, and what the list of sessions shows
  */
-export async function updateSessionExpiration(
+export async function updateRefreshedSession(
   jwtId: string,
-  expiresAt: number
+  refreshed: Pick<SessionRow, 'expiresAt' | 'lastUsedAt' | 'browser' | 'os'>
 ): Promise<void> {
-  await db.update(sessions).set({ expiresAt }).where(eq(sessions.jwtId, jwtId))
+  await db.update(sessions).set(refreshed).where(eq(sessions.jwtId, jwtId))
 }

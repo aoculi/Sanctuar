@@ -100,6 +100,30 @@ POST /auth/logout
   → same check as refresh, so an expired access token still ends the session
 ```
 
+A 401 about the token or session has a `code` that says what the device should do:
+
+| `code` | Meaning | What the extension does |
+|--------|---------|-------------------------|
+| `token_invalid` | The access token expired | Refreshes it, then repeats the request |
+| `session_revoked` | Signed out from another device, or the password changed | Erases its copy of the vault, including the PIN, and shows the sign-in form |
+| `session_expired` | Not used for 30 days | Same, but the PIN works again after signing in |
+| `account_deleted` | The account was deleted | Erases everything about the account |
+| none | The session is unknown, for example after restoring an older backup | Does not erase an open vault |
+
+### Active sessions
+
+`GET /auth/sessions` lists the sessions a user can still use. For each one the server stores the browser and system as one word each (such as "Firefox" and "Linux", see `src/libs/device.ts`), and when it was created and last used. It does not store the User-Agent header or the IP address. "Last used" is the last login or refresh, so it can be an hour old for a device in use.
+
+`DELETE /auth/sessions/:id` ends another session, and `DELETE /auth/sessions` all others. The ended device is refused at its next request. Until then, and for as long as it is offline, it can still open the copy of the vault it has.
+
+### Deleting an account
+
+`POST /auth/delete {auth_key}` needs the login key again, like a password change (scheme 2 only, and the same rate limit). It deletes the user, sessions, vaults, manifests and all items in one transaction.
+
+- **What stays:** the random user ID and the date, in `deleted_accounts`. It is how the other devices learn that they have to erase their copy. An account that is merely missing does not have that effect, so starting the server with an empty or older database does not make devices erase the last copy of a vault.
+- **Backups** made before the deletion still contain the account. SQLite also leaves the (encrypted) bytes of deleted rows in the file until they are overwritten; `VACUUM` removes them.
+- **Foreign keys are not enforced:** SQLite ignores them unless a connection asks for it, and this API does not, so no `ON DELETE CASCADE` in the schema has any effect. A new table with user data must be added to `deleteUserAccount()`. The test in `tests/routes/auth/account.test.ts` fails if it is forgotten. (Turning enforcement on breaks deleting tags: `bookmark_tags` references `tags.tag_id`, which is not unique on its own.)
+
 ### Login keys
 
 An account has one of two auth schemes (`users.auth_scheme`):
@@ -127,6 +151,7 @@ POST /auth/prelogin {login}
 POST /auth/upgrade {password, auth_key}        scheme 1 → 2, after a password login
 POST /auth/password {auth_key, new_auth_key,   new password, scheme 2 only
                      new_kdf_salt, wrapped_mk}  → like a login; all earlier sessions end
+POST /auth/delete {auth_key}                   delete the account, scheme 2 only
 ```
 
 Rules for clients:
@@ -150,7 +175,8 @@ After **30 days** without a successful refresh (or explicit logout), the user mu
 |-------|------|
 | `users` | Auth scheme, Argon2id hash or login key hash, KDF/HKDF salts, wrapped master key |
 | `server_secrets` | Random secret for the salts that `prelogin` returns for unknown logins |
-| `sessions` | JWT `jti`, access/session expiry, revocation timestamp |
+| `sessions` | JWT `jti`, session expiry, revocation timestamp, browser and system name, last use |
+| `deleted_accounts` | Random user ID and deletion date of deleted accounts |
 | `vaults` + `manifests` | Encrypted manifest blob with ETag + version |
 | `bookmarks`, `tags`, `bookmark_tags` | Encrypted items, per-item DEK wrapped and versioned |
 
@@ -164,7 +190,7 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 - **Body limits**: 16 KB on `/auth` endpoints with a body, 8 MB elsewhere, checked before parsing
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side
 - **Transport**: Loopback by default; adjust `HOST`/`PORT` to expose
-- **Rate limiting**: Per IP and per login on register/login; per IP on prelogin; per user on refresh, upgrade and password change
+- **Rate limiting**: Per IP and per login on register/login; per IP on prelogin; per user on refresh, and on upgrade, password change and account deletion together
 - **JWT**: HS256; access tokens verified strictly; refresh allows expired access tokens within server session window
 
 ## Example usage (manual)
@@ -204,9 +230,13 @@ POST   /auth/register
 POST   /auth/login
 POST   /auth/upgrade           (requires Bearer token)
 POST   /auth/password          (requires Bearer token)
+POST   /auth/delete            (requires Bearer token)
 POST   /auth/logout            (Bearer token; expired access token OK if server session valid)
 POST   /auth/refresh           (Bearer token; expired access token OK if server session valid)
 GET    /auth/session           (requires Bearer token, non-expired)
+GET    /auth/sessions          (requires Bearer token)
+DELETE /auth/sessions          (requires Bearer token; ends all but the current one)
+DELETE /auth/sessions/:id      (requires Bearer token)
 
 # User
 POST   /user/wmk               (requires Bearer token)

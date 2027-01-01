@@ -20,7 +20,8 @@ interface RateLimitEntry {
  * - loginLimits: Track attempts per login identifier
  * - refreshLimits: Track refresh attempts per user ID
  * - preloginLimits: Track salt lookups per IP address
- * - credentialLimits: Track login upgrades and password changes per user ID
+ * - credentialLimits: Track login upgrades, password changes and account
+ *   deletions per user ID
  */
 const rateLimitStore = {
   ipLimits: new Map<string, RateLimitEntry>(),

@@ -4,6 +4,7 @@ import { db } from '../database/db'
 import {
   type ManifestRow,
   manifests,
+  users,
   type VaultRow,
   vaults
 } from '../database/schema'
@@ -58,6 +59,7 @@ export async function getManifestByVaultId(vaultId: string) {
  *
  * Runs in one immediate transaction: `vaults.user_id` has no unique
  * constraint, so this is what guarantees a single vault per user.
+ * @throws Error if the account was deleted since the request was authenticated
  * @param userId - The user ID the vault belongs to
  * @param newVaultId - ID to give the vault if it has to be created
  */
@@ -71,6 +73,34 @@ export function findOrCreateVault(userId: string, newVaultId: string) {
 // at its first await, so nothing in here may be async.
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
+/**
+ * Write to a vault, unless it was deleted with its account since the request was
+ * authenticated
+ * @param write - Must be synchronous
+ * @throws NotFoundError if the vault no longer exists: nothing is written
+ */
+export function writeToVault(
+  vaultId: string,
+  write: (tx: Transaction) => void
+): void {
+  db.transaction(
+    (tx) => {
+      const vault = tx
+        .select({ vaultId: vaults.vaultId })
+        .from(vaults)
+        .where(eq(vaults.vaultId, vaultId))
+        .get()
+      if (!vault) {
+        const error = new Error('Vault not found')
+        error.name = 'NotFoundError'
+        throw error
+      }
+      write(tx)
+    },
+    { behavior: 'immediate' }
+  )
+}
+
 function findOrCreateVaultIn(
   tx: Transaction,
   userId: string,
@@ -83,6 +113,13 @@ function findOrCreateVaultIn(
     .limit(1)
     .get()
   if (existing) return { vault: existing, created: false }
+
+  const user = tx
+    .select({ userId: users.userId })
+    .from(users)
+    .where(eq(users.userId, userId))
+    .get()
+  if (!user) throw new Error('The account no longer exists')
 
   const vault = tx
     .insert(vaults)

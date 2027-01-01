@@ -18,8 +18,24 @@ export const ERROR_MESSAGES = {
   INVALID_SESSION: 'Invalid session',
   SESSION_REVOKED: 'Session has been revoked',
   SESSION_EXPIRED: 'Session has expired',
+  SESSION_NOT_FOUND: 'No such active session',
+  USE_LOGOUT: 'Use POST /auth/logout to end the current session',
+  ACCOUNT_DELETED: 'This account was deleted',
   INVALID_TOKEN: 'Invalid or expired token',
   MISSING_AUTH_HEADER: 'Missing or invalid Authorization header'
+} as const
+
+/**
+ * Sent as `code` along with a 401, for what the device has to do next:
+ * - token_invalid: refresh the access token
+ * - session_revoked, session_expired: sign in again
+ * - account_deleted: erase everything about the account
+ */
+export const SESSION_ERROR_CODES = {
+  TOKEN_INVALID: 'token_invalid',
+  SESSION_REVOKED: 'session_revoked',
+  SESSION_EXPIRED: 'session_expired',
+  ACCOUNT_DELETED: 'account_deleted'
 } as const
 
 export const ERROR_NAMES = {
