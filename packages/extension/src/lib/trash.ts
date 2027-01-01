@@ -71,7 +71,8 @@ export function moveToTrash(
  * the tags and the collection that were deleted meanwhile.
  *
  * @param bookmarks - Copies: undoing a delete works even if a full vault had no
- * room for them in the trash. One that is in the list again is left as it is.
+ * room for them in the trash. What the trash has goes first, as it may be newer,
+ * and one that is in the list again is left as it is.
  */
 export function restoreBookmarks(
   manifest: ManifestV1,
@@ -79,6 +80,7 @@ export function restoreBookmarks(
 ): ManifestV1 {
   const ids = new Set(bookmarks.map((bookmark) => bookmark.id))
   const live = new Set((manifest.items ?? []).map((item) => item.id))
+  const inTrash = new Map((manifest.trash ?? []).map((e) => [e.id, e]))
   const tags = new Set((manifest.tags ?? []).map((tag) => tag.id))
   const collections = new Set((manifest.collections ?? []).map((c) => c.id))
   return setTrash(
@@ -88,7 +90,9 @@ export function restoreBookmarks(
         ...(manifest.items ?? []),
         ...bookmarks
           .filter((bookmark) => !live.has(bookmark.id))
-          .map((bookmark) => asLive(bookmark, tags, collections))
+          .map((bookmark) =>
+            asLive(inTrash.get(bookmark.id) ?? bookmark, tags, collections)
+          )
       ]
     },
     (manifest.trash ?? []).filter((entry) => !ids.has(entry.id))
@@ -169,7 +173,16 @@ export async function prepareForSave(manifest: ManifestV1): Promise<ManifestV1> 
 
   const live = await shrinkIcons(setTrash(manifest, []))
   const now = await getCleanUpTime()
-  const current = manifest.trash.filter((entry) => !isExpired(entry, now))
+  const latest = await getDeletionTime()
+  const current = manifest.trash
+    .filter((entry) => !isExpired(entry, now))
+    // Deleted in the future, on a device whose clock is ahead: it would stay for
+    // as much longer
+    .map((entry) =>
+      entry.deleted_at > latest + DAY_MS
+        ? { ...entry, deleted_at: latest }
+        : entry
+    )
   const { items } = await shrinkIcons({ version: 0, items: current })
   return setTrash(live, fitTrash(live, items as TrashedBookmark[]))
 }

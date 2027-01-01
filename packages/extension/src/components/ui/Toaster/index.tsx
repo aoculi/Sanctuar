@@ -46,6 +46,8 @@ function ToastItem({ toast }: { toast: Toast }) {
       // There, it undoes what was typed
       const target = event.target as HTMLElement | null
       if (target?.closest?.(TEXT_FIELDS)) return
+      // The page behind a dialog must not change
+      if (document.querySelector('[role="dialog"][data-state="open"]')) return
       event.preventDefault()
       latestRunAction.current()
     }

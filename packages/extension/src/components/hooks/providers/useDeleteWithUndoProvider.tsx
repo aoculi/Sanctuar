@@ -1,4 +1,11 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect } from 'react'
+import {
+  createContext,
+  ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef
+} from 'react'
 
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
@@ -40,13 +47,22 @@ export function DeleteWithUndoProvider({ children }: { children: ReactNode }) {
   const toast = useToast()
   const latest = useLatest({ bookmarks, deleteBookmarks, undeleteBookmarks })
 
-  // Locking the vault unmounts this. The message holds decrypted bookmarks.
-  useEffect(() => () => toast.clearGroup(TRASH_TOASTS), [toast])
+  // Locking the vault unmounts this. The message holds decrypted bookmarks: it
+  // must go, and not come after a save that was still running.
+  const isMounted = useRef(false)
+  useEffect(() => {
+    isMounted.current = true
+    return () => {
+      isMounted.current = false
+      toast.clearGroup(TRASH_TOASTS)
+    }
+  }, [toast])
 
   const undo = useCallback(
     async (deleted: Bookmark[]) => {
       try {
         await latest.current.undeleteBookmarks(deleted)
+        if (!isMounted.current) return
         toast.success(
           deleted.length === 1
             ? 'Bookmark restored'
@@ -65,6 +81,7 @@ export function DeleteWithUndoProvider({ children }: { children: ReactNode }) {
           )
         })
       } catch (error) {
+        if (!isMounted.current) return
         toast.error(`Undo failed: ${errorText(error)}`, {
           group: TRASH_TOASTS,
           action: { label: 'Try again', onClick: () => void undo(deleted) }
@@ -80,7 +97,9 @@ export function DeleteWithUndoProvider({ children }: { children: ReactNode }) {
       const deleted = latest.current.bookmarks.filter((b) => idSet.has(b.id))
       try {
         await latest.current.deleteBookmarks(ids)
+        if (!isMounted.current) return true
       } catch (error) {
+        if (!isMounted.current) return false
         const what = ids.length === 1 ? 'bookmark' : 'bookmarks'
         toast.error(`Failed to delete ${what}: ${errorText(error)}`, {
           group: TRASH_TOASTS

@@ -3,7 +3,13 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import {
+  DeleteWithUndoProvider,
+  useDeleteWithUndo
+} from '@/components/hooks/providers/useDeleteWithUndoProvider'
+import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
 import BookmarksView from '@/components/parts/BookmarksView'
+import Toaster from '@/components/ui/Toaster'
 import type { Settings } from '@/lib/storage'
 import type { ManifestV1, TrashedBookmark } from '@/lib/types'
 
@@ -36,6 +42,11 @@ function View({ settings }: { settings?: Partial<Settings> }) {
       />
     </TestProviders>
   )
+}
+
+function DeleteButton() {
+  const deleteWithUndo = useDeleteWithUndo()
+  return <button onClick={() => deleteWithUndo(['one'])}>delete</button>
 }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
@@ -121,6 +132,45 @@ describe('undo after deleting in the library', () => {
     await user.keyboard('{Control>}z{/Control}')
     expect(save).toHaveBeenCalledTimes(2)
   })
+
+  it('ignores Ctrl+Z behind a dialog', async () => {
+    const user = userEvent.setup()
+    render(<View />)
+    await deleteOne(user)
+    await screen.findByText('Bookmark deleted')
+    await user.click(button('Delete Two'))
+    await user.keyboard('{Control>}z{/Control}')
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([false, true])(
+    'shows no bookmark after the vault locked, during the save: %s',
+    async (duringSave) => {
+      const user = userEvent.setup()
+      const page = (isLocked: boolean) => (
+        <ToastProvider>
+          {!isLocked && (
+            <DeleteWithUndoProvider>
+              <DeleteButton />
+            </DeleteWithUndoProvider>
+          )}
+          <Toaster />
+        </ToastProvider>
+      )
+      let finish = () => {}
+      if (duringSave) {
+        save.mockReturnValueOnce(new Promise((done) => (finish = done)))
+      }
+      const { rerender } = render(page(false))
+      await user.click(button('delete'))
+      if (!duringSave) await screen.findByText('Bookmark deleted')
+      await waitFor(() => expect(save).toHaveBeenCalled())
+      rerender(page(true))
+      await act(async () => finish())
+      expect(getManifest().trash).toHaveLength(1)
+      expect(screen.queryByText('Bookmark deleted')).toBeNull()
+    }
+  )
 
   it('replaces the error of a failed delete when the next one works', async () => {
     const user = userEvent.setup()

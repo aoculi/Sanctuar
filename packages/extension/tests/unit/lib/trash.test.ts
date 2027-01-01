@@ -95,6 +95,12 @@ describe('moving bookmarks', () => {
     expect(restoreBookmarks(m, [full]).items).toEqual([edited])
   })
 
+  it('restores what the trash has, if it is newer than the copy', () => {
+    const edited = bookmark('a', { title: 'edited since' })
+    const m = manifest({ trash: [{ ...edited, deleted_at: 90 }] })
+    expect(restoreBookmarks(m, [full]).items).toEqual([edited])
+  })
+
   it('deletes for good without touching the rest', () => {
     const m = manifest({
       items: [bookmark('a')],
@@ -286,6 +292,10 @@ describe('merging', () => {
               ? 'nowhere'
               : before
           expect(place(next, id), `${context}, ${id}`).toBe(expected)
+          if (action === 'unlink' || expected === 'nowhere') continue
+          const entryOf = (m: ManifestV1) =>
+            [...m.items, ...(m.trash ?? [])].find((e) => e.id === id)
+          expect(entryOf(next), `${context}, ${id}`).toEqual(entryOf(server))
         }
         if (target) {
           const after = place(next, target)
@@ -342,6 +352,16 @@ describe('time', () => {
     expect(await getDeletionTime()).toBeGreaterThan(now + 59 * DAY)
     withServerTime(now)
     expect(await getDeletionTime()).toBeLessThan(now + HOUR)
+  })
+
+  it('corrects a date in the future, or it would stay for longer', async () => {
+    withServerTime(now)
+    const m = manifest({
+      trash: [trashed('ahead', now + 400 * DAY), trashed('ok', now + HOUR)]
+    })
+    const [ahead, ok] = (await prepareForSave(m)).trash!
+    expect(Math.abs(ahead.deleted_at - now)).toBeLessThan(2 * HOUR)
+    expect(ok.deleted_at).toBe(now + HOUR)
   })
 
   it('works without a session', async () => {
