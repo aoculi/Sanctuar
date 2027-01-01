@@ -1,22 +1,7 @@
 // Session repository - handles all database operations for sessions
-import { eq, lt } from 'drizzle-orm'
+import { and, eq, lt } from 'drizzle-orm'
 import { db } from '../database/db'
-import { NewSession, sessions } from '../database/schema'
-
-/**
- * Find a session by session ID
- * @param sessionId - The session ID to search for
- * @returns Session record or undefined if not found
- */
-export async function findSessionById(sessionId: string) {
-  const result = await db
-    .select()
-    .from(sessions)
-    .where(eq(sessions.sessionId, sessionId))
-    .limit(1)
-
-  return result[0]
-}
+import { NewSession, sessions, users } from '../database/schema'
 
 /**
  * Find a session by JWT ID (jti)
@@ -34,14 +19,37 @@ export async function findSessionByJwtId(jwtId: string) {
 }
 
 /**
- * Create a new session
+ * Create a new session, if the credentials checked for it are still the stored
+ * ones. Checking a password takes a while: if it is changed during that time,
+ * the old one must not open a session that the change has just ended.
  * @param sessionData - Session data to insert
- * @returns The created session record
+ * @param authHash - The user's auth_hash that the login was checked against
+ * @returns True if the session was created
  */
-export async function createSession(sessionData: NewSession) {
-  await db.insert(sessions).values(sessionData)
+export function createSession(
+  sessionData: NewSession,
+  authHash: string
+): boolean {
+  // Transactions are synchronous in bun:sqlite: nothing in here may be async
+  return db.transaction(
+    (tx) => {
+      const user = tx
+        .select({ userId: users.userId })
+        .from(users)
+        .where(
+          and(
+            eq(users.userId, sessionData.userId),
+            eq(users.authHash, authHash)
+          )
+        )
+        .get()
+      if (!user) return false
 
-  return findSessionById(sessionData.sessionId)
+      tx.insert(sessions).values(sessionData).run()
+      return true
+    },
+    { behavior: 'immediate' }
+  )
 }
 
 /**

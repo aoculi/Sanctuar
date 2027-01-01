@@ -3,6 +3,14 @@
 export const ERROR_MESSAGES = {
   INVALID_CREDENTIALS: 'Invalid credentials',
   LOGIN_EXISTS: 'Login already exists',
+  // Shown as is by extension versions that only know password logins
+  LOGIN_KEY_REQUIRED:
+    'This account uses a newer login. Update the extension, then log in again.',
+  CREDENTIALS_CHANGED: 'The login of this account just changed. Try again.',
+  ALREADY_UPGRADED: 'This account already uses a login key',
+  UPGRADE_REQUIRED: 'Upgrade this account to a login key first',
+  VAULT_NOT_INITIALIZED: 'Unlock the vault once before changing the login',
+  WMK_NOT_REWRAPPED: 'Wrapped master key must be made with the new password',
   WMK_EXISTS: 'Wrapped master key already set',
   SERVER_BUSY: 'Server is busy. Please try again in a moment.',
   BODY_TOO_LARGE: 'Request body too large',
@@ -17,6 +25,7 @@ export const ERROR_MESSAGES = {
 export const ERROR_NAMES = {
   UNAUTHORIZED: 'UnauthorizedError',
   CONFLICT: 'ConflictError',
+  FORBIDDEN: 'ForbiddenError',
   BUSY: 'ServerBusyError'
 } as const
 
@@ -39,6 +48,18 @@ export function createConflictError(
 ): Error {
   const error = new Error(message)
   error.name = ERROR_NAMES.CONFLICT
+  return error
+}
+
+/**
+ * Create a forbidden error: the session is valid, but the password or login key
+ * sent along with the request is wrong. Not a 401, which means the session ended.
+ */
+export function createForbiddenError(
+  message: string = ERROR_MESSAGES.INVALID_CREDENTIALS
+): Error {
+  const error = new Error(message)
+  error.name = ERROR_NAMES.FORBIDDEN
   return error
 }
 
