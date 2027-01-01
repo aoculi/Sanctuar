@@ -1,5 +1,5 @@
 // Deleting an account, and managing its active sessions
-import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 import {
   expireDbSession,
   getJwtId,
@@ -27,8 +27,9 @@ const { createBookmark } =
 const { createTag } = await import('../../../src/repositories/tag.repository')
 const { createBookmarkTagLink } =
   await import('../../../src/repositories/bookmark-tag.repository')
-const { createSession } =
+const sessionRepository =
   await import('../../../src/repositories/session.repository')
+const { createSession } = sessionRepository
 
 const FIREFOX =
   'Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0'
@@ -516,6 +517,32 @@ describe('active sessions', () => {
     const [session] = await list(alice.token)
     expect(session).toMatchObject({ browser: 'Firefox', os: 'Linux' })
     expect(session.last_used_at).toBeGreaterThanOrEqual(before)
+  })
+
+  it('says why if the session ends in the middle of a refresh', async () => {
+    const { findSessionByJwtId } = sessionRepository
+    let reads = 0
+    const spy = spyOn(
+      sessionRepository,
+      'findSessionByJwtId'
+    ).mockImplementation(async (jwtId) => {
+      // The first read is the auth check, which still passes
+      if (++reads === 2) {
+        sqlite.run('UPDATE sessions SET revoked_at = ?', [Date.now()])
+      }
+      return findSessionByJwtId(jwtId)
+    })
+    try {
+      expect(await request('POST', '/auth/refresh', alice.token)).toMatchObject(
+        {
+          status: 401,
+          body: { code: 'session_revoked' }
+        }
+      )
+      expect(reads).toBe(3)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('tells a device with an expired access token to refresh it', async () => {
