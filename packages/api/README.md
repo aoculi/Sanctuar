@@ -74,7 +74,7 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 
 ## Security
 
-- **Auth hashing**: Server-side Argon2id for password verification
+- **Auth hashing**: Server-side Argon2id (128 MiB, 3 iters) for password verification; older hashes are upgraded at login. At most 256 MiB is used by concurrent hashes (one 512 MiB hash at a time for accounts not upgraded yet), then requests wait, then get a 503
 - **Wrapped master key**: can be set once and is never replaced, because the vault cannot be decrypted without it
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side
 - **Transport**: Loopback by default; adjust `HOST`/`PORT` to expose

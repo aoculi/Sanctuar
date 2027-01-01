@@ -76,6 +76,7 @@ const authSchema = z.object({
  *   - 409: Login already exists
  *   - 429: Too many requests (rate limited)
  *   - 500: Server error
+ *   - 503: Too many password checks in progress
  */
 auth.post(
   '/register',
@@ -94,6 +95,12 @@ auth.post(
       // Handle known errors
       if (error instanceof Error && error.name === ERROR_NAMES.CONFLICT) {
         return c.json({ error: ERROR_MESSAGES.LOGIN_EXISTS }, 409)
+      }
+
+      if (error instanceof Error && error.name === ERROR_NAMES.BUSY) {
+        return c.json({ error: ERROR_MESSAGES.SERVER_BUSY }, 503, {
+          'Retry-After': '5'
+        })
       }
 
       logError('Registration error', error)
@@ -136,6 +143,7 @@ auth.post(
  *   - 401: Invalid credentials
  *   - 429: Too many requests (rate limited)
  *   - 500: Server error
+ *   - 503: Too many password checks in progress
  */
 auth.post(
   '/login',
@@ -154,6 +162,12 @@ auth.post(
       // Handle known errors
       if (error instanceof Error && error.name === ERROR_NAMES.UNAUTHORIZED) {
         return c.json({ error: ERROR_MESSAGES.INVALID_CREDENTIALS }, 401)
+      }
+
+      if (error instanceof Error && error.name === ERROR_NAMES.BUSY) {
+        return c.json({ error: ERROR_MESSAGES.SERVER_BUSY }, 503, {
+          'Retry-After': '5'
+        })
       }
 
       logError('Login error', error)

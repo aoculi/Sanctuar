@@ -38,11 +38,21 @@ export const config = {
 
   // Argon2id parameters for AUTH (password verification)
   argon2: {
+    // Changing these is safe: each stored hash carries its own parameters, and
+    // is upgraded to the current ones at the next successful login.
     auth: {
-      memoryCost: 524288, // 2^19 = 512 MB in KiB
+      memoryCost: 131072, // 2^17 = 128 MB in KiB
       timeCost: 3,
       parallelism: 1,
       saltLength: 32 // 32 bytes
+    },
+    // Limits on concurrent server-side hashing (see libs/hash-limiter.ts)
+    concurrency: {
+      // Total Argon2 memory in use at once. A hash that needs more than this
+      // (older 512 MB ones) runs alone.
+      memoryBudget: 262144, // 256 MB in KiB
+      // Requests allowed to wait for their turn before new ones get a 503
+      maxQueued: 16
     },
     // KDF parameters for UEK (User Encryption Key) - client-side derivation
     // IMPORTANT: These values are sent to the client and must be in KiB units

@@ -87,3 +87,20 @@ export async function setInitialUserWmk(
 
   return updated.length > 0
 }
+
+/**
+ * Replace the stored password hash, unless it changed in the meantime
+ * @param userId - The user ID to update
+ * @param currentHash - The hash that is expected to be stored
+ * @param newHash - The hash to store instead
+ */
+export async function replaceUserAuthHash(
+  userId: string,
+  currentHash: string,
+  newHash: string
+): Promise<void> {
+  await db
+    .update(users)
+    .set({ authHash: newHash, updatedAt: Date.now() })
+    .where(and(eq(users.userId, userId), eq(users.authHash, currentHash)))
+}
