@@ -13,7 +13,7 @@
     "test:auth": "pnpm --filter api test:auth && pnpm --filter Sanctuar test:auth"
   },
   "author": "",
-  "license": "ISC",
+  "license": "MIT",
   "packageManager": "pnpm@10.18.2",
   "dependencies": {
     "hash-wasm": "^4.12.0"
