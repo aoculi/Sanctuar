@@ -1,12 +1,14 @@
 import { ExternalLink, Folder, Inbox, Library } from 'lucide-react'
 import * as Icons from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
+import { useBookmarkActions } from '@/components/hooks/useBookmarkActions'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
 import { useDragReorder, type DropZone } from '@/components/hooks/useDragReorder'
+import { getDraggedBookmarks, hasDraggedBookmarks } from '@/lib/bookmarkDrag'
 import {
   buildCollectionTree,
   handleCollectionDrop,
@@ -17,22 +19,26 @@ import type { Bookmark } from '@/lib/types'
 
 import ActionBtn from '@/components/ui/ActionBtn'
 import Text from '@/components/ui/Text'
+import VisuallyHidden from '@/components/ui/VisuallyHidden'
 
 import styles from './styles.module.css'
 
 interface CollectionTreeProps {
   selectedCollectionId: string | null
   onSelectCollection: (collectionId: string | null) => void
+  /** After bookmarks were dropped on a collection */
+  onBookmarksMoved?: (ids: string[]) => void
 }
 
 export default function CollectionTree({
   selectedCollectionId,
-  onSelectCollection
+  onSelectCollection,
+  onBookmarksMoved
 }: CollectionTreeProps) {
   const { bookmarks } = useBookmarks()
   const { collections, reorderCollections } = useCollections()
   const { settings } = useSettings()
-  const { setFlash } = useNavigation()
+  const toast = useToast()
 
   const {
     draggedId,
@@ -45,6 +51,33 @@ export default function CollectionTree({
     isDragging,
     getDropZoneForTarget
   } = useDragReorder<DropZone>({ includeCenter: true })
+
+  // The collection bookmarks are being dragged over ('uncategorized' included)
+  const { moveToCollection } = useBookmarkActions()
+  const [bookmarkTarget, setBookmarkTarget] = useState<string | null>(null)
+
+  /** Both return false for other drags, such as moving a collection */
+  const handleBookmarkDragOver = (e: React.DragEvent, targetId: string) => {
+    if (!hasDraggedBookmarks(e.dataTransfer)) return false
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    if (bookmarkTarget !== targetId) setBookmarkTarget(targetId)
+    return true
+  }
+
+  const handleBookmarkDrop = (e: React.DragEvent, targetId: string) => {
+    if (!hasDraggedBookmarks(e.dataTransfer)) return false
+    e.preventDefault()
+    setBookmarkTarget(null)
+    const ids = getDraggedBookmarks(e.dataTransfer)
+    if (ids.length > 0) {
+      void moveToCollection(
+        ids,
+        targetId === 'uncategorized' ? undefined : targetId
+      ).then((moved) => moved && onBookmarksMoved?.(ids))
+    }
+    return true
+  }
 
   const nonPinnedBookmarks = useMemo(() => {
     let filtered = bookmarks.filter((b: Bookmark) => !b.pinned)
@@ -81,8 +114,7 @@ export default function CollectionTree({
     const result = handleCollectionDrop(collections, draggedId, targetId, zone)
 
     if ('error' in result) {
-      setFlash(result.error)
-      setTimeout(() => setFlash(null), 3000)
+      toast.error(result.error)
       clearDragState()
       return
     }
@@ -90,21 +122,13 @@ export default function CollectionTree({
     try {
       await reorderCollections(result)
     } catch (error) {
-      setFlash(`Failed to move: ${(error as Error).message}`)
-      setTimeout(() => setFlash(null), 5000)
+      toast.error(`Failed to move: ${(error as Error).message}`)
     }
     clearDragState()
   }
 
-  const handleOpenAllBookmarks = (
-    e: React.MouseEvent,
-    nodeBookmarks: Bookmark[]
-  ) => {
-    e.stopPropagation()
-    openUrlsInTabs(nodeBookmarks.map((b) => b.url))
-  }
-
   const getDropZoneClass = (collectionId: string) => {
+    if (bookmarkTarget === collectionId) return styles.dropCenter
     const zone = getDropZoneForTarget(collectionId)
     if (!zone) return ''
     switch (zone) {
@@ -119,50 +143,103 @@ export default function CollectionTree({
     }
   }
 
+  const renderItem = ({
+    id,
+    Icon,
+    name,
+    count,
+    depth = 0,
+    openableBookmarks = []
+  }: {
+    /** Collection id, 'uncategorized', or null for all bookmarks */
+    id: string | null
+    Icon: typeof Folder
+    name: string
+    count: number
+    depth?: number
+    openableBookmarks?: Bookmark[]
+  }) => {
+    const isSelected = selectedCollectionId === id
+    return (
+      <>
+        {/* Its click area covers the whole row, under the other button */}
+        <button
+          type='button'
+          className={styles.item}
+          style={{ paddingLeft: `${depth * 16 + 10}px` }}
+          aria-current={isSelected ? 'true' : undefined}
+          onClick={() => onSelectCollection(isSelected ? null : id)}
+        >
+          <Icon size={16} strokeWidth={2} className={styles.icon} />
+          <Text as='span' size='2' className={styles.name}>
+            {name}
+          </Text>
+          <VisuallyHidden>
+            {`, ${count} bookmark${count === 1 ? '' : 's'}`}
+          </VisuallyHidden>
+        </button>
+        {openableBookmarks.length > 0 && (
+          <div className={styles.actions}>
+            <ActionBtn
+              icon={ExternalLink}
+              size='sm'
+              onClick={() => openUrlsInTabs(openableBookmarks.map((b) => b.url))}
+              title='Open all bookmarks'
+              aria-label={`Open all bookmarks of ${name}`}
+            />
+          </div>
+        )}
+        <div className={styles.count} aria-hidden='true'>
+          <Text as='span' size='1'>
+            {count}
+          </Text>
+        </div>
+      </>
+    )
+  }
+
+  const rowClass = (id: string | null, ...extra: string[]) =>
+    [
+      styles.itemWrapper,
+      selectedCollectionId === id ? styles.itemSelected : '',
+      ...extra
+    ]
+      .filter(Boolean)
+      .join(' ')
+
   const renderNode = (node: CollectionTreeNode, depth: number) => {
-    const Icon = getIcon(node.collection.icon)
-    const isSelected = selectedCollectionId === node.collection.id
-    const dragging = isDragging(node.collection.id)
-    const dropZoneClass = getDropZoneClass(node.collection.id)
+    const { id, name, icon } = node.collection
 
     return (
-      <div key={node.collection.id}>
+      <div key={id}>
         <div
-          className={`${styles.itemWrapper} ${dragging ? styles.dragging : ''} ${dropZoneClass}`}
+          className={rowClass(
+            id,
+            isDragging(id) ? styles.dragging : '',
+            getDropZoneClass(id)
+          )}
           draggable
-          onDragStart={() => handleDragStart(node.collection.id)}
-          onDragOver={(e) => handleDragOver(e, node.collection.id)}
-          onDragLeave={handleDragLeave}
-          onDrop={(e) => handleDrop(e, node.collection.id)}
+          onDragStart={() => handleDragStart(id)}
+          onDragOver={(e) => {
+            if (!handleBookmarkDragOver(e, id)) handleDragOver(e, id)
+          }}
+          onDragLeave={() => {
+            setBookmarkTarget(null)
+            handleDragLeave()
+          }}
+          onDrop={(e) => {
+            if (!handleBookmarkDrop(e, id)) handleDrop(e, id)
+          }}
           onDragEnd={handleDragEnd}
         >
-          <button
-            className={`${styles.item} ${isSelected ? styles.itemSelected : ''}`}
-            style={{ paddingLeft: `${depth * 16 + 10}px` }}
-            onClick={() =>
-              onSelectCollection(isSelected ? null : node.collection.id)
-            }
-          >
-            <Icon size={16} strokeWidth={2} className={styles.icon} />
-            <Text as='span' size='2' className={styles.name}>
-              {node.collection.name}
-            </Text>
-            {node.bookmarks.length > 0 && (
-              <div className={styles.actions}>
-                <ActionBtn
-                  icon={ExternalLink}
-                  size='sm'
-                  onClick={(e) => handleOpenAllBookmarks(e, node.bookmarks)}
-                  title='Open all bookmarks'
-                />
-              </div>
-            )}
-            <div className={styles.count}>
-              <Text as='span' size='1'>
-                {node.bookmarks.length}
-              </Text>
-            </div>
-          </button>
+          {renderItem({
+            id,
+            Icon: getIcon(icon),
+            name,
+            count: node.bookmarks.length,
+            depth,
+            openableBookmarks: node.bookmarks
+          })}
         </div>
         {node.children.length > 0 && (
           <div className={styles.children}>
@@ -182,41 +259,31 @@ export default function CollectionTree({
       </div>
       <div className={styles.tree}>
         {/* All Bookmarks - shows everything */}
-        <div className={styles.itemWrapper}>
-          <button
-            className={`${styles.item} ${selectedCollectionId === null ? styles.itemSelected : ''}`}
-            style={{ paddingLeft: '10px' }}
-            onClick={() => onSelectCollection(null)}
-          >
-            <Library size={16} strokeWidth={2} className={styles.icon} />
-            <Text as='span' size='2' className={styles.name}>
-              All Bookmarks
-            </Text>
-            <div className={styles.count}>
-              <Text as='span' size='1'>
-                {nonPinnedBookmarks.length}
-              </Text>
-            </div>
-          </button>
+        <div className={rowClass(null)}>
+          {renderItem({
+            id: null,
+            Icon: Library,
+            name: 'All Bookmarks',
+            count: nonPinnedBookmarks.length
+          })}
         </div>
         {collectionTree.map((node) => renderNode(node, 0))}
         {uncategorizedCount > 0 && (
-          <div className={styles.itemWrapper}>
-            <button
-              className={`${styles.item} ${selectedCollectionId === 'uncategorized' ? styles.itemSelected : ''}`}
-              style={{ paddingLeft: '10px' }}
-              onClick={() => onSelectCollection('uncategorized')}
-            >
-              <Inbox size={16} strokeWidth={2} className={styles.icon} />
-              <Text as='span' size='2' className={styles.name}>
-                Uncategorized
-              </Text>
-              <div className={styles.count}>
-                <Text as='span' size='1'>
-                  {uncategorizedCount}
-                </Text>
-              </div>
-            </button>
+          <div
+            className={rowClass(
+              'uncategorized',
+              getDropZoneClass('uncategorized')
+            )}
+            onDragOver={(e) => handleBookmarkDragOver(e, 'uncategorized')}
+            onDragLeave={() => setBookmarkTarget(null)}
+            onDrop={(e) => handleBookmarkDrop(e, 'uncategorized')}
+          >
+            {renderItem({
+              id: 'uncategorized',
+              Icon: Inbox,
+              name: 'Uncategorized',
+              count: uncategorizedCount
+            })}
           </div>
         )}
       </div>

@@ -34,7 +34,7 @@ function View({ settings }: { settings?: Partial<Settings> }) {
 }
 
 const search = () => screen.getByPlaceholderText(/Search bookmarks|Add more/)
-const selectAll = () => screen.getByRole('checkbox', { name: /^bookmarks?$/ })
+const selectAll = () => screen.getByRole('checkbox', { name: 'Select all bookmarks' })
 const row = (title: string) =>
   screen.getByText(title, { selector: 'a span' }).closest('[class*=wrapper]')!
 const checkboxOf = (title: string) =>
@@ -45,10 +45,6 @@ const shownTitles = () =>
   [...document.querySelectorAll('a span')]
     .map((el) => el.textContent ?? '')
     .filter((text) => getManifest().items.some((item) => item.title === text))
-
-beforeEach(() => {
-  vi.stubGlobal('confirm', vi.fn(() => true))
-})
 
 describe('BookmarksView: selection', () => {
   beforeEach(() => {
@@ -75,7 +71,10 @@ describe('BookmarksView: selection', () => {
     expect(screen.getByText('2 selected')).toBeInTheDocument()
     await user.click(clickDelete())
 
-    expect(window.confirm).toHaveBeenCalledWith('Delete 2 bookmarks?')
+    const dialog = within(
+      screen.getByRole('dialog', { name: 'Delete 2 bookmarks?' })
+    )
+    await user.click(dialog.getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(itemIds()).toEqual(['apple secret', 'banana']))
   })
 
@@ -92,6 +91,24 @@ describe('BookmarksView: selection', () => {
     render(<View settings={{ showHiddenBookmarks: true }} />)
     await user.click(selectAll())
     expect(screen.getByText('4 selected')).toBeInTheDocument()
+  })
+
+  it('"select all" leaves out pinned bookmarks while their section is closed', async () => {
+    const user = userEvent.setup()
+    render(<View />)
+    await user.click(checkboxOf('apple juice'))
+    await user.click(screen.getByRole('button', { name: /^Pinned/ }))
+    expect(screen.queryByText('1 selected')).not.toBeInTheDocument()
+
+    await user.click(selectAll())
+    await user.click(clickDelete())
+    const dialog = within(
+      screen.getByRole('dialog', { name: 'Delete 2 bookmarks?' })
+    )
+    await user.click(dialog.getByRole('button', { name: 'Delete' }))
+    await waitFor(() =>
+      expect(itemIds()).toEqual(['apple juice', 'apple secret'])
+    )
   })
 
   it('drops selected bookmarks when a filter hides them', async () => {

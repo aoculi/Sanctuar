@@ -10,8 +10,15 @@
   transition: opacity 0.15s ease;
 }
 
-.component:hover > button {
+.component:hover > button,
+.component:focus-within > button {
   opacity: 1;
+}
+
+@media (hover: none) {
+  .component > button {
+    opacity: 1;
+  }
 }
 
 .content {
@@ -27,6 +34,8 @@
   align-items: center;
   justify-content: center;
   padding: 4px;
+  background: none;
+  border: none;
   border-radius: 6px;
   cursor: pointer;
   transition: background-color 0.15s ease;
@@ -53,8 +62,20 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: var(--border-radius);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
   transition: opacity 0.15s ease;
+}
+
+.iconButton:focus-visible,
+.name:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .name:hover {

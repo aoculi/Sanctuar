@@ -1,14 +1,20 @@
-import { Eye, EyeOff, Plus, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Eye, EyeOff, FolderInput, Plus, Trash2 } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
 
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
+import { useLatest } from '@/components/hooks/useLatest'
+import { BOOKMARK_SORTS, type BookmarkSort } from '@/lib/bookmarkSort'
+import { recoverFocus } from '@/lib/focus'
 
+import MoveToCollectionModal from '@/components/parts/Bookmarks/MoveToCollectionModal'
 import TagManageModal from '@/components/parts/Tags/TagManageModal'
 import ActionBtn from '@/components/ui/ActionBtn'
 import { Checkbox } from '@/components/ui/Checkbox'
-
+import Select from '@/components/ui/Select'
 import Text from '@/components/ui/Text'
+
 import styles from './styles.module.css'
 
 interface BulkActionBarProps {
@@ -16,19 +22,26 @@ interface BulkActionBarProps {
   selectedIds: Set<string>
   onSelectAll: () => void
   onClearSelection: () => void
+  sort: BookmarkSort
+  onSortChange: (sort: BookmarkSort) => void
 }
 
 export default function BulkActionBar({
   totalCount,
   selectedIds,
   onSelectAll,
-  onClearSelection
+  onClearSelection,
+  sort,
+  onSortChange
 }: BulkActionBarProps) {
   const { bookmarks, deleteBookmarks, updateBookmarks } = useBookmarks()
-  const { setFlash } = useNavigation()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const latest = useLatest({ deleteBookmarks })
   // The bookmarks to tag, fixed when the dialog opens: tagging can make them
   // leave the current filter, and so the selection, while it is still open
   const [idsToTag, setIdsToTag] = useState<string[] | null>(null)
+  const [idsToMove, setIdsToMove] = useState<string[] | null>(null)
 
   const selectedCount = selectedIds.size
   const allSelected = selectedCount > 0 && selectedCount === totalCount
@@ -42,17 +55,27 @@ export default function BulkActionBar({
     })
   }, [selectedIds, selectedCount, bookmarks])
 
+  // The action buttons leave the page with the selection, and would take the
+  // keyboard focus with them
+  const barRef = useRef<HTMLDivElement>(null)
+  const focusSelectAll = () =>
+    recoverFocus(() => barRef.current?.querySelector<HTMLElement>('input'))
+
   const handleBulkDelete = async () => {
-    if (confirm(`Delete ${selectedCount} bookmarks?`)) {
-      try {
-        await deleteBookmarks(Array.from(selectedIds))
-        onClearSelection()
-        setFlash(`${selectedCount} bookmarks deleted`)
-        setTimeout(() => setFlash(null), 3000)
-      } catch (error) {
-        setFlash(`Failed to delete bookmarks: ${(error as Error).message}`)
-        setTimeout(() => setFlash(null), 5000)
-      }
+    const plural = selectedCount === 1 ? '' : 's'
+    const confirmed = await confirm({
+      title: `Delete ${selectedCount} bookmark${plural}?`,
+      confirmLabel: 'Delete'
+    })
+    if (!confirmed) return
+
+    try {
+      await latest.current.deleteBookmarks(Array.from(selectedIds))
+      onClearSelection()
+      toast.success(`${selectedCount} bookmark${plural} deleted`)
+      focusSelectAll()
+    } catch (error) {
+      toast.error(`Failed to delete bookmarks: ${(error as Error).message}`)
     }
   }
 
@@ -66,21 +89,23 @@ export default function BulkActionBar({
       await updateBookmarks(Array.from(selectedIds), { hidden: newHiddenState })
       onClearSelection()
       const action = newHiddenState ? 'hidden' : 'visible'
-      setFlash(`${selectedCount} bookmark${selectedCount > 1 ? 's' : ''} ${action}`)
-      setTimeout(() => setFlash(null), 3000)
+      toast.success(
+        `${selectedCount} bookmark${selectedCount > 1 ? 's' : ''} ${action}`
+      )
+      focusSelectAll()
     } catch (error) {
-      setFlash(`Failed to update bookmarks: ${(error as Error).message}`)
-      setTimeout(() => setFlash(null), 5000)
+      toast.error(`Failed to update bookmarks: ${(error as Error).message}`)
     }
   }
 
   return (
     <>
-      <div className={styles.component}>
+      <div ref={barRef} className={styles.component}>
         <div className={styles.left}>
           <Checkbox
             checked={allSelected}
             onChange={onSelectAll}
+            aria-label='Select all bookmarks'
             label={
               <Text as='span' size='2' weight='medium'>
                 bookmark{selectedCount > 1 ? 's' : ''}
@@ -95,6 +120,14 @@ export default function BulkActionBar({
                 variant='bordered'
                 size='sm'
                 onClick={handleBulkAddTags}
+              />
+              <ActionBtn
+                icon={FolderInput}
+                label='Move'
+                title='Move to a collection'
+                variant='bordered'
+                size='sm'
+                onClick={() => setIdsToMove(Array.from(selectedIds))}
               />
               <ActionBtn
                 icon={allSelectedHidden ? Eye : EyeOff}
@@ -114,10 +147,35 @@ export default function BulkActionBar({
           )}
         </div>
         <div className={styles.right}>
-          <span className={styles.count}>{selectedCount} selected</span>
+          <span className={styles.count} role='status'>
+            {selectedCount} selected
+          </span>
+          <div className={styles.sort}>
+            <Select
+              size='sm'
+              aria-label='Sort bookmarks'
+              value={sort}
+              onChange={(e) => onSortChange(e.target.value as BookmarkSort)}
+            >
+              {BOOKMARK_SORTS.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Select>
+          </div>
         </div>
       </div>
 
+      <MoveToCollectionModal
+        bookmarkIds={idsToMove}
+        onClose={() => setIdsToMove(null)}
+        onMoved={() => {
+          setIdsToMove(null)
+          onClearSelection()
+          focusSelectAll()
+        }}
+      />
       <TagManageModal
         open={idsToTag !== null}
         onClose={() => setIdsToTag(null)}

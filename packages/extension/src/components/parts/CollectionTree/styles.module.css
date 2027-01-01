@@ -18,7 +18,20 @@
 
 .itemWrapper {
   position: relative;
-  transition: opacity 0.15s ease;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 33px;
+  padding-right: 10px;
+  border-radius: 6px;
+  transition:
+    opacity 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.itemWrapper:hover,
+.itemWrapper.itemSelected {
+  background-color: var(--background-2);
 }
 
 .itemWrapper.dragging {
@@ -29,22 +42,30 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
-  padding: 6px 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0 6px 10px;
   background: none;
   border: none;
-  border-radius: 6px;
   cursor: pointer;
-  transition: background-color 0.15s ease;
   text-align: left;
 }
 
-.item:hover {
-  background-color: var(--background-2);
+.item:focus-visible {
+  outline: none;
 }
 
-.itemSelected {
-  background-color: var(--background-2);
+/* The whole row selects the collection */
+.item::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+}
+
+.item:focus-visible::after {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 
 .itemSelected .icon {
@@ -73,12 +94,21 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  position: relative;
+  z-index: 1;
   opacity: 0;
   transition: opacity 0.15s ease;
 }
 
-.item:hover .actions {
+.itemWrapper:hover .actions,
+.actions:focus-within {
   opacity: 1;
+}
+
+@media (hover: none) {
+  .actions {
+    opacity: 1;
+  }
 }
 
 .count {
@@ -125,7 +155,7 @@
   z-index: 1;
 }
 
-.dropCenter .item {
+.itemWrapper.dropCenter {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
   background-color: color-mix(in srgb, var(--primary) 8%, transparent);

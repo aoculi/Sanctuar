@@ -2,9 +2,12 @@ import { Folder, Inbox, Library, Trash2 } from 'lucide-react'
 import * as Icons from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
+import { useLatest } from '@/components/hooks/useLatest'
+import { recoverFocus } from '@/lib/focus'
 
 import ActionBtn from '@/components/ui/ActionBtn'
 import IconPickerModal from '@/components/ui/IconPickerModal'
@@ -23,13 +26,16 @@ export default function CollectionHeader({
 }: CollectionHeaderProps) {
   const { bookmarks } = useBookmarks()
   const { collections, updateCollection, deleteCollection } = useCollections()
-  const { setFlash } = useNavigation()
+  const toast = useToast()
+  const confirm = useConfirm()
+  const latest = useLatest({ deleteCollection })
 
   const [isEditingName, setIsEditingName] = useState(false)
   const [editingName, setEditingName] = useState('')
   const [isIconModalOpen, setIsIconModalOpen] = useState(false)
   const editingNameRef = useRef('')
   const inputRef = useRef<HTMLInputElement>(null)
+  const nameRef = useRef<HTMLButtonElement>(null)
 
   const collection = collectionId
     ? collections.find((c) => c.id === collectionId)
@@ -108,8 +114,7 @@ export default function CollectionHeader({
     try {
       await updateCollection(collection.id, { name: trimmedName })
     } catch (error) {
-      setFlash(`Failed to update collection: ${(error as Error).message}`)
-      setTimeout(() => setFlash(null), 5000)
+      toast.error(`Failed to update collection: ${(error as Error).message}`)
     }
     cancelEditing()
   }
@@ -119,81 +124,83 @@ export default function CollectionHeader({
     setEditingName('')
   }
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleKeyDown = async (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault()
-      saveEditing()
+      await saveEditing()
     } else if (e.key === 'Escape') {
       e.preventDefault()
       cancelEditing()
+    } else {
+      return
     }
+    // The field is replaced by the name
+    recoverFocus(() => nameRef.current)
   }
 
   const handleIconChange = async (icon: string | undefined) => {
     try {
       await updateCollection(collection.id, { icon })
     } catch (error) {
-      setFlash(`Failed to update icon: ${(error as Error).message}`)
-      setTimeout(() => setFlash(null), 5000)
+      toast.error(`Failed to update icon: ${(error as Error).message}`)
     }
     setIsIconModalOpen(false)
   }
 
   const handleDelete = async () => {
-    if (!canDelete) {
-      if (hasBookmarks) {
-        setFlash('Cannot delete collection with bookmarks. Move or delete them first.')
-      } else if (hasChildren) {
-        setFlash('Cannot delete collection with sub-collections. Delete them first.')
-      }
-      setTimeout(() => setFlash(null), 5000)
-      return
-    }
+    if (!canDelete) return
 
-    if (!confirm(`Delete "${collection.name}" collection?`)) {
-      return
-    }
+    const confirmed = await confirm({
+      title: `Delete the "${collection.name}" collection?`,
+      confirmLabel: 'Delete collection'
+    })
+    if (!confirmed) return
 
     try {
-      await deleteCollection(collection.id)
+      await latest.current.deleteCollection(collection.id)
       onCollectionDeleted?.()
-      setFlash('Collection deleted')
-      setTimeout(() => setFlash(null), 3000)
+      toast.success('Collection deleted')
     } catch (error) {
-      setFlash(`Failed to delete: ${(error as Error).message}`)
-      setTimeout(() => setFlash(null), 5000)
+      toast.error(`Failed to delete: ${(error as Error).message}`)
     }
   }
 
   return (
     <div className={styles.component}>
       <div className={styles.content}>
-        <div
+        <button
+          type='button'
           className={styles.iconButton}
-          role='button'
-          tabIndex={0}
           onClick={() => setIsIconModalOpen(true)}
-          onKeyDown={(e) => e.key === 'Enter' && setIsIconModalOpen(true)}
           title='Change icon'
+          aria-label='Change icon'
         >
           <Icon size={18} strokeWidth={2} className={styles.icon} />
-        </div>
+        </button>
         {isEditingName ? (
           <input
             ref={inputRef}
             type='text'
             className={styles.input}
+            aria-label='Collection name'
             value={editingName}
             onChange={(e) => setEditingName(e.target.value)}
             onKeyDown={handleKeyDown}
             onBlur={saveEditing}
           />
         ) : (
-          <span className={styles.name} onClick={startEditing}>
+          <button
+            ref={nameRef}
+            type='button'
+            className={styles.name}
+            onClick={startEditing}
+            title='Rename'
+            aria-label={`Rename ${collection.name}`}
+          >
             <Text as='span' size='3' weight='medium'>
               {collection.name}
             </Text>
-          </span>
+          </button>
         )}
       </div>
       <ActionBtn

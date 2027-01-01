@@ -10,6 +10,7 @@ interface CollapsibleProps {
   label: string | React.ReactNode
   count: number
   defaultOpen?: boolean
+  onOpenChange?: (open: boolean) => void
   depth?: number
   children: React.ReactNode
   editable?: boolean
@@ -23,6 +24,7 @@ export default function Collapsible({
   label,
   count,
   defaultOpen = true,
+  onOpenChange,
   depth = 0,
   children,
   editable = false,
@@ -35,6 +37,7 @@ export default function Collapsible({
   const handleHeaderClick = () => {
     if (!editable) {
       setIsOpen(!isOpen)
+      onOpenChange?.(!isOpen)
     }
   }
 
@@ -94,7 +97,8 @@ export default function Collapsible({
 
       <div
         className={`${styles.content} ${isOpen ? styles.contentOpen : ''}`}
-        aria-hidden={!isOpen}
+        // Also keeps the keyboard out of what can't be seen
+        inert={!isOpen}
       >
         <div className={styles.contentInner}>{children}</div>
       </div>
