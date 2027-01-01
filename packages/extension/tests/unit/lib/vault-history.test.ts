@@ -62,6 +62,26 @@ describe('restoring a version', () => {
     expect(await content()).toEqual(['a'])
   })
 
+  it('brings back the trash of that version too', async () => {
+    const trashed = (id: string) => ({
+      ...bookmark(id),
+      deleted_at: Date.now()
+    })
+    await server.set({ ...withItems('a', 'b'), trash: [trashed('c')] })
+    const device = await server.set({
+      ...withItems('c'),
+      trash: [trashed('b'), trashed('d')]
+    })
+
+    await restore(1, device)
+    const { manifest: restored } = await server.open()
+    expect(idsOf(restored)).toEqual(['a', 'b'])
+    expect(restored.trash?.map(({ id }) => id)).toEqual(['c'])
+
+    await restore(2, await server.open())
+    expect((await server.open()).manifest).toEqual(device.manifest)
+  })
+
   it('merges what another device saves at that moment', async () => {
     await server.set(withItems('a', 'b'))
     const device = await server.set(withItems('b'))

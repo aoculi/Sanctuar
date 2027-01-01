@@ -35,6 +35,10 @@ interface TrashViewProps {
   onClearSearch: () => void
 }
 
+/** Not "cannot be undone": the vault history can still have them */
+const NO_UNDO =
+  'You cannot restore this from the trash afterwards. Earlier versions of your vault, in Settings, can still have it for a while.'
+
 const count = (n: number) => `${n} bookmark${n === 1 ? '' : 's'}`
 
 /** Deleted bookmarks, in the library's main area */
@@ -151,8 +155,8 @@ export default function TrashView({
           : `Delete ${count(entries.length)} for good?`,
       description:
         entries.length === 1
-          ? `${entries[0].title || entries[0].url}\nThis cannot be undone.`
-          : 'This cannot be undone.',
+          ? `${entries[0].title || entries[0].url}\n${NO_UNDO}`
+          : NO_UNDO,
       confirmLabel: 'Delete for good'
     })
 
@@ -160,7 +164,7 @@ export default function TrashView({
     remove(visible, {
       title: 'Empty the trash?',
       description:
-        `${count(visible.length)} will be deleted for good. This cannot be undone.` +
+        `${count(visible.length)} will be deleted for good. ${NO_UNDO}` +
         // Always said, so it does not tell whether there are any
         (settings.showHiddenBookmarks
           ? ''
