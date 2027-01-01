@@ -16,7 +16,7 @@ export default function Help() {
               Getting Started with Sanctuar
             </Text>
             <Text size='2' color='light'>
-              A secure, end-to-end encrypted bookmark manager
+              A bookmark manager that encrypts your bookmarks on your device
             </Text>
           </div>
 
