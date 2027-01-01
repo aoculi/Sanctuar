@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
+import { applyManualOrder } from '@/lib/bookmarkUtils'
 import type { Bookmark } from '@/lib/types'
 import { generateId } from '@/lib/utils'
 import { validateBookmarkInput } from '@/lib/validation'
@@ -204,22 +205,18 @@ export function useBookmarks() {
     [manifest]
   )
 
+  /**
+   * Save a new manual order for the bookmarks of the (possibly filtered) list.
+   * Does not set updated_at: moving a bookmark is not an edit, and the sync
+   * merge compares `order` on its own.
+   */
   const reorderBookmarks = useCallback(
     async (orderedIds: string[]) => {
       if (!manifest) return
 
-      // Create a map of id -> new order
-      const orderMap = new Map(orderedIds.map((id, index) => [id, index]))
-
       await save({
         ...manifest,
-        items: (manifest.items || []).map((item: Bookmark) => {
-          const newOrder = orderMap.get(item.id)
-          if (newOrder !== undefined) {
-            return { ...item, order: newOrder }
-          }
-          return item
-        })
+        items: applyManualOrder(manifest.items || [], orderedIds)
       })
     },
     [manifest, save]

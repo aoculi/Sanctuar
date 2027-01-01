@@ -76,6 +76,44 @@ export function filterBookmarks(
 }
 
 /**
+ * Sequence of the library list: manual order first, then the bookmarks that
+ * were never ordered, most recently updated first
+ */
+export function compareManualOrder(a: Bookmark, b: Bookmark): number {
+  const orderA = a.order ?? Number.MAX_SAFE_INTEGER
+  const orderB = b.order ?? Number.MAX_SAFE_INTEGER
+  return orderA !== orderB ? orderA - orderB : b.updated_at - a.updated_at
+}
+
+/**
+ * Apply a new sequence to some bookmarks without moving the others: the moved
+ * ones swap places among the positions they already had in the full list.
+ * Every bookmark is then numbered, so that no two share the same `order`.
+ *
+ * @param bookmarks - All bookmarks, including those a filter hides
+ * @param orderedIds - The bookmarks shown in the list, in their new sequence
+ */
+export function applyManualOrder(
+  bookmarks: Bookmark[],
+  orderedIds: string[]
+): Bookmark[] {
+  const moved = new Set(orderedIds)
+  const existing = new Set(bookmarks.map((b) => b.id))
+  const queue = orderedIds.filter((id) => existing.has(id))
+
+  const positions = new Map(
+    [...bookmarks]
+      .sort(compareManualOrder)
+      .map((b, index) => [moved.has(b.id) ? queue.shift()! : b.id, index])
+  )
+
+  return bookmarks.map((b) => {
+    const order = positions.get(b.id)
+    return order === b.order ? b : { ...b, order }
+  })
+}
+
+/**
  * Calculate the relative luminance of a color (WCAG formula)
  * @param hex - Hex color string (e.g., "#ff0000" or "ff0000")
  * @returns Relative luminance value between 0 and 1

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +9,7 @@ import type { Settings } from '@/lib/storage'
 import { bookmark, collection, manifest, tag } from '../../helpers/manifest'
 import {
   getManifest,
+  save,
   startFrom,
   TestProviders
 } from '../../helpers/manifest-provider'
@@ -132,5 +133,44 @@ describe('BookmarksView: selection', () => {
     expect(screen.getByText('2 selected')).toBeInTheDocument()
     await user.click(selectAll())
     expect(screen.getByText('0 selected')).toBeInTheDocument()
+  })
+})
+
+describe('BookmarksView: reordering a filtered list', () => {
+  const order = ['a1', 'b1', 'a2', 'b2', 'a3']
+
+  const drag = (from: string, to: string) => {
+    const wrapper = (title: string) => row(title).parentElement!
+    fireEvent.dragStart(wrapper(from), {
+      dataTransfer: { setData: () => {}, effectAllowed: '' }
+    })
+    // Rows are 0px high in happy-dom, so a drop always lands below the target
+    fireEvent.drop(wrapper(to))
+  }
+
+  it.each([
+    ['already ordered by hand', (i: number) => ({ order: i })],
+    ['never ordered', (i: number) => ({ updated_at: 1000 - i })]
+  ])('moves only the dragged bookmark, in a list %s', async (_, fields) => {
+    startFrom(
+      manifest({ items: order.map((id, i) => bookmark(id, fields(i))) })
+    )
+    const user = userEvent.setup()
+    render(<View />)
+    expect(shownTitles()).toEqual(order)
+
+    // Matches the start of the URL (https://a1.example)
+    await user.type(search(), '//a')
+    expect(shownTitles()).toEqual(['a1', 'a2', 'a3'])
+
+    drag('a3', 'a1')
+    await waitFor(() => expect(save).toHaveBeenCalled())
+    expect(shownTitles()).toEqual(['a1', 'a3', 'a2'])
+
+    await user.clear(search())
+    // The b's stay where they were, and the a's keep their new order
+    expect(shownTitles()).toEqual(['a1', 'b1', 'a3', 'b2', 'a2'])
+    const orders = getManifest().items.map((item) => item.order)
+    expect(new Set(orders).size).toBe(order.length)
   })
 })
