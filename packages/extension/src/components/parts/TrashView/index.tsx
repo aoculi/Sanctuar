@@ -174,7 +174,7 @@ export default function TrashView({
     <div className={styles.component}>
       <div className={styles.header}>
         <div className={styles.headerText}>
-          <Text as='h1' size='4' weight='medium'>
+          <Text as='h1' size='3' weight='medium'>
             Trash
           </Text>
           <Text as='p' size='2' color='light' className={styles.intro}>
