@@ -15,7 +15,7 @@ import type { ManifestV1 } from '@/lib/types'
 
 import { seedChromeStorage } from '../../helpers/chrome-storage'
 import { makeKeystore } from '../../helpers/fixtures'
-import { bookmark, collection, manifest } from '../../helpers/manifest'
+import { bookmark, collection, manifest, T0, tag } from '../../helpers/manifest'
 
 /** Same version and If-Match rules as PUT /vault/manifest */
 function fakeServer() {
@@ -144,10 +144,13 @@ describe('saveManifest', () => {
     expect(server.api.save.mock.calls.length).toBeLessThan(10)
   })
 
-  it('deletes nothing when the server was restored from an older backup', async () => {
+  it.each([
+    ['still behind this device', 3],
+    ['caught up with this device', 5]
+  ])('deletes nothing when a restored backup is %s', async (_, version) => {
     const server = fakeServer()
     const device = await server.set(base, 5)
-    await server.set(manifest({ items: [bookmark('a')] }), 3)
+    await server.set(manifest({ items: [bookmark('a')] }), version)
 
     await saveManifest(
       {
@@ -159,6 +162,71 @@ describe('saveManifest', () => {
     )
 
     expect(ids((await server.content()).items)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('keeps what the user just did after such a restore', async () => {
+    const server = fakeServer()
+    const before = manifest({
+      tags: [tag('t')],
+      items: [
+        bookmark('a'),
+        bookmark('b', { note: 'note', pinned: true, tags: ['t'] }),
+        bookmark('c', { title: 'renamed', updated_at: T0 + 5 })
+      ]
+    })
+    const device = await server.set(before, 5)
+    await server.set({ ...before, items: [...before.items.slice(0, 2), bookmark('c')] }, 3)
+
+    // Deletes "a", and clears everything on "b"
+    const cleared = bookmark('b', { updated_at: T0 + 9 })
+    await saveManifest(
+      {
+        ...device,
+        manifest: { ...before, items: [cleared, before.items[2]] },
+        baseSnapshot: before
+      },
+      server.api
+    )
+
+    const { items } = await server.content()
+    expect(ids(items)).toEqual(['b', 'c'])
+    expect(items[0]).toMatchObject({ note: '', tags: [] })
+    expect(items[0].pinned).toBeFalsy()
+    expect(items[1].title).toBe('renamed')
+  })
+
+  it('still knows about the restore when it has to merge again', async () => {
+    const server = fakeServer()
+    const device = await server.set(base, 2)
+    const backup = manifest({ items: [bookmark('a')] })
+    await server.set(backup, 1)
+    server.api.fetch.mockImplementationOnce(async () => {
+      const seen = server.current()
+      await server.set(backup, 3)
+      return seen
+    })
+
+    await saveManifest(
+      { ...device, manifest: base, baseSnapshot: base },
+      server.api
+    )
+    expect(ids((await server.content()).items)).toEqual(['a', 'b'])
+  })
+
+  it('applies a deletion when the stored data has no etag', async () => {
+    const server = fakeServer()
+    const device = await server.set(base, 4)
+
+    await saveManifest(
+      {
+        ...device,
+        etag: null,
+        manifest: { ...base, items: [bookmark('a')] },
+        baseSnapshot: base
+      },
+      server.api
+    )
+    expect(ids((await server.content()).items)).toEqual(['a'])
   })
 
   it('explains a 413, with and without a merge', async () => {

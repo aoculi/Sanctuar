@@ -334,22 +334,25 @@ export async function saveManifest(
     conflict = error
   }
 
-  const { threeWayMerge } = await import('@/lib/conflictResolution')
+  const { threeWayMerge, undoRollback } = await import('@/lib/conflictResolution')
+
+  let wasRolledBack = false
 
   for (let attempt = 0; attempt < MAX_MERGE_ATTEMPTS; attempt++) {
     // Fetch latest from server
     const serverData = await api.fetch()
     const remoteManifest = await decryptManifest(serverData)
 
-    // If the server went back in time (restored backup), what it misses was
-    // not deleted by anyone: merge without a base, which keeps everything
-    const isNewerThanBase =
-      serverData.version > serverVersion || serverData.etag === etag
+    // Another device's save always has a higher version than ours. A restored
+    // backup that has since caught up with our version cannot be recognized.
+    wasRolledBack ||= serverData.version <= serverVersion
 
     const { merged } = threeWayMerge({
-      base: isNewerThanBase ? baseSnapshot : createEmptyManifest(0),
+      base: baseSnapshot,
       local: manifest,
-      remote: remoteManifest
+      remote: wasRolledBack
+        ? undoRollback(baseSnapshot, remoteManifest)
+        : remoteManifest
     })
 
     try {

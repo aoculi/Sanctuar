@@ -10,8 +10,10 @@
  * - Changed on one side: that change is kept, whatever the timestamps say.
  * - Changed on both sides: merged field by field (a bookmark's tags are merged
  *   tag by tag). If both changed the same field, the entry with the latest
- *   `updated_at` wins, and the server wins a tie. For `order` the server always
- *   wins, because reordering does not set `updated_at`.
+ *   `updated_at` wins, and the server wins a tie.
+ * - Reordered on both sides: if both moved the same bookmark, the server's
+ *   sequence is used for all of them. Mixing two sequences gives one that
+ *   nobody chose.
  * - Deleted on one side, untouched on the other: deleted.
  * - Deleted on one side, edited on the other: kept, with the edit. An entry too
  *   many is easy to delete again; a lost edit cannot be recovered. Adding
@@ -59,7 +61,8 @@ const toMap = <T extends Entry>(list: T[] | undefined): Map<string, T> =>
   new Map((list ?? []).map((entry) => [entry.id, entry]))
 
 const toSide = (manifest: ManifestV1): Side => ({
-  items: toMap(manifest.items),
+  // `tags` is required, but one entry without it must not block every save
+  items: toMap(manifest.items?.map((b) => (b.tags ? b : { ...b, tags: [] }))),
   tags: toMap(manifest.tags),
   collections: toMap(manifest.collections)
 })
@@ -174,7 +177,7 @@ function mergeEntry<T extends Entry>(
       value = l
     } else {
       onConflict(field)
-      value = field !== 'order' && localIsNewer ? l : r
+      value = localIsNewer ? l : r
     }
 
     if (value === undefined) delete merged[field]
@@ -235,6 +238,34 @@ function repairParents(collections: Map<string, Collection>) {
 }
 
 /**
+ * The server can go back in time, when a backup is restored. What it then lacks
+ * was not deleted by anyone, and its older values are not edits. Put back what
+ * this device knows to be newer, so that the result can be merged as usual.
+ */
+export function undoRollback(
+  base: ManifestV1,
+  remote: ManifestV1
+): ManifestV1 {
+  const restore = <T extends Entry>(known?: T[], found?: T[]): T[] => {
+    const restored = toMap(found)
+    for (const entry of known ?? []) {
+      const other = restored.get(entry.id)
+      if (!other || (other.updated_at ?? 0) <= (entry.updated_at ?? 0)) {
+        restored.set(entry.id, entry)
+      }
+    }
+    return [...restored.values()]
+  }
+
+  return {
+    ...remote,
+    items: restore(base.items, remote.items),
+    tags: restore(base.tags, remote.tags),
+    collections: restore(base.collections, remote.collections)
+  }
+}
+
+/**
  * Merge local and remote changes made since `base`. See the rules at the top
  * of this file. Inputs are not modified.
  */
@@ -242,8 +273,10 @@ export function threeWayMerge(input: ThreeWayMergeInput): ConflictResolution {
   const base = toSide(input.base)
   const sides = { local: toSide(input.local), remote: toSide(input.remote) }
   const conflicts: string[] = []
+  let bothReordered = false
   const conflictIn = (kind: string) => (id: string, field: string) => {
     conflicts.push(`${kind}:${id}.${field}`)
+    if (field === 'order') bothReordered = true
   }
 
   const used = {
@@ -312,8 +345,10 @@ export function threeWayMerge(input: ThreeWayMergeInput): ConflictResolution {
       collectionId && !removedCollections.has(collectionId)
         ? { ...rest, collectionId }
         : rest
+    const onServer = sides.remote.items.get(item.id)
     return {
       ...linked,
+      ...(bothReordered && onServer ? { order: onServer.order } : {}),
       tags: item.tags.filter((id) => !removedTags.has(id))
     }
   })

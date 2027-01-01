@@ -246,6 +246,24 @@ describe('threeWayMerge: manual order', () => {
     )
     expect(merged.items[0]).toMatchObject({ order: 2, title: 'x' })
   })
+
+  it('does not mix two sequences when both sides reordered', () => {
+    const inOrder = (...sequence: string[]) => ({
+      items: ['a', 'b', 'c', 'd', 'e'].map((id) =>
+        bookmark(id, { order: sequence.indexOf(id) })
+      )
+    })
+    const orders = (lists: Lists) => lists.items?.map((item) => item.order)
+    const base = inOrder('a', 'b', 'c', 'd', 'e')
+    const remote = inOrder('b', 'a', 'c', 'd', 'e')
+
+    const overlapping = merge(base, inOrder('e', 'a', 'b', 'c', 'd'), remote)
+    expect(orders(overlapping)).toEqual(orders(remote))
+
+    // Moves that do not touch the same bookmarks are both kept
+    const apart = merge(base, inOrder('a', 'b', 'c', 'e', 'd'), remote)
+    expect(orders(apart)).toEqual(orders(inOrder('b', 'a', 'c', 'e', 'd')))
+  })
 })
 
 describe('threeWayMerge: collection links', () => {
@@ -319,6 +337,22 @@ describe('threeWayMerge: collection links', () => {
     }
   })
 
+  it('unlinks an edited bookmark that outlives its deleted collection', () => {
+    const base = {
+      collections: [collection('c')],
+      items: [bookmark('a', { collectionId: 'c' })]
+    }
+    const edited = {
+      collections: [collection('c')],
+      items: [bookmark('a', { collectionId: 'c', note: 'x', updated_at: T0 + 1 })]
+    }
+    for (const merged of [merge(base, edited, {}), merge(base, {}, edited)]) {
+      expect(ids(merged.items)).toEqual(['a'])
+      expect(merged.collections).toEqual([])
+      expect(merged.items[0].collectionId).toBeUndefined()
+    }
+  })
+
   it('moves a surviving child to the top level when its parent is deleted', () => {
     const base = {
       collections: [collection('p'), collection('c', { parentId: 'p' })]
@@ -344,6 +378,22 @@ describe('threeWayMerge: collection links', () => {
 })
 
 describe('threeWayMerge: whole manifest', () => {
+  it('does not take an empty value for an edit', () => {
+    const before = bookmark('a', { note: undefined, pinned: undefined })
+    const saved = bookmark('a', { note: '', pinned: false, updated_at: T0 + 1 })
+    expect(merge({ items: [before] }, { items: [saved] }, {}).items).toEqual([])
+    expect(merge({ items: [before] }, {}, { items: [saved] }).items).toEqual([])
+  })
+
+  it('copes with a bookmark that has no tags list', () => {
+    const { tags: _, ...broken } = bookmark('a')
+    const items = [broken as Bookmark]
+    const added = [...items, bookmark('b', { tags: ['t'] })]
+    expect(ids(merge({ items }, { items: added }, { items }).items)).toEqual(['a', 'b'])
+    expect(ids(merge({ items }, { items }, { items: added }).items)).toEqual(['a', 'b'])
+    expect(ids(merge({}, {}, { items }).items)).toEqual(['a'])
+  })
+
   it('returns the other side untouched when only one side changed', () => {
     const base = manifest({
       items: [bookmark('a', { tags: ['t'], collectionId: 'c' }), bookmark('b')],
