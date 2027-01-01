@@ -142,6 +142,22 @@ Rules for clients:
 
 **Restoring a backup** made before an account was switched: the server says scheme 1 again, which looks the same as a server trying to get the password. So the extension refuses to sign in on every device that used the login key. If you restored the backup yourself, remove the extension from the browser and install it again.
 
+### PIN unlock
+
+A browser with a PIN opens the vault after a restart without the password. The PIN has only 6 digits, so the server holds half of what is needed:
+
+```text
+P     = Argon2id(PIN, salt)            salt: 32 random bytes that never leave the device
+proof = HKDF-SHA256(P, info = "VAULT/PIN-PROOF v1")
+key   = HKDF-SHA256(P + share, info = "VAULT/PIN-KEY v1")    opens the vault key stored on the device
+
+PUT    /pin/:id {proof, share}     set or replace, `id` is chosen by the device
+POST   /pin/:id/unlock {proof}     → {share}, or 403 {attempts_left}
+DELETE /pin/:id
+```
+
+The third wrong PIN in a row deletes the share, and only the password opens the vault on that device. A copy of the browser profile does not allow trying PINs without the server, and the server cannot try them without the salt. Someone who has both the database and the browser profile can.
+
 After **30 days** without a successful refresh (or explicit logout), the user must log in with password again.
 
 ## Storage model
@@ -151,6 +167,7 @@ After **30 days** without a successful refresh (or explicit logout), the user mu
 | `users` | Auth scheme, Argon2id hash or login key hash, KDF/HKDF salts, wrapped master key |
 | `server_secrets` | Random secret for the salts that `prelogin` returns for unknown logins |
 | `sessions` | JWT `jti`, access/session expiry, revocation timestamp |
+| `device_pins` | Per browser with a PIN: hash of the proof, share, wrong attempts |
 | `vaults` + `manifests` | Encrypted manifest blob with ETag + version |
 | `bookmarks`, `tags`, `bookmark_tags` | Encrypted items, per-item DEK wrapped and versioned |
 
@@ -210,6 +227,11 @@ GET    /auth/session           (requires Bearer token, non-expired)
 
 # User
 POST   /user/wmk               (requires Bearer token)
+
+# PIN
+PUT    /pin/:id                (requires Bearer token)
+POST   /pin/:id/unlock         (requires Bearer token)
+DELETE /pin/:id                (requires Bearer token)
 
 # Vault
 GET    /vault                  (requires Bearer token)
