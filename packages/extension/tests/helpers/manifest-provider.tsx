@@ -1,8 +1,11 @@
 import { ReactNode, useEffect, useState } from 'react'
 import { vi } from 'vitest'
 
+import { ConfirmProvider } from '@/components/hooks/providers/useConfirmProvider'
 import { NavigationProvider } from '@/components/hooks/providers/useNavigationProvider'
 import { SettingsContext } from '@/components/hooks/providers/useSettingsProvider'
+import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
+import Toaster from '@/components/ui/Toaster'
 import { threeWayMerge } from '@/lib/conflictResolution'
 import { getDefaultSettings, type Settings } from '@/lib/storage'
 import type { ManifestV1 } from '@/lib/types'
@@ -31,6 +34,12 @@ export function startFrom(manifest: ManifestV1) {
   current = manifest
 }
 
+/** The manifest as another tab or the popup just saved it */
+export function changeElsewhere(manifest: ManifestV1) {
+  current = manifest
+  listeners.forEach((listener) => listener())
+}
+
 export const manifestProviderMock = {
   useManifest: () => {
     const [, setTick] = useState(0)
@@ -44,6 +53,7 @@ export const manifestProviderMock = {
     return {
       manifest: base,
       isSaving: false,
+      reload: async () => {},
       isLoading: false,
       save: async (next: ManifestV1) => {
         await save(next)
@@ -75,7 +85,12 @@ export function TestProviders({
         updateSettings: async () => {}
       }}
     >
-      <NavigationProvider initialRoute='/app'>{children}</NavigationProvider>
+      <ToastProvider>
+        <NavigationProvider initialRoute='/app'>
+          <ConfirmProvider>{children}</ConfirmProvider>
+        </NavigationProvider>
+        <Toaster />
+      </ToastProvider>
     </SettingsContext.Provider>
   )
 }

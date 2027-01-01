@@ -1,9 +1,10 @@
-import { CheckCircle, Loader2, TriangleAlert, XCircle } from 'lucide-react'
+import { CheckCircle, Loader2, XCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
 import { useBookmarkExport } from '@/components/hooks/useBookmarkExport'
 import { useBookmarkImport } from '@/components/hooks/useBookmarkImport'
@@ -55,7 +56,8 @@ const DEFAULT_FIELDS: SettingsFields = {
 
 export default function Settings() {
   const { settings, isLoading: settingsLoading, updateSettings } = useSettings()
-  const { flash } = useNavigation()
+  const { settingsTab } = useNavigation()
+  const toast = useToast()
   const { isAuthenticated, session } = useAuthSession()
   const { isLocked } = useUnlockState()
 
@@ -63,7 +65,9 @@ export default function Settings() {
   const [originalFields, setOriginalFields] =
     useState<SettingsFields>(DEFAULT_FIELDS)
   const [isSaving, setIsSaving] = useState(false)
-  const [activeTab, setActiveTab] = useState('api')
+  const [activeTab, setActiveTab] = useState<string>(
+    isAuthenticated && settingsTab ? settingsTab : 'api'
+  )
   const isSavingRef = useRef(false)
 
   const [preserveFolderStructure, setPreserveFolderStructure] = useState(true)
@@ -179,6 +183,7 @@ export default function Settings() {
       setOriginalFields({ ...fields })
     } catch (error) {
       console.error('Error saving settings:', error)
+      toast.error('Failed to save settings')
     } finally {
       setIsSaving(false)
     }
@@ -329,6 +334,7 @@ export default function Settings() {
       }))
     } catch (error) {
       console.error('[Settings] Error saving settings:', error)
+      toast.error('Failed to save settings')
     } finally {
       setIsSavingSecurity(false)
       // Allow useEffect to run again after a short delay
@@ -413,14 +419,6 @@ export default function Settings() {
 
   return (
     <div className={styles.component}>
-      {flash && (
-        <div className={styles.flash}>
-          <TriangleAlert size={16} color='var(--secondary)' />
-          <Text size='2' weight='regular' color='text'>
-            {flash}
-          </Text>
-        </div>
-      )}
       <div className={styles.content}>
         <div className={styles.container}>
           <Tabs.Root value={activeTab} onValueChange={setActiveTab}>

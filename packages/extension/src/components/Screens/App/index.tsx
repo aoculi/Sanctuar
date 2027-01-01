@@ -4,6 +4,7 @@ import {
   AuthSessionProvider,
   useAuthSession
 } from '@/components/hooks/providers/useAuthSessionProvider'
+import { ConfirmProvider } from '@/components/hooks/providers/useConfirmProvider'
 import {
   ManifestProvider,
   useManifest
@@ -14,6 +15,7 @@ import {
   useNavigation
 } from '@/components/hooks/providers/useNavigationProvider'
 import { SettingsProvider } from '@/components/hooks/providers/useSettingsProvider'
+import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
 import {
   UnlockStateProvider,
   useUnlockState
@@ -29,6 +31,7 @@ import SmartHeader from '@/components/parts/SmartHeader'
 import Tags from '@/components/parts/Tags'
 import ThemeToggle from '@/components/parts/ThemeToggle'
 import Text from '@/components/ui/Text'
+import Toaster from '@/components/ui/Toaster'
 
 import styles from './styles.module.css'
 
@@ -143,9 +146,14 @@ export default function App({ initialRoute = '/app' }: { initialRoute?: Route })
       <SettingsProvider>
         <UnlockStateProvider>
           <ManifestProvider>
-            <NavigationProvider initialRoute={initialRoute}>
-              <AppContent />
-            </NavigationProvider>
+            <ToastProvider>
+              <NavigationProvider initialRoute={initialRoute}>
+                <ConfirmProvider>
+                  <AppContent />
+                </ConfirmProvider>
+                <Toaster />
+              </NavigationProvider>
+            </ToastProvider>
           </ManifestProvider>
         </UnlockStateProvider>
       </SettingsProvider>

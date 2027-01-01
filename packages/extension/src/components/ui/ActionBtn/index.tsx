@@ -56,6 +56,7 @@ export default function ActionBtn({
       type='button'
       className={classNames}
       onClick={handleClick}
+      aria-label={label ? undefined : props.title}
       {...props}
     >
       <Icon size={iconSizes[size]} strokeWidth={2} />

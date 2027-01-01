@@ -10,9 +10,8 @@
   text-overflow: ellipsis;
   /* overflow: hidden;
   white-space: nowrap; */
-  word-break: break-word;
-  word-wrap: break-word;
-  word-break: break-all;
+  /* Cut a word only when it doesn't fit on a line of its own */
+  overflow-wrap: anywhere;
   user-select: none;
 }
 .text-align-left {

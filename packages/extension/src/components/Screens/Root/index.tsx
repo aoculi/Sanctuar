@@ -1,5 +1,3 @@
-import { TriangleAlert } from 'lucide-react'
-
 import {
   AuthSessionProvider,
   useAuthSession
@@ -18,6 +16,7 @@ import {
   UnlockStateProvider,
   useUnlockState
 } from '@/components/hooks/providers/useUnlockStateProvider'
+import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
 import { useRouteGuard } from '@/components/hooks/useRouteGuard'
 
 import Bookmark from '@/components/Screens/Bookmark'
@@ -25,13 +24,13 @@ import Login from '@/components/Screens/Login'
 import PinUnlock from '@/components/Screens/PinUnlock'
 import Register from '@/components/Screens/Register'
 import LoadingScreen from '@/components/ui/LoadingScreen'
-import Text from '@/components/ui/Text'
+import Toaster from '@/components/ui/Toaster'
 
 import styles from './styles.module.css'
 
 function RootContent() {
   useRouteGuard()
-  const { route, flash } = useNavigation()
+  const { route } = useNavigation()
   const { isLoading: authLoading } = useAuthSession()
   const { isLoading: unlockLoading } = useUnlockState()
   const { isLoading: manifestLoading } = useManifest()
@@ -65,14 +64,7 @@ function RootContent() {
 
   return (
     <div className={styles.container}>
-      {flash && (route !== '/login' && route !== '/register') && (
-        <div className={styles.flash}>
-          <TriangleAlert size={16} className={styles.flashIcon} />
-          <Text size='2' weight='regular' color='text'>
-            {flash}
-          </Text>
-        </div>
-      )}
+      <Toaster placement='inline' />
       {renderRoute()}
     </div>
   )
@@ -84,9 +76,11 @@ export default function Root() {
       <SettingsProvider>
         <UnlockStateProvider>
           <ManifestProvider>
-            <NavigationProvider>
-              <RootContent />
-            </NavigationProvider>
+            <ToastProvider>
+              <NavigationProvider>
+                <RootContent />
+              </NavigationProvider>
+            </ToastProvider>
           </ManifestProvider>
         </UnlockStateProvider>
       </SettingsProvider>
