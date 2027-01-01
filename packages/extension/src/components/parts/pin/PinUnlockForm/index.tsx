@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
 import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import { useQueryPin } from '@/components/hooks/queries/useQueryPin'
-import { PIN_FAILED_ATTEMPTS_THRESHOLD } from '@/lib/pin'
+import { PIN_ERRORS, PIN_FAILED_ATTEMPTS_THRESHOLD } from '@/lib/pin'
 
 import Button from '@/components/ui/Button'
 import PinInput from '@/components/ui/PinInput'
@@ -85,7 +85,7 @@ export default function PinUnlockForm({
       {isLocked ? (
         <div className={styles.lockedMessage} role='alert'>
           <Text size='2' align='center'>
-            Too many failed attempts. Please logout and try again.
+            Too many failed attempts. Log out, then sign in with your password.
           </Text>
           <Button
             onClick={handleLogout}
@@ -110,11 +110,13 @@ export default function PinUnlockForm({
           {unlockWithPin.isError && (
             <div className={styles.error} role='alert'>
               <Text size='2'>
-                {unlockWithPin.error?.message === 'Invalid PIN' ? (
+                {unlockWithPin.error?.message === PIN_ERRORS.wrongPin ? (
                   <>
                     Invalid PIN. {remainingAttempts} attempt
                     {remainingAttempts !== 1 ? 's' : ''} remaining.
                   </>
+                ) : unlockWithPin.error?.message === PIN_ERRORS.offline ? (
+                  PIN_ERRORS.offline
                 ) : (
                   'Unable to unlock. Please try again.'
                 )}

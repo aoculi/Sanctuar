@@ -5,12 +5,13 @@ import {
   checkAndApplyAutoLock
 } from '@/components/hooks/providers/useUnlockStateProvider'
 import {
+  closeBrowser,
   getChromeStorageSnapshot,
+  getDiskSnapshot,
   seedChromeStorage
 } from '../../helpers/chrome-storage'
 import {
   TEST_USER_ID,
-  SECRET_URL,
   makeKeystore,
   makeManifestData,
   makePinStore,
@@ -40,23 +41,20 @@ describe('calculateUnlockState', () => {
     const session = makeSession()
     seedChromeStorage({
       [STORAGE_KEYS.SESSION]: session,
-      [getPinStoreKey(TEST_USER_ID)]: makePinStore(),
-      [STORAGE_KEYS.IS_SOFT_LOCKED]: true
+      [getPinStoreKey(TEST_USER_ID)]: makePinStore()
     })
 
     const result = await calculateUnlockState(true, session)
     expect(result).toEqual({ state: 'locked', canUnlockWithPin: true })
   })
 
-  it('ignores stale is_locked when keystore still exists (no PIN flash)', async () => {
+  it('returns locked after the browser was closed', async () => {
     const session = makeSession()
-    seedChromeStorage({
-      ...unlockedVaultStorage(session, makeKeystore()),
-      [STORAGE_KEYS.IS_SOFT_LOCKED]: true
-    })
+    seedChromeStorage(unlockedVaultStorage(session, makeKeystore()))
+    closeBrowser()
 
     const result = await calculateUnlockState(true, session)
-    expect(result.state).toBe('unlocked')
+    expect(result).toEqual({ state: 'locked', canUnlockWithPin: false })
   })
 })
 
@@ -80,43 +78,24 @@ describe('checkAndApplyAutoLock', () => {
 
     const snapshot = getChromeStorageSnapshot()
     expect(snapshot[STORAGE_KEYS.KEYSTORE]).toBeUndefined()
-    expect(snapshot[STORAGE_KEYS.IS_SOFT_LOCKED]).toBe(true)
     expect(snapshot[STORAGE_KEYS.SESSION]).toBeDefined()
   })
 
-  it('leaves nothing readable on disk, but keeps the encrypted manifest', async () => {
-    const encrypted = { version: 3, nonce: 'bg==', ciphertext: 'Yw==', etag: 'e' }
-    seedChromeStorage({
-      ...unlockedVaultStorage(
-        makeSession({ createdAt: Date.now() - 25 * 60 * 1000 }),
-        makeKeystore()
-      ),
-      [STORAGE_KEYS.MANIFEST]: makeManifestData(),
-      [STORAGE_KEYS.ENCRYPTED_MANIFEST]: encrypted,
-      [getPinStoreKey(TEST_USER_ID)]: makePinStore()
-    })
-
-    await checkAndApplyAutoLock()
-
-    const snapshot = getChromeStorageSnapshot()
-    expect(snapshot[STORAGE_KEYS.IS_SOFT_LOCKED]).toBe(true)
-    expect(JSON.stringify(snapshot)).not.toContain(SECRET_URL)
-    expect(snapshot[STORAGE_KEYS.ENCRYPTED_MANIFEST]).toEqual(encrypted)
-  })
-
-  it('removes a decrypted manifest left behind in an already locked vault', async () => {
-    seedChromeStorage({
+  it('deletes the key and manifest that an earlier version left on disk', async () => {
+    const encrypted = { version: 3, nonce: 'bg==', ciphertext: 'Yw==' }
+    await chrome.storage.local.set({
       [STORAGE_KEYS.SESSION]: makeSession(),
-      [STORAGE_KEYS.IS_SOFT_LOCKED]: true,
-      [STORAGE_KEYS.MANIFEST]: makeManifestData(),
-      [getPinStoreKey(TEST_USER_ID)]: makePinStore()
+      [STORAGE_KEYS.ENCRYPTED_MANIFEST]: encrypted,
+      keystore: makeKeystore(),
+      manifest: makeManifestData(),
+      is_locked: false
     })
 
     await checkAndApplyAutoLock()
 
-    expect(
-      getChromeStorageSnapshot()[STORAGE_KEYS.MANIFEST]
-    ).toBeUndefined()
+    const disk = getDiskSnapshot()
+    expect(Object.keys(disk).sort()).toEqual(['encrypted_manifest', 'session'])
+    expect(disk[STORAGE_KEYS.ENCRYPTED_MANIFEST]).toEqual(encrypted)
   })
 
   it('does not lock when idle period has not elapsed', async () => {

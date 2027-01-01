@@ -60,7 +60,10 @@ describe('PIN share', () => {
     for (const attempts_left of [2, 1, 0]) {
       const res = await unlock(key())
       expect(res.status).toBe(403)
-      expect(await res.json()).toEqual({ error: 'Invalid PIN', attempts_left })
+      expect(await res.json()).toEqual({
+        error: 'Invalid PIN',
+        details: { attempts_left }
+      })
     }
     expect((await unlock(proof)).status).toBe(404)
     expect(sqlite.query('SELECT * FROM device_pins').all()).toEqual([])

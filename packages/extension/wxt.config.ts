@@ -33,8 +33,11 @@ export default defineConfig({
     // Firefox MV2 uses tabs.executeScript, already covered by <all_urls>
     permissions:
       manifestVersion === 3
-        ? ['storage', 'tabs', 'scripting']
+        ? ['storage', 'tabs', 'scripting', 'alarms']
         : ['storage', 'tabs'],
+    // First one where storage.local has room for the largest vault, and after
+    // storage.session appeared (Firefox: see strict_min_version)
+    ...(manifestVersion === 3 ? { minimum_chrome_version: '114' } : {}),
     // Keyboard shortcut that opens the popup (users can remap it in
     // about:addons → Manage Extension Shortcuts / chrome://extensions/shortcuts)
     commands: {
@@ -53,6 +56,7 @@ export default defineConfig({
       },
       gecko: {
         id: '@sanctuar',
+        strict_min_version: '115.0',
         data_collection_permissions: {
           required: ['none']
         }

@@ -1,16 +1,14 @@
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import type { StoredManifestData } from '@/components/hooks/providers/useManifestProvider'
 import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
-import type { PinStoreData } from '@/lib/storage'
+import type { PinStoreData, PinStoreV1 } from '@/lib/storage'
 import type { ManifestV1 } from '@/lib/types'
 import type { KeystoreData } from '@/lib/unlock'
 
 export const TEST_USER_ID = 'u_test_user_01'
 export const TEST_VAULT_ID = TEST_USER_ID
 
-export function makeSession(
-  overrides: Partial<AuthSession> = {}
-): AuthSession {
+export function makeSession(overrides: Partial<AuthSession> = {}): AuthSession {
   const now = Date.now()
   return {
     userId: TEST_USER_ID,
@@ -29,9 +27,8 @@ export function makeSession(
   }
 }
 
-export function makePinStore(
-  overrides: Partial<PinStoreData> = {}
-): PinStoreData {
+/** A PIN set up by an earlier version */
+export function makePinStore(overrides: Partial<PinStoreV1> = {}): PinStoreV1 {
   return {
     pinHash: 'aGFzaA==',
     pinHashSalt: 'c2FsdA==',
@@ -50,7 +47,9 @@ export function makePinStore(
   }
 }
 
-export function makeKeystore(overrides: Partial<KeystoreData> = {}): KeystoreData {
+export function makeKeystore(
+  overrides: Partial<KeystoreData> = {}
+): KeystoreData {
   return {
     mak: 'bWFrYmFzZTY0',
     aadContext: {
@@ -70,7 +69,7 @@ export function makeRealKeystore(): KeystoreData {
 
 export const SECRET_URL = 'https://secret.example/private'
 
-/** Decrypted manifest as stored while the vault is unlocked */
+/** Decrypted manifest as pages hold it while the vault is unlocked */
 export function makeManifestData(): StoredManifestData {
   return {
     manifest: {
@@ -97,10 +96,12 @@ export function sessionStoragePayload(session: AuthSession) {
   return { [STORAGE_KEYS.SESSION]: session }
 }
 
-export function lockedVaultStorage(session: AuthSession, pinStore: PinStoreData) {
+export function lockedVaultStorage(
+  session: AuthSession,
+  pinStore: PinStoreData
+) {
   return {
     [STORAGE_KEYS.SESSION]: session,
-    [STORAGE_KEYS.IS_SOFT_LOCKED]: true,
     [getPinStoreKey(session.userId!)]: pinStore
   }
 }
@@ -111,7 +112,6 @@ export function unlockedVaultStorage(
 ) {
   return {
     [STORAGE_KEYS.SESSION]: session,
-    [STORAGE_KEYS.KEYSTORE]: keystore,
-    [STORAGE_KEYS.IS_SOFT_LOCKED]: false
+    [STORAGE_KEYS.KEYSTORE]: keystore
   }
 }

@@ -5,119 +5,109 @@ type StorageChangeListener = (
   areaName: 'local' | 'sync' | 'managed' | 'session'
 ) => void
 
-const localStore = new Map<string, unknown>()
+import { SESSION_AREA_KEYS } from '@/lib/constants'
+
+type Area = 'local' | 'session'
+type Items = Record<string, unknown>
+
+const stores: Record<Area, Map<string, unknown>> = {
+  local: new Map(),
+  session: new Map()
+}
 const listeners = new Set<StorageChangeListener>()
 
-function notifyChanges(
-  changes: Record<string, chrome.storage.StorageChange>
-) {
-  for (const listener of listeners) {
-    listener(changes, 'local')
-  }
-}
-
-function normalizeKeys(
-  keys: string | string[] | Record<string, unknown> | null
-): string[] {
-  if (keys === null) {
-    return [...localStore.keys()]
-  }
-  if (typeof keys === 'string') {
-    return [keys]
-  }
-  if (Array.isArray(keys)) {
-    return keys
-  }
-  return Object.keys(keys)
-}
-
-function buildGetResult(keys: string | string[] | Record<string, unknown> | null) {
-  const keyList = normalizeKeys(keys)
-  const result: Record<string, unknown> = {}
-  for (const key of keyList) {
-    if (localStore.has(key)) {
-      result[key] = localStore.get(key)
-    }
-  }
-  return result
-}
+const areaOf = (key: string): Area =>
+  SESSION_AREA_KEYS.includes(key) ? 'session' : 'local'
 
 export function resetChromeStorage(): void {
-  localStore.clear()
+  stores.local.clear()
+  stores.session.clear()
   listeners.clear()
 }
 
-export function seedChromeStorage(items: Record<string, unknown>): void {
+/** Put each item in the storage area it belongs to */
+export function seedChromeStorage(items: Items): void {
   for (const [key, value] of Object.entries(items)) {
-    localStore.set(key, value)
+    stores[areaOf(key)].set(key, value)
   }
 }
 
-export function getChromeStorageSnapshot(): Record<string, unknown> {
-  return Object.fromEntries(localStore.entries())
+/** Everything stored, on disk and in memory */
+export function getChromeStorageSnapshot(): Items {
+  return { ...getDiskSnapshot(), ...Object.fromEntries(stores.session) }
+}
+
+/** What a copy of the browser profile would contain */
+export function getDiskSnapshot(): Items {
+  return Object.fromEntries(stores.local)
+}
+
+/** What closing the browser does to storage. No page is left to be told */
+export function closeBrowser(): void {
+  stores.session.clear()
+  listeners.clear()
+}
+
+function makeArea(area: Area) {
+  const store = stores[area]
+
+  const change = (key: string, newValue: unknown) => {
+    const oldValue = store.get(key)
+    if (newValue === undefined) store.delete(key)
+    else store.set(key, newValue)
+    return { oldValue, newValue }
+  }
+  const notify = (
+    changes: Record<string, chrome.storage.StorageChange>
+  ): void => {
+    if (Object.keys(changes).length === 0) return
+    for (const listener of [...listeners]) listener(changes, area)
+  }
+  const answer = <T>(result: T, callback?: (result: T) => void) =>
+    callback ? callback(result) : Promise.resolve(result)
+
+  return {
+    get(
+      keys: string | string[] | Items | null,
+      callback?: (items: Items) => void
+    ) {
+      const wanted =
+        keys === null
+          ? [...store.keys()]
+          : typeof keys === 'string'
+            ? [keys]
+            : Array.isArray(keys)
+              ? keys
+              : Object.keys(keys)
+      const found = wanted.filter((key) => store.has(key))
+      return answer(
+        Object.fromEntries(found.map((key) => [key, store.get(key)])),
+        callback
+      )
+    },
+    set(items: Items, callback?: () => void) {
+      notify(
+        Object.fromEntries(
+          Object.entries(items).map(([key, value]) => [key, change(key, value)])
+        )
+      )
+      return answer(undefined, callback)
+    },
+    remove(keys: string | string[], callback?: () => void) {
+      const present = [keys].flat().filter((key) => store.has(key))
+      notify(
+        Object.fromEntries(present.map((key) => [key, change(key, undefined)]))
+      )
+      return answer(undefined, callback)
+    }
+  }
 }
 
 export function installChromeStorageMock(): void {
-  const localApi = {
-    get(
-      keys: string | string[] | Record<string, unknown> | null,
-      callback?: (items: Record<string, unknown>) => void
-    ): Promise<Record<string, unknown>> | void {
-      const result = buildGetResult(keys)
-      if (typeof callback === 'function') {
-        callback(result)
-        return
-      }
-      return Promise.resolve(result)
-    },
-    set(
-      items: Record<string, unknown>,
-      callback?: () => void
-    ): Promise<void> | void {
-      const changes: Record<string, chrome.storage.StorageChange> = {}
-      for (const [key, value] of Object.entries(items)) {
-        changes[key] = {
-          oldValue: localStore.get(key),
-          newValue: value
-        }
-        localStore.set(key, value)
-      }
-      notifyChanges(changes)
-      if (typeof callback === 'function') {
-        callback()
-        return
-      }
-      return Promise.resolve()
-    },
-    remove(
-      keys: string | string[],
-      callback?: () => void
-    ): Promise<void> | void {
-      const keyList = Array.isArray(keys) ? keys : [keys]
-      const changes: Record<string, chrome.storage.StorageChange> = {}
-      for (const key of keyList) {
-        if (localStore.has(key)) {
-          changes[key] = {
-            oldValue: localStore.get(key),
-            newValue: undefined
-          }
-          localStore.delete(key)
-        }
-      }
-      if (Object.keys(changes).length > 0) {
-        notifyChanges(changes)
-      }
-      if (typeof callback === 'function') {
-        callback()
-        return
-      }
-      return Promise.resolve()
-    }
-  }
-
   const chromeMock = {
     storage: {
-      local: localApi,
+      local: makeArea('local'),
+      session: makeArea('session'),
       onChanged: {
         addListener(listener: StorageChangeListener) {
           listeners.add(listener)

@@ -50,6 +50,20 @@ export function deriveSubKeys(
 }
 
 /**
+ * Derive a key for one purpose from a key with full entropy (HKDF-SHA-256)
+ * @param info - Names the purpose, see KEY_DERIVATION
+ */
+export function deriveKey(key: Uint8Array, info: string): Uint8Array {
+  return hkdf(
+    sha256,
+    key,
+    undefined,
+    new TextEncoder().encode(info),
+    HKDF.keyLen
+  )
+}
+
+/**
  * Derive the login key, which proves the password to the server without
  * sending it. It cannot open anything, and the UEK cannot be found from it.
  * The server must get the same bytes: packages/api/tests/libs/login-key.test.ts
@@ -58,8 +72,7 @@ export function deriveSubKeys(
  * @returns Login key (32 bytes), base64
  */
 export function deriveLoginKey(uek: Uint8Array): string {
-  const info = new TextEncoder().encode(KEY_DERIVATION.auth_info)
-  const key = hkdf(sha256, uek, undefined, info, HKDF.keyLen)
+  const key = deriveKey(uek, KEY_DERIVATION.auth_info)
   const loginKey = uint8ArrayToBase64(key)
   zeroize(key)
   return loginKey

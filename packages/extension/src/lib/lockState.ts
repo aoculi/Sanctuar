@@ -28,23 +28,25 @@ export async function getLockState(userId: string): Promise<LockState> {
 }
 
 /**
- * Increment failed PIN attempts and trigger hard lock if threshold reached
+ * Record a wrong PIN and trigger the hard lock at the threshold
+ * @param attemptsLeft - As counted by the server, if it was reached
  */
-export async function incrementFailedPinAttempts(
-  userId: string
+export async function recordFailedPinAttempt(
+  userId: string,
+  attemptsLeft?: number
 ): Promise<LockState> {
   const state = await getLockState(userId)
-  const newAttempts = state.failedPinAttempts + 1
+  const failedPinAttempts =
+    attemptsLeft === undefined
+      ? state.failedPinAttempts + 1
+      : PIN_FAILED_ATTEMPTS_THRESHOLD - attemptsLeft
+  const isHardLocked = failedPinAttempts >= PIN_FAILED_ATTEMPTS_THRESHOLD
 
   const newState: LockState = {
-    ...state,
-    failedPinAttempts: newAttempts,
+    failedPinAttempts,
     lastFailedAttempt: Date.now(),
-    isHardLocked: newAttempts >= PIN_FAILED_ATTEMPTS_THRESHOLD,
-    hardLockedAt:
-      newAttempts >= PIN_FAILED_ATTEMPTS_THRESHOLD
-        ? Date.now()
-        : state.hardLockedAt
+    isHardLocked,
+    hardLockedAt: isHardLocked ? Date.now() : state.hardLockedAt
   }
 
   await setUserLockState(newState, userId)

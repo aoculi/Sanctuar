@@ -7,17 +7,17 @@ import {
   useState
 } from 'react'
 
-import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
+import { STORAGE_KEYS } from '@/lib/constants'
 import {
-  clearStorageItem,
+  clearLegacyItems,
   getPinStore,
   getSettings,
+  getStorageItem,
+  ownChanges,
   parseAutoLockTimeout
 } from '@/lib/storage'
 import { lockVault } from '@/lib/vaultLock'
 import { useAuthSession, type AuthSession } from './useAuthSessionProvider'
-
-declare const browser: typeof chrome | undefined
 
 export type UnlockState =
   | 'unlocked'
@@ -61,39 +61,11 @@ type UnlockStateProviderProps = {
 }
 
 export async function checkAndApplyAutoLock(): Promise<void> {
-  const storageApi =
-    typeof browser !== 'undefined' && browser.storage
-      ? browser.storage
-      : chrome.storage
+  await clearLegacyItems()
 
-  const result = await storageApi.local.get([
-    STORAGE_KEYS.SESSION,
-    STORAGE_KEYS.KEYSTORE,
-    STORAGE_KEYS.IS_SOFT_LOCKED
-  ])
-
-  const session = result[STORAGE_KEYS.SESSION] as AuthSession | undefined
-  const keystore = result[STORAGE_KEYS.KEYSTORE]
-  const isLocked = result[STORAGE_KEYS.IS_SOFT_LOCKED] as boolean | undefined
-
-  if (
-    !session ||
-    !session.userId ||
-    !session.token ||
-    !session.createdAt
-  ) {
-    return
-  }
-
-  if (!keystore) {
-    // Already locked. Earlier builds left the decrypted manifest behind on lock
-    await clearStorageItem(STORAGE_KEYS.MANIFEST)
-    return
-  }
-
-  if (isLocked) {
-    return
-  }
+  const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+  if (!session?.userId || !session.token || !session.createdAt) return
+  if (!(await getStorageItem(STORAGE_KEYS.KEYSTORE))) return
 
   // Check if user has PIN configured
   const pinStore = await getPinStore(session.userId)
@@ -130,29 +102,10 @@ export async function calculateUnlockState(
     return { state: 'not-authenticated', canUnlockWithPin: false }
   }
 
-  const storageApi =
-    typeof browser !== 'undefined' && browser.storage
-      ? browser.storage
-      : chrome.storage
-
-  // Single snapshot read — avoids inconsistent keystore vs lock-flag pairs
-  const snapshot = await storageApi.local.get([
-    STORAGE_KEYS.KEYSTORE,
-    STORAGE_KEYS.IS_SOFT_LOCKED,
-    getPinStoreKey(session.userId)
-  ])
-
-  const keystore = snapshot[STORAGE_KEYS.KEYSTORE]
-  const pinStore = snapshot[getPinStoreKey(session.userId)]
-  const canUnlockWithPin = !!pinStore
-
-  // Keystore presence is the source of truth for "unlocked". A stale is_locked
-  // flag can remain true briefly during unlock/auto-lock writes while keystore
-  // still exists; treating that as locked incorrectly flashes the PIN screen.
-  if (keystore) {
+  if (await getStorageItem(STORAGE_KEYS.KEYSTORE)) {
     return { state: 'unlocked', canUnlockWithPin: false }
   }
-
+  const canUnlockWithPin = !!(await getPinStore(session.userId))
   return { state: 'locked', canUnlockWithPin }
 }
 
@@ -207,16 +160,14 @@ export function UnlockStateProvider({ children }: UnlockStateProviderProps) {
       changes: { [key: string]: chrome.storage.StorageChange },
       areaName: string
     ) => {
-      if (areaName !== 'local') return
-
       const relevantKeys = [
         STORAGE_KEYS.SESSION,
         STORAGE_KEYS.KEYSTORE,
-        STORAGE_KEYS.IS_SOFT_LOCKED,
         STORAGE_KEYS.SETTINGS
       ]
 
-      if (relevantKeys.some((key) => changes[key])) {
+      const changed = ownChanges(changes, areaName)
+      if (relevantKeys.some((key) => changed[key])) {
         await refreshUnlockState()
       }
     }

@@ -3,21 +3,14 @@
  */
 
 import { STORAGE_KEYS } from '@/lib/constants'
-import { clearStorageItems, setStorageItem } from '@/lib/storage'
-
-/** Readable without any key: must never outlive an unlocked vault */
-const UNLOCKED_ONLY_KEYS = [STORAGE_KEYS.KEYSTORE, STORAGE_KEYS.MANIFEST]
+import { clearStorageItem, clearStorageItems } from '@/lib/storage'
 
 /**
- * Soft lock: drop the key and the decrypted manifest, keep the session and the
- * encrypted manifest so the vault can be reopened with the PIN, even offline.
- *
- * Secrets go first (in one change event), then the flag, so observers never see
- * keystore + is_locked at the same time (which would flash the PIN screen).
+ * Lock: drop the vault key. The session and the encrypted manifest stay, so the
+ * vault can be reopened with the PIN. Closing the browser has the same effect.
  */
-export async function lockVault(): Promise<void> {
-  await clearStorageItems(UNLOCKED_ONLY_KEYS)
-  await setStorageItem(STORAGE_KEYS.IS_SOFT_LOCKED, true)
+export function lockVault(): Promise<void> {
+  return clearStorageItem(STORAGE_KEYS.KEYSTORE)
 }
 
 /**
@@ -26,10 +19,10 @@ export async function lockVault(): Promise<void> {
  */
 export async function clearVaultStorage(): Promise<void> {
   await clearStorageItems([
+    STORAGE_KEYS.KEYSTORE,
+    STORAGE_KEYS.PIN_SHARE,
     STORAGE_KEYS.SESSION,
-    ...UNLOCKED_ONLY_KEYS,
     STORAGE_KEYS.ENCRYPTED_MANIFEST,
-    STORAGE_KEYS.IS_SOFT_LOCKED,
     STORAGE_KEYS.LAST_COLLECTION
   ])
 }

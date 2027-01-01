@@ -1,22 +1,45 @@
 /**
- * PIN cryptography utilities
+ * PIN unlock
  *
- * Security model:
- * - PIN is hashed with Argon2id for verification (with conservative parameters since it's only 6 digits)
- * - PIN-derived key is used to encrypt the MAK
- * - After 3 failed attempts, require full password login
- * - PIN cannot be used to derive UEK (password still required for initial login)
+ * A PIN has only a million values, so nothing on this device may allow trying
+ * them: whoever copies the browser profile would find it. What opens the vault
+ * key is made from two halves:
+ *
+ *   P     = Argon2id(PIN, salt)
+ *   key   = HKDF(P + share)     opens the MAK stored here
+ *   proof = HKDF(P)             gets the share from the server, which deletes it
+ *                               after PIN_FAILED_ATTEMPTS_THRESHOLD wrong PINs
+ *
+ * P is also stored encrypted with the MAK. So after a password login, a new
+ * share can be set up without asking for the PIN again.
+ *
+ * Protocol: packages/api/README.md, "PIN unlock".
  */
 
+import { deletePinShare, fetchPinShare, putPinShare } from '@/api/pin-api'
+import type { ApiError } from '@/lib/api'
+import { AEAD, KEY_DERIVATION, STORAGE_KEYS } from '@/lib/constants'
 import {
   base64ToUint8Array,
   decryptAEAD,
+  deriveKey,
   encryptAEAD,
   uint8ArrayToBase64,
   zeroize
 } from '@/lib/crypto'
 import { getCryptoEnv, whenCryptoReady } from '@/lib/cryptoEnv'
-import { setPinStore, type PinStoreData } from '@/lib/storage'
+import {
+  clearPinStore,
+  clearStorageItem,
+  clearUserLockState,
+  getPinStore,
+  getStorageItem,
+  setPinStore,
+  setStorageItem,
+  type PinStoreData,
+  type PinStoreV1,
+  type PinStoreV2
+} from '@/lib/storage'
 import type { KeystoreData } from '@/lib/unlock'
 import { argon2id } from 'hash-wasm'
 
@@ -28,11 +51,34 @@ export const PIN_KDF = {
   hashLength: 32
 }
 
+/** The API counts to the same number: config.pin.maxAttempts */
 export const PIN_FAILED_ATTEMPTS_THRESHOLD = 3
 
-/**
- * Hash PIN for verification using Argon2id
- */
+export const PIN_ERRORS = {
+  wrongPin: 'Invalid PIN',
+  needsPassword: 'Too many failed attempts. Please login with password.',
+  offline: 'No connection to the server.'
+}
+
+/** A wrong PIN. `attemptsLeft` is missing if the server did not count it */
+export class WrongPinError extends Error {
+  constructor(public readonly attemptsLeft?: number) {
+    super(PIN_ERRORS.wrongPin)
+    this.name = 'WrongPinError'
+  }
+}
+
+/** The server's half is gone: only the password opens the vault now */
+export class PinRevokedError extends Error {
+  constructor() {
+    super(PIN_ERRORS.needsPassword)
+    this.name = 'PinRevokedError'
+  }
+}
+
+/** The server's half, kept in memory while the browser runs */
+type HeldShare = { pinId: string; share: string }
+
 async function hashPin(pin: string, salt: Uint8Array): Promise<Uint8Array> {
   const hash = await argon2id({
     password: pin,
@@ -46,150 +92,268 @@ async function hashPin(pin: string, salt: Uint8Array): Promise<Uint8Array> {
   return hash as Uint8Array
 }
 
-/**
- * Derive encryption key from PIN using Argon2id
- */
-async function derivePinKey(
-  pin: string,
-  salt: Uint8Array
-): Promise<Uint8Array> {
-  return await hashPin(pin, salt)
-}
-
-/**
- * Verify PIN against stored hash using constant-time comparison
- */
-export async function verifyPin(
-  pin: string,
-  pinStoreData: PinStoreData
-): Promise<boolean> {
-  await whenCryptoReady()
-
-  const salt = base64ToUint8Array(pinStoreData.pinHashSalt)
-  const computedHash = await hashPin(pin, salt)
-  const storedHash = base64ToUint8Array(pinStoreData.pinHash)
-
-  // Constant-time comparison using libsodium
-  const sodium = getCryptoEnv()
-  const isValid = sodium.memcmp(computedHash, storedHash)
-
-  zeroize(computedHash, salt)
-  return isValid
-}
-
-/**
- * Encrypt MAK with PIN-derived key
- */
-async function encryptMakWithPin(
-  mak: Uint8Array,
-  pin: string,
-  userId: string,
-  vaultId: string
-): Promise<{ encryptedMak: string; pinKeySalt: string }> {
-  await whenCryptoReady()
-
-  const sodium = getCryptoEnv()
-
-  // Generate salt for PIN key derivation
-  const pinKeySalt = sodium.randombytes_buf(32)
-
-  // Derive encryption key from PIN
-  const pinKey = await derivePinKey(pin, pinKeySalt)
-
-  // Create AAD for PIN-encrypted MAK
-  const aad = new TextEncoder().encode(`${userId}|${vaultId}|pin_mak_v1`)
-
-  // Encrypt MAK
-  const { nonce, ciphertext } = encryptAEAD(mak, pinKey, aad)
-
-  // Combine nonce and ciphertext
-  const combined = new Uint8Array(24 + ciphertext.length)
+function seal(plaintext: Uint8Array, key: Uint8Array, aadText: string): string {
+  const aad = new TextEncoder().encode(aadText)
+  const { nonce, ciphertext } = encryptAEAD(plaintext, key, aad)
+  const combined = new Uint8Array(nonce.length + ciphertext.length)
   combined.set(nonce, 0)
-  combined.set(ciphertext, 24)
-
-  const encryptedMak = uint8ArrayToBase64(combined)
-  const pinKeySaltB64 = uint8ArrayToBase64(pinKeySalt)
-
-  zeroize(pinKey, pinKeySalt, nonce)
-
-  return { encryptedMak, pinKeySalt: pinKeySaltB64 }
+  combined.set(ciphertext, nonce.length)
+  return uint8ArrayToBase64(combined)
 }
 
-/**
- * Decrypt MAK with PIN
- */
-export async function decryptMakWithPin(
-  pin: string,
-  pinStoreData: PinStoreData
-): Promise<Uint8Array> {
-  const pinKeySalt = base64ToUint8Array(pinStoreData.pinKeySalt)
-  const pinKey = await derivePinKey(pin, pinKeySalt)
-
-  const encryptedData = base64ToUint8Array(pinStoreData.encryptedMak)
-  const nonce = encryptedData.subarray(0, 24)
-  const ciphertext = encryptedData.subarray(24)
-
-  const aad = new TextEncoder().encode(
-    `${pinStoreData.userId}|${pinStoreData.vaultId}|pin_mak_v1`
+/** @throws if the key or the context is not the one it was sealed with */
+function unseal(sealed: string, key: Uint8Array, aadText: string): Uint8Array {
+  const bytes = base64ToUint8Array(sealed)
+  return decryptAEAD(
+    bytes.subarray(AEAD.nonceLen),
+    bytes.subarray(0, AEAD.nonceLen),
+    key,
+    new TextEncoder().encode(aadText)
   )
+}
 
-  try {
-    const mak = decryptAEAD(ciphertext, nonce, pinKey, aad)
-    zeroize(pinKey, pinKeySalt)
-    return mak
-  } catch (error) {
-    zeroize(pinKey, pinKeySalt)
-    throw new Error('PIN verification failed')
+const aadFor = (
+  { userId, vaultId }: { userId: string; vaultId: string },
+  label: 'pin_mak_v1' | 'pin_mak_v2' | 'pin_key_v2'
+) => `${userId}|${vaultId}|${label}`
+
+function deriveProof(pinKey: Uint8Array): string {
+  const proof = deriveKey(pinKey, KEY_DERIVATION.pin_proof_info)
+  const encoded = uint8ArrayToBase64(proof)
+  zeroize(proof)
+  return encoded
+}
+
+/** The key that needs both the PIN and the server's half */
+function deriveMakKey(pinKey: Uint8Array, share: string): Uint8Array {
+  const shareBytes = base64ToUint8Array(share)
+  const both = new Uint8Array(pinKey.length + shareBytes.length)
+  both.set(pinKey, 0)
+  both.set(shareBytes, pinKey.length)
+  const key = deriveKey(both, KEY_DERIVATION.pin_key_info)
+  zeroize(both, shareBytes)
+  return key
+}
+
+/** Give the server a new half, then store what belongs to it */
+async function storePin(
+  pinKey: Uint8Array,
+  mak: Uint8Array,
+  store: Pick<PinStoreV2, 'salt' | 'aadContext' | 'userId' | 'vaultId'>
+): Promise<PinStoreV2> {
+  const sodium = getCryptoEnv()
+  const previous = await getPinStore(store.userId)
+  // A new id each time: if this fails halfway, the previous PIN still works
+  const pinId = uint8ArrayToBase64(sodium.randombytes_buf(18))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+  const share = uint8ArrayToBase64(sodium.randombytes_buf(32))
+
+  const makKey = deriveMakKey(pinKey, share)
+  const sealKey = deriveKey(mak, KEY_DERIVATION.pin_seal_info)
+  const pinStore: PinStoreV2 = {
+    ...store,
+    pinId,
+    encryptedMak: seal(mak, makKey, aadFor(store, 'pin_mak_v2')),
+    sealedPinKey: seal(pinKey, sealKey, aadFor(store, 'pin_key_v2')),
+    version: 2
   }
+  zeroize(makKey, sealKey)
+
+  await putPinShare(pinId, { proof: deriveProof(pinKey), share })
+  await setPinStore(pinStore, store.userId)
+  await holdShare({ pinId, share })
+  await clearUserLockState(store.userId)
+
+  if (previous?.version === 2) deletePinShare(previous.pinId).catch(() => {})
+  return pinStore
+}
+
+async function holdShare(held: HeldShare): Promise<void> {
+  await setStorageItem(STORAGE_KEYS.PIN_SHARE, held).catch(() => {})
+}
+
+/** After this, a PIN unlock needs the server */
+export function forgetShare(): Promise<void> {
+  return clearStorageItem(STORAGE_KEYS.PIN_SHARE).catch(() => {})
 }
 
 /**
- * Setup PIN - create PIN store from password unlock
- * Stores the PIN store using a user-specific key
+ * Set or replace the PIN. Needs the server.
+ * @throws Error with a message for the user
  */
 export async function setupPin(
   pin: string,
   keystoreData: KeystoreData,
   userId: string,
   vaultId: string
-): Promise<PinStoreData> {
+): Promise<PinStoreV2> {
   await whenCryptoReady()
 
-  const sodium = getCryptoEnv()
-
-  // Generate salts
-  const pinHashSalt = sodium.randombytes_buf(32)
-
-  // Hash PIN for verification
-  const pinHash = await hashPin(pin, pinHashSalt)
-
-  // Get MAK from keystore (it's already base64 encoded)
+  const salt = getCryptoEnv().randombytes_buf(32)
+  const pinKey = await hashPin(pin, salt)
   const mak = base64ToUint8Array(keystoreData.mak)
-
-  // Encrypt MAK with PIN
-  const { encryptedMak, pinKeySalt } = await encryptMakWithPin(
-    mak,
-    pin,
-    userId,
-    vaultId
-  )
-
-  // Create PIN store
-  const pinStoreData: PinStoreData = {
-    pinHash: uint8ArrayToBase64(pinHash),
-    pinHashSalt: uint8ArrayToBase64(pinHashSalt),
-    pinKeySalt,
-    encryptedMak,
-    aadContext: keystoreData.aadContext,
-    userId,
-    vaultId,
-    version: 1
+  try {
+    return await storePin(pinKey, mak, {
+      salt: uint8ArrayToBase64(salt),
+      aadContext: keystoreData.aadContext,
+      userId,
+      vaultId
+    })
+  } catch (error) {
+    if (error instanceof Error) throw error
+    throw new Error(
+      (error as ApiError).status === -1
+        ? PIN_ERRORS.offline
+        : 'Failed to setup PIN'
+    )
+  } finally {
+    zeroize(pinKey, mak)
   }
+}
 
-  // Store using user-specific key
-  await setPinStore(pinStoreData, userId)
+/**
+ * Make the PIN usable again after a password login: the server may have deleted
+ * its half. Does nothing without a PIN, or with one of an earlier version.
+ */
+export async function renewPin(
+  userId: string,
+  keystoreData: KeystoreData
+): Promise<void> {
+  const pinStore = await getPinStore(userId)
+  if (pinStore?.version !== 2) return
+  await whenCryptoReady()
 
-  zeroize(pinHash, pinHashSalt, mak)
+  const mak = base64ToUint8Array(keystoreData.mak)
+  let pinKey: Uint8Array | undefined
+  try {
+    pinKey = openPinKey(pinStore, mak)
+    await storePin(pinKey, mak, {
+      salt: pinStore.salt,
+      aadContext: pinStore.aadContext,
+      userId: pinStore.userId,
+      vaultId: pinStore.vaultId
+    })
+  } finally {
+    zeroize(mak, pinKey)
+  }
+}
 
-  return pinStoreData
+/** Remove the PIN from this device and its half from the server */
+export async function removePin(userId: string): Promise<void> {
+  const pinStore = await getPinStore(userId)
+  await clearPinStore(userId)
+  await clearUserLockState(userId)
+  await forgetShare()
+  // Useless without what was just deleted here, so it may stay if offline
+  if (pinStore?.version === 2) deletePinShare(pinStore.pinId).catch(() => {})
+}
+
+function openPinKey(pinStore: PinStoreV2, mak: Uint8Array): Uint8Array {
+  const sealKey = deriveKey(mak, KEY_DERIVATION.pin_seal_info)
+  try {
+    return unseal(
+      pinStore.sealedPinKey,
+      sealKey,
+      aadFor(pinStore, 'pin_key_v2')
+    )
+  } finally {
+    zeroize(sealKey)
+  }
+}
+
+/** Compare a PIN with the one that was set, while the vault is unlocked */
+export async function verifyPin(
+  pin: string,
+  pinStoreData: PinStoreData
+): Promise<boolean> {
+  await whenCryptoReady()
+  if (pinStoreData.version !== 2) return verifyPinV1(pin, pinStoreData)
+
+  const keystore = await getStorageItem<KeystoreData>(STORAGE_KEYS.KEYSTORE)
+  if (!keystore) return false
+  const mak = base64ToUint8Array(keystore.mak)
+  const expected = openPinKey(pinStoreData, mak)
+  const actual = await hashPin(pin, base64ToUint8Array(pinStoreData.salt))
+  const isValid = getCryptoEnv().memcmp(actual, expected)
+  zeroize(mak, expected, actual)
+  return isValid
+}
+
+/** Get the server's half for a PIN, or the one in memory while offline */
+async function getShare(pinId: string, proof: string): Promise<string> {
+  try {
+    const share = await fetchPinShare(pinId, proof)
+    if (typeof share !== 'string') throw new Error(PIN_ERRORS.offline)
+    await holdShare({ pinId, share })
+    return share
+  } catch (error) {
+    const { status, message, details } = error as ApiError
+    if (status === 403) {
+      throw new WrongPinError(
+        (details as { attempts_left?: number } | undefined)?.attempts_left
+      )
+    }
+    // Not any 404: a wrong API address must not give up the PIN
+    if (status === 404 && message === 'PIN not set') throw new PinRevokedError()
+    if (status === -1) {
+      const held = await getStorageItem<HeldShare>(STORAGE_KEYS.PIN_SHARE)
+      if (held?.pinId === pinId) return held.share
+      throw new Error(PIN_ERRORS.offline)
+    }
+    throw error
+  }
+}
+
+/**
+ * Open the MAK with the PIN
+ * @throws WrongPinError, PinRevokedError, ApiError, or Error if offline
+ */
+export async function openMakWithPin(
+  pin: string,
+  pinStoreData: PinStoreData
+): Promise<Uint8Array> {
+  await whenCryptoReady()
+  if (pinStoreData.version !== 2) return openMakV1(pin, pinStoreData)
+
+  const pinKey = await hashPin(pin, base64ToUint8Array(pinStoreData.salt))
+  let makKey: Uint8Array | undefined
+  try {
+    const share = await getShare(pinStoreData.pinId, deriveProof(pinKey))
+    makKey = deriveMakKey(pinKey, share)
+    return unseal(
+      pinStoreData.encryptedMak,
+      makKey,
+      aadFor(pinStoreData, 'pin_mak_v2')
+    )
+  } catch (error) {
+    // Offline, with the half in memory: only the decryption tells
+    if (makKey) throw new WrongPinError()
+    throw error
+  } finally {
+    zeroize(pinKey, makKey)
+  }
+}
+
+// PINs of earlier versions, until their first unlock replaces them
+
+async function verifyPinV1(pin: string, store: PinStoreV1): Promise<boolean> {
+  const actual = await hashPin(pin, base64ToUint8Array(store.pinHashSalt))
+  const isValid = getCryptoEnv().memcmp(
+    actual,
+    base64ToUint8Array(store.pinHash)
+  )
+  zeroize(actual)
+  return isValid
+}
+
+async function openMakV1(pin: string, store: PinStoreV1): Promise<Uint8Array> {
+  const pinKey = await hashPin(pin, base64ToUint8Array(store.pinKeySalt))
+  try {
+    return unseal(store.encryptedMak, pinKey, aadFor(store, 'pin_mak_v1'))
+  } catch {
+    throw new WrongPinError()
+  } finally {
+    zeroize(pinKey)
+  }
 }

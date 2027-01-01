@@ -82,7 +82,7 @@ pin.put(
  * Response 200: { "share": "<base64>" }
  * Errors:
  *   - 400, 401, 413, 500
- *   - 403: Wrong PIN, { "error": "...", "attempts_left": 2 }
+ *   - 403: Wrong PIN, { "error": "...", "details": { "attempts_left": 2 } }
  *   - 404: No share: never set, or deleted
  */
 pin.post(
@@ -99,10 +99,14 @@ pin.post(
       c.req.valid('param').id,
       c.req.valid('json').proof
     )
+    // The extension compares this text, to tell it from any other 404
     if (!result) return c.json({ error: 'PIN not set' }, 404)
     if (!result.ok) {
       return c.json(
-        { error: 'Invalid PIN', attempts_left: result.attemptsLeft },
+        {
+          error: 'Invalid PIN',
+          details: { attempts_left: result.attemptsLeft }
+        },
         403
       )
     }

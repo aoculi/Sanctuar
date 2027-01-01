@@ -152,7 +152,7 @@ proof = HKDF-SHA256(P, info = "VAULT/PIN-PROOF v1")
 key   = HKDF-SHA256(P + share, info = "VAULT/PIN-KEY v1")    opens the vault key stored on the device
 
 PUT    /pin/:id {proof, share}     set or replace, `id` is chosen by the device
-POST   /pin/:id/unlock {proof}     → {share}, or 403 {attempts_left}
+POST   /pin/:id/unlock {proof}     → {share}, or 403 {details: {attempts_left}}
 DELETE /pin/:id
 ```
 
