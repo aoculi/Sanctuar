@@ -17,6 +17,7 @@ import { whenCryptoReady } from '@/lib/cryptoEnv'
 import { getStorageItem } from '@/lib/storage'
 import type { ManifestV1 } from '@/lib/types'
 import type { KeystoreData } from '@/lib/unlock'
+import { shrinkIcons } from '@/lib/vaultSize'
 
 /**
  * Encrypted manifest response from API
@@ -290,6 +291,9 @@ const MAX_MERGE_ATTEMPTS = 3
 /**
  * Encrypts and saves a manifest to the server with automatic conflict resolution
  *
+ * Large icons are replaced by small copies first, so the saved manifest can
+ * differ from the one given: use the one in the result.
+ *
  * On 409 conflict:
  * 1. Fetches the latest server manifest
  * 2. Performs 3-way merge (base, local, remote)
@@ -327,8 +331,9 @@ export async function saveManifest(
 
   let conflict: unknown
   try {
-    const response = await attemptSave(manifest, serverVersion, etag)
-    return { ...response, manifest }
+    const compact = await shrinkIcons(manifest)
+    const response = await attemptSave(compact, serverVersion, etag)
+    return { ...response, manifest: compact }
   } catch (error: unknown) {
     if (!hasStatus(error, 409) || !baseSnapshot) throw error
     conflict = error
@@ -347,6 +352,8 @@ export async function saveManifest(
     // backup that has since caught up with our version cannot be recognized.
     wasRolledBack ||= serverData.version <= serverVersion
 
+    // The merge gets our icons as they were: shrinking them is not a change
+    // the user made, and must not win over a new icon from another device
     const { merged } = threeWayMerge({
       base: baseSnapshot,
       local: manifest,
@@ -355,13 +362,15 @@ export async function saveManifest(
         : remoteManifest
     })
 
+    const compact = await shrinkIcons(merged)
+
     try {
       const response = await attemptSave(
-        merged,
+        compact,
         serverData.version,
         serverData.etag
       )
-      return { ...response, manifest: merged, conflictResolved: true }
+      return { ...response, manifest: compact, conflictResolved: true }
     } catch (error: unknown) {
       if (!hasStatus(error, 409)) throw error
       conflict = error

@@ -27,6 +27,7 @@ pnpm test:auth            # API + extension auth-related tests
 | `unit/auth/pin-screen-logout.test.tsx` | PIN screen logout: server revocation, offline |
 | `unit/unlock/pin-unlock-offline.test.tsx` | Offline PIN unlock from the encrypted manifest |
 | `unit/manifest/manifest-at-rest.test.tsx` | What stays on disk and in memory after a lock |
+| `unit/lib/icons.test.ts`, `vault-size.test.ts` | Which icons are shrunk, and making a full vault fit |
 | `unit/lib/storage.test.ts` | Atomic `setStorageItems` |
 | `integration/cold-start-flow.test.ts` | Long idle → PIN screen with session preserved |
 

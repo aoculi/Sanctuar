@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
-import { uint8ArrayToBase64 } from '@/lib/crypto'
+import { base64ToUint8Array, uint8ArrayToBase64 } from '@/lib/crypto'
 import {
   decryptManifest,
   encryptManifest,
@@ -12,12 +12,19 @@ import {
   type SaveManifestApi
 } from '@/lib/manifest'
 import type { ManifestV1 } from '@/lib/types'
+import { getManifestSize, MANIFEST_MAX_SIZE } from '@/lib/vaultSize'
 
 import { seedChromeStorage } from '../../helpers/chrome-storage'
 import { makeKeystore } from '../../helpers/fixtures'
+import { largeIcon, smallIcon, stubShrinkIcon } from '../../helpers/icons'
 import { bookmark, collection, manifest, T0, tag } from '../../helpers/manifest'
 
-/** Same version and If-Match rules as PUT /vault/manifest */
+vi.mock('@/lib/icons', async (original) => ({
+  ...(await original<typeof import('@/lib/icons')>()),
+  shrinkIcon: vi.fn()
+}))
+
+/** Same size limit, version and If-Match rules as PUT /vault/manifest */
 function fakeServer() {
   let stored: EncryptedManifest | null = null
 
@@ -28,6 +35,9 @@ function fakeServer() {
     body: EncryptedManifestPayload
     headers?: Record<string, string>
   }) => {
+    if (base64ToUint8Array(body.ciphertext).length > MANIFEST_MAX_SIZE) {
+      throw createApiError(413, 'Manifest exceeds maximum size')
+    }
     const version = stored?.version ?? 0
     if (
       body.version !== version + 1 ||
@@ -73,6 +83,7 @@ describe('saveManifest', () => {
   const base = manifest({ items: [bookmark('a'), bookmark('b')] })
 
   beforeEach(() => {
+    stubShrinkIcon()
     seedChromeStorage({
       [STORAGE_KEYS.KEYSTORE]: makeKeystore({
         mak: uint8ArrayToBase64(new Uint8Array(32).fill(7))
@@ -250,5 +261,157 @@ describe('saveManifest', () => {
         message: expect.stringContaining('vault is full')
       })
     }
+  })
+
+  describe('with large icons', () => {
+    const icon = largeIcon('a')
+    const withIcon = manifest({
+      items: [bookmark('a', { picture: icon }), bookmark('b')]
+    })
+
+    it('stores and returns small copies', async () => {
+      const server = fakeServer()
+      const device = await server.set(withIcon, 1)
+
+      const result = await saveManifest(
+        { ...device, baseSnapshot: withIcon },
+        server.api
+      )
+
+      const { items } = await server.content()
+      expect(items[0]).toMatchObject({ picture: smallIcon(icon), updated_at: T0 })
+      expect(result.manifest).toEqual(await server.content())
+    })
+
+    it('can save again when the vault was over its limit', async () => {
+      const server = fakeServer()
+      const full = manifest({
+        items: Array.from({ length: 600 }, (_, i) =>
+          bookmark(`b${i}`, { picture: largeIcon(`n${i}x`, 10_000) })
+        )
+      })
+      expect(getManifestSize(full)).toBeGreaterThan(MANIFEST_MAX_SIZE)
+      const device = await server.set(full, 1)
+
+      await saveManifest(
+        {
+          ...device,
+          manifest: { ...full, items: [...full.items, bookmark('new')] },
+          baseSnapshot: full
+        },
+        server.api
+      )
+      expect((await server.content()).items).toHaveLength(601)
+    })
+
+    it('can save a page whose own icon is larger than the vault', async () => {
+      const server = fakeServer()
+      const device = await server.set(base, 1)
+      for (const name of ['readable', 'broken']) {
+        const picture = largeIcon(name, MANIFEST_MAX_SIZE + 1)
+        await saveManifest(
+          {
+            ...device,
+            etag: server.current().etag,
+            serverVersion: server.current().version,
+            manifest: { ...base, items: [bookmark(name, { picture })] }
+          },
+          server.api
+        )
+        expect(ids((await server.content()).items)).toEqual([name])
+      }
+    })
+
+    it('saves icons that cannot be converted as they are', async () => {
+      const server = fakeServer()
+      const broken = bookmark('x', { picture: largeIcon('broken') })
+      const device = await server.set(base, 1)
+      await saveManifest(
+        { ...device, manifest: { ...base, items: [broken] } },
+        server.api
+      )
+      expect((await server.content()).items).toEqual([broken])
+    })
+
+    it('does not bring back a bookmark that another device deleted', async () => {
+      const server = fakeServer()
+      const device = await server.set(withIcon, 1)
+      await server.set({ ...withIcon, items: [bookmark('b')] }, 2)
+
+      await saveManifest({ ...device, baseSnapshot: withIcon }, server.api)
+      expect(ids((await server.content()).items)).toEqual(['b'])
+    })
+
+    it('deletes a bookmark whose icon another device converted', async () => {
+      const server = fakeServer()
+      const device = await server.set(withIcon, 1)
+      const other = await saveManifest(
+        { ...device, baseSnapshot: withIcon },
+        server.api
+      )
+      expect(other.manifest.items[0].picture).toBe(smallIcon(icon))
+
+      await saveManifest(
+        {
+          ...device,
+          manifest: { ...withIcon, items: [bookmark('b')] },
+          baseSnapshot: withIcon
+        },
+        server.api
+      )
+      expect(ids((await server.content()).items)).toEqual(['b'])
+    })
+
+    it('leaves a new icon from another device alone, whoever edited last', async () => {
+      const server = fakeServer()
+      const device = await server.set(withIcon, 1)
+      const chosen = 'https://a.example/new.png'
+      await server.set(
+        {
+          ...withIcon,
+          items: [
+            bookmark('a', { picture: chosen, updated_at: T0 + 1 }),
+            bookmark('b')
+          ]
+        },
+        2
+      )
+
+      const edited = { picture: icon, title: 'x', updated_at: T0 + 2 }
+      await saveManifest(
+        {
+          ...device,
+          manifest: {
+            ...withIcon,
+            items: [bookmark('a', edited), bookmark('b')]
+          },
+          baseSnapshot: withIcon
+        },
+        server.api
+      )
+      const { items } = await server.content()
+      expect(items[0]).toMatchObject({ picture: chosen, title: 'x' })
+    })
+
+    it('shrinks what the merge brings in, when that would not fit', async () => {
+      const server = fakeServer()
+      const device = await server.set(base, 1)
+      const nearlyFull = Array.from({ length: 480 }, (_, i) =>
+        bookmark(`r${i}`, { picture: largeIcon(`r${i}x`, 10_000) })
+      )
+      await server.set({ ...base, items: [...base.items, ...nearlyFull] }, 2)
+
+      const note = 'x'.repeat(200_000)
+      const result = await saveManifest(
+        {
+          ...device,
+          manifest: { ...base, items: [...base.items, bookmark('c', { note })] },
+          baseSnapshot: base
+        },
+        server.api
+      )
+      expect(result.conflictResolved).toBe(true)
+      expect((await server.content()).items).toHaveLength(483)
+    })
   })
 })
