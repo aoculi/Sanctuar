@@ -45,6 +45,8 @@ export class FakeAuthServer {
   /** Tokens of ended sessions, with the code they are refused with */
   ended = new Map<string, string>()
   private tokens = 0
+  /** Real ids are random: give a second server another one for the same login */
+  idOf = (login: string) => `u_${login}`
   pins = new Map<string, { proof: string; share: string; failed: number }>()
   requests: { path: string; body: string }[] = []
   /**
@@ -182,13 +184,13 @@ export class FakeAuthServer {
       case 'POST /auth/register':
         if (byLogin) return error(409, 'Login already exists')
         this.accounts.set(body.login, {
-          userId: `u_${body.login}`,
+          userId: this.idOf(body.login),
           kdfSalt: body.kdf_salt,
           hkdfSalt: body.hkdf_salt,
           authKey: body.auth_key,
           wrappedMk: null
         })
-        return { status: 201, body: { user_id: `u_${body.login}` } }
+        return { status: 201, body: { user_id: this.idOf(body.login) } }
 
       case 'POST /auth/login':
         if (!byLogin) return error(401, 'Invalid credentials')

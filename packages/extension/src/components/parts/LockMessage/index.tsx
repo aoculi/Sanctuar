@@ -7,8 +7,10 @@ import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
 import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
+import { useKeptCopy } from '@/components/hooks/useKeptCopy'
 
 import AuthForm from '@/components/AuthForm'
+import KeptCopy from '@/components/parts/KeptCopy'
 import PinUnlockForm from '@/components/parts/pin/PinUnlockForm'
 import Button from '@/components/ui/Button'
 import ErrorMessage from '@/components/ui/ErrorMessage'
@@ -33,6 +35,7 @@ export default function LockMessage({
   const { navigate } = useNavigation()
   const { manifest } = useManifest()
   const isBusy = useIsMutating() > 0
+  const keptCopy = useKeptCopy(login, register)
 
   const wantsPin = isAuthenticated && isLocked && canUnlockWithPin
   const [mode, setMode] = useState<Mode>(wantsPin ? 'pin' : 'login')
@@ -55,19 +58,24 @@ export default function LockMessage({
       <div className={styles.content}>
         <div className={styles.intro}>
           <Lock size={32} strokeWidth={1.5} />
-          <Text size='4' weight='medium' align='center'>
-            {/* The session already exists while a sign-in is still running */}
-            {mode === 'pin' || (isAuthenticated && !isBusy)
-              ? 'Your Sanctuar session is locked.'
-              : 'You are signed out of Sanctuar.'}
-          </Text>
-          <Text size='2' color='light' align='center'>
-            {mode === 'pin'
-              ? 'Unlock with your PIN to access your bookmarks.'
-              : mode === 'register'
-                ? 'Create an account to start saving bookmarks.'
-                : 'Please log in to access your bookmarks.'}
-          </Text>
+          {/* KeptCopy has its own title */}
+          {!keptCopy.isShown && (
+            <>
+              <Text size='4' weight='medium' align='center'>
+                {/* The session already exists while a sign-in is still running */}
+                {mode === 'pin' || (isAuthenticated && !isBusy)
+                  ? 'Your Sanctuar session is locked.'
+                  : 'You are signed out of Sanctuar.'}
+              </Text>
+              <Text size='2' color='light' align='center'>
+                {mode === 'pin'
+                  ? 'Unlock with your PIN to access your bookmarks.'
+                  : mode === 'register'
+                    ? 'Create an account to start saving bookmarks.'
+                    : 'Please log in to access your bookmarks.'}
+              </Text>
+            </>
+          )}
         </div>
 
         {!isBusy && login.isSuccess && !manifest && (
@@ -75,7 +83,16 @@ export default function LockMessage({
         )}
 
         <div className={styles.form}>
-          {mode === 'pin' ? (
+          {keptCopy.isShown ? (
+            <KeptCopy
+              refusal={keptCopy.refusal}
+              onOpened={onUnlocked}
+              onSignIn={() => {
+                setMode('login')
+                keptCopy.showSignIn()
+              }}
+            />
+          ) : mode === 'pin' ? (
             <PinUnlockForm
               onUnlocked={onUnlocked}
               onLoggedOut={() => setMode('login')}
@@ -89,14 +106,17 @@ export default function LockMessage({
                 mode === 'login' ? 'Unlock Vault' : 'Create Account'
               }
               linkText={
-                mode === 'login'
-                  ? 'Not registered? Create an account'
-                  : 'Already have an account? Sign in'
+                keptCopy.exists
+                  ? 'Back to the copy on this device'
+                  : mode === 'login'
+                    ? 'Not registered? Create an account'
+                    : 'Already have an account? Sign in'
               }
               onLinkClick={() => {
                 login.reset()
                 register.reset()
-                setMode(mode === 'login' ? 'register' : 'login')
+                if (keptCopy.exists) keptCopy.showCopy()
+                else setMode(mode === 'login' ? 'register' : 'login')
               }}
               onSuccess={onUnlocked}
               mutation={mode === 'login' ? login : register}

@@ -15,7 +15,7 @@ import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvi
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
-import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
+import { useLogout } from '@/components/hooks/useLogout'
 import { recoverFocus } from '@/lib/focus'
 import { captureAllTabs, type BookmarkDraft } from '@/lib/pageCapture'
 import {
@@ -46,7 +46,7 @@ export default function Header({
 }) {
   const { navigate } = useNavigation()
   const toast = useToast()
-  const { logout } = useQueryAuth()
+  const { logOut, logoutDialog } = useLogout()
   const { isAuthenticated } = useAuthSession()
   const { manifest, save } = useManifest()
 
@@ -197,7 +197,7 @@ export default function Header({
                 </DropdownMenu.Item>
                 {isAuthenticated && <DropdownMenu.Separator />}
                 {isAuthenticated && (
-                  <DropdownMenu.Item onClick={() => logout.mutate()}>
+                  <DropdownMenu.Item onClick={logOut}>
                     <LogOut strokeWidth={1} size={18} /> Logout
                   </DropdownMenu.Item>
                 )}
@@ -230,6 +230,7 @@ export default function Header({
           </Button>
         </div>
       </Dialog>
+      {logoutDialog}
     </div>
   )
 }

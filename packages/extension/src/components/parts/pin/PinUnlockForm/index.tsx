@@ -2,8 +2,8 @@ import { Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
-import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import { useQueryPin } from '@/components/hooks/queries/useQueryPin'
+import { useLogout } from '@/components/hooks/useLogout'
 import { PIN_ERRORS, PIN_FAILED_ATTEMPTS_THRESHOLD } from '@/lib/pin'
 
 import Button from '@/components/ui/Button'
@@ -28,7 +28,8 @@ function getButtonLabel(
 
 interface PinUnlockFormProps {
   onUnlocked: () => void
-  onLoggedOut: () => void
+  onLoggedOut?: () => void
+  canLogOut?: boolean
 }
 
 /**
@@ -37,9 +38,10 @@ interface PinUnlockFormProps {
  */
 export default function PinUnlockForm({
   onUnlocked,
-  onLoggedOut
+  onLoggedOut,
+  canLogOut = true
 }: PinUnlockFormProps) {
-  const { logout } = useQueryAuth()
+  const { logOut, isLoggingOut, logoutDialog } = useLogout(onLoggedOut)
   const { isUnlocked } = useUnlockState()
   const [pin, setPin] = useState('')
   const { unlockWithPin, phase, lockState } = useQueryPin()
@@ -66,11 +68,6 @@ export default function PinUnlockForm({
     setPin(newPin)
   }
 
-  const handleLogout = async () => {
-    await logout.mutateAsync().catch(() => {})
-    onLoggedOut()
-  }
-
   const remainingAttempts = lockState
     ? PIN_FAILED_ATTEMPTS_THRESHOLD - lockState.failedPinAttempts
     : PIN_FAILED_ATTEMPTS_THRESHOLD
@@ -87,13 +84,15 @@ export default function PinUnlockForm({
           <Text size='2' align='center'>
             Too many failed attempts. Log out, then sign in with your password.
           </Text>
-          <Button
-            onClick={handleLogout}
-            disabled={logout.isPending}
-            className={styles.button}
-          >
-            Logout
-          </Button>
+          {canLogOut && (
+            <Button
+              onClick={logOut}
+              disabled={isLoggingOut}
+              className={styles.button}
+            >
+              Logout
+            </Button>
+          )}
         </div>
       ) : (
         <>
@@ -115,8 +114,9 @@ export default function PinUnlockForm({
                     Invalid PIN. {remainingAttempts} attempt
                     {remainingAttempts !== 1 ? 's' : ''} remaining.
                   </>
-                ) : unlockWithPin.error?.message === PIN_ERRORS.offline ? (
-                  PIN_ERRORS.offline
+                ) : unlockWithPin.error?.message === PIN_ERRORS.offline ||
+                  unlockWithPin.error?.message === PIN_ERRORS.unknownSession ? (
+                  unlockWithPin.error.message
                 ) : (
                   'Unable to unlock. Please try again.'
                 )}
@@ -133,18 +133,21 @@ export default function PinUnlockForm({
             </div>
           )}
 
-          <div className={styles.logoutLink}>
-            <Button
-              variant='ghost'
-              onClick={handleLogout}
-              disabled={unlockWithPin.isPending || logout.isPending}
-              color='light'
-            >
-              Logout
-            </Button>
-          </div>
+          {canLogOut && (
+            <div className={styles.logoutLink}>
+              <Button
+                variant='ghost'
+                onClick={logOut}
+                disabled={unlockWithPin.isPending || isLoggingOut}
+                color='light'
+              >
+                Logout
+              </Button>
+            </div>
+          )}
         </>
       )}
+      {logoutDialog}
     </div>
   )
 }

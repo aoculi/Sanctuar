@@ -9,7 +9,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
-import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
+import { useLogout } from '@/components/hooks/useLogout'
 
 import Logo from '@/components/ui/Logo'
 
@@ -19,7 +19,7 @@ export default function SmartHeader() {
   const [isOpen, setIsOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const { logout } = useQueryAuth()
+  const { logOut, logoutDialog } = useLogout()
   const { navigate } = useNavigation()
 
   const handleClickOutside = useCallback((event: MouseEvent) => {
@@ -138,12 +138,13 @@ export default function SmartHeader() {
         <button
           className={`${styles.menuItem} `}
           role='menuitem'
-          onClick={() => handleMenuItemClick(() => logout.mutate())}
+          onClick={() => handleMenuItemClick(logOut)}
         >
           <LogOut strokeWidth={1.5} size={18} />
           <span>Sign out</span>
         </button>
       </div>
+      {logoutDialog}
     </div>
   )
 }
