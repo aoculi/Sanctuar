@@ -26,6 +26,7 @@ import { ChangePasswordModal } from '@/components/parts/ChangePasswordModal'
 import { DeleteAccountModal } from '@/components/parts/DeleteAccountModal'
 import { PinSetupModal } from '@/components/parts/pin/PinSetupModal'
 import { PinVerifyModal } from '@/components/parts/pin/PinVerifyModal'
+import { VaultHistory } from '@/components/parts/VaultHistory'
 import Button from '@/components/ui/Button'
 import { Checkbox } from '@/components/ui/Checkbox'
 import FileInput from '@/components/ui/FileInput'
@@ -166,6 +167,7 @@ export default function Settings() {
       !isAuthenticated &&
       (activeTab === 'security' ||
         activeTab === 'popup' ||
+        activeTab === 'history' ||
         activeTab === 'import' ||
         activeTab === 'export')
     ) {
@@ -442,6 +444,12 @@ export default function Settings() {
                 Popup
               </Tabs.Trigger>
               <Tabs.Trigger
+                value='history'
+                disabled={!isAuthenticated || isLocked}
+              >
+                History
+              </Tabs.Trigger>
+              <Tabs.Trigger
                 value='import'
                 disabled={!isAuthenticated || isLocked}
               >
@@ -612,9 +620,9 @@ export default function Settings() {
                     />
                   </Text>
                   <Text size='2' color='light'>
-                    A ✓ appears on the Sanctuar icon when the current page is
-                    in your vault. It works while the vault is unlocked, once
-                    you have opened Sanctuar since the browser started.
+                    A ✓ appears on the Sanctuar icon when the current page is in
+                    your vault. It works while the vault is unlocked, once you
+                    have opened Sanctuar since the browser started.
                   </Text>
                 </div>
 
@@ -664,6 +672,12 @@ export default function Settings() {
               </div>
             </Tabs.Content>
 
+            <Tabs.Content value='history'>
+              <div className={styles.form}>
+                <VaultHistory />
+              </div>
+            </Tabs.Content>
+
             <Tabs.Content value='import'>
               <div className={styles.form}>
                 <div className={styles.field}>
@@ -671,7 +685,8 @@ export default function Settings() {
                     Import Bookmarks
                   </Text>
                   <Text size='2' color='light'>
-                    Import bookmarks from Sanctuar, Chrome or Firefox export files
+                    Import bookmarks from Sanctuar, Chrome or Firefox export
+                    files
                   </Text>
                 </div>
 

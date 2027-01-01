@@ -332,7 +332,7 @@ auth.post(
  *   the wrapped master key. A login key made from a wrong salt would lock the
  *   user out for good.
  * - Sending the same login key again is a success
- * - Rate limited: 5 attempts per minute per user
+ * - Rate limited: 5 attempts per minute per session
  *
  * Auth: Authorization: Bearer <token>
  *
@@ -378,7 +378,7 @@ auth.post(
  * - Everything is replaced at once, or nothing if anything changed meanwhile
  * - All sessions end. The answer is that of a login, with a new token.
  * - If the answer gets lost, log in with the new password, then with the old one
- * - Rate limited: 5 attempts per minute per user
+ * - Rate limited: 5 attempts per minute per session
  *
  * Auth: Authorization: Bearer <token>
  *
@@ -431,7 +431,7 @@ auth.post(
  * items, at once. Only the random user ID is kept, so that devices still signed
  * in to the account can be told (401 with code "account_deleted").
  * - If the answer gets lost, sending it again gets that 401 if it had worked
- * - Rate limited: 5 attempts per minute per user, shared with password changes
+ * - Rate limited: 5 attempts per minute per session, shared with password changes
  *
  * Auth: Authorization: Bearer <token>
  *

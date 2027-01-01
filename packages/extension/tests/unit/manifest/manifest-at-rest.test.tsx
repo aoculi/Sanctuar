@@ -3,7 +3,8 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/api/vault-api', () => ({
+vi.mock('@/api/vault-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/vault-api')>()),
   fetchVault: vi.fn(),
   fetchVaultManifest: vi.fn(),
   putVaultManifest: vi.fn()

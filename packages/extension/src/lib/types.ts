@@ -12,6 +12,11 @@ export interface ManifestV1 {
   collections?: Collection[] // collections (direct bookmark associations)
   trash?: TrashedBookmark[] // deleted bookmarks, see lib/trash (absent when empty)
   chain_head?: string // reserved (ignore for now)
+  /**
+   * Set when version `from` was restored in place of `over`, which did not open:
+   * what was saved between the two is not in here (see lib/lineage)
+   */
+  recovered?: { from: number; over: number }[]
 }
 
 /**

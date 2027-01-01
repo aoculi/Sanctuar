@@ -21,6 +21,7 @@
  *   a new `order`, `updated_at` or `picture` (the icon, which the extension sets
  *   by itself), and a bookmark losing its tag or collection because that tag or
  *   collection was deleted.
+ * - Moved on one side, while the other deleted the collection it was in: moved.
  *
  * The trash is merged with the list, as one set of bookmarks:
  * - Deleted on one side: in the trash, also if both sides deleted it. Edited on
@@ -87,9 +88,6 @@ const toSide = (manifest: ManifestV1): Side => ({
 
 const missingFrom = <T>(before: Map<string, T>, after: Map<string, T>) =>
   new Set([...before.keys()].filter((id) => !after.has(id)))
-
-const keep = (ids: Set<string>, kept: Map<string, unknown>) =>
-  new Set([...ids].filter((id) => kept.has(id)))
 
 /** Forms write '' or false where older entries have no value at all */
 const isEmpty = (value: unknown) =>
@@ -343,20 +341,27 @@ export function threeWayMerge(input: ThreeWayMergeInput): ConflictResolution {
     remote: deletedOn(sides.remote)
   }
 
-  // When a tag or collection survives the side that deleted it, its bookmarks
-  // must not stay unlinked from it
-  const relinked = (name: 'local' | 'remote') => {
-    const survivors = {
-      tags: keep(deleted[name].tags, tags),
-      collections: keep(deleted[name].collections, collections)
-    }
-    return new Map(
+  // Losing a tag or collection that was deleted is not a change to the bookmark:
+  // it must not beat a move to another collection, and must not last if the tag or
+  // collection survives. What does not survive is unlinked again below.
+  const survivors = (name: 'local' | 'remote'): Deleted => ({
+    tags: new Set([...deleted[name].tags].filter((id) => tags.has(id))),
+    collections: new Set(
+      [...deleted[name].collections].filter((id) => collections.has(id))
+    )
+  })
+  const relinked = (name: 'local' | 'remote') =>
+    new Map(
       [...sides[name].items].map(([id, item]) => [
         id,
-        undoUnlink(item, base.items.get(id), survivors)
+        undoUnlink(
+          item,
+          base.items.get(id),
+          // Nothing below unlinks the trash again: only what survives comes back
+          item.deleted_at === undefined ? deleted[name] : survivors(name)
+        )
       ])
     )
-  }
   const isItemEdited = (
     before: StoredBookmark,
     after: StoredBookmark,

@@ -21,7 +21,13 @@ type Session = {
   tokenExpired?: boolean
 }
 
-type Manifest = { version: number; nonce: string; ciphertext: string }
+type Manifest = {
+  version: number
+  nonce: string
+  ciphertext: string
+  /** 'etag' if not set */
+  etag?: string
+}
 
 type Reply = { status: number; body?: unknown }
 type Body = Record<string, string>
@@ -36,11 +42,14 @@ const randomSalt = (length: number) =>
 
 /**
  * The API as seen by the extension, behind a stubbed `fetch`. It follows
- * packages/api/README.md, "Login keys" and "PIN unlock", and records every request.
+ * packages/api/README.md, "Login keys", "PIN unlock" and "Vault history" (which it
+ * keeps for one account, without removing anything), and records every request.
  */
 export class FakeAuthServer {
   accounts = new Map<string, Account>()
   manifests = new Map<string, Manifest>()
+  /** What `manifests` had before, oldest first. null is a server without history */
+  history: Manifest[] | null = []
   sessions: Session[] = []
   /** Tokens of ended sessions, with the code they are refused with */
   ended = new Map<string, string>()
@@ -110,12 +119,18 @@ export class FakeAuthServer {
     const body = (text ? JSON.parse(text) : {}) as Body
     this.requests.push({ path, body: text })
 
-    const token = (init.headers as Body).Authorization?.replace('Bearer ', '')
+    const headers = init.headers as Body
+    const token = headers.Authorization?.replace('Bearer ', '')
     const override = this.override(path, body)
     const reply =
       override && override !== 'lost'
         ? override
-        : this.answer(`${init.method ?? 'GET'} ${path}`, body, token)
+        : this.answer(
+            `${init.method ?? 'GET'} ${path}`,
+            body,
+            token,
+            headers['If-Match']
+          )
     if (reply === 'offline' || override === 'lost')
       throw new TypeError('Failed to fetch')
     return new Response(
@@ -165,7 +180,56 @@ export class FakeAuthServer {
     }
   }
 
-  private answer(route: string, body: Body, token?: string): Reply {
+  /** Save over the vault, as a client with a session could */
+  overwrite(
+    userId: string,
+    next: Omit<Manifest, 'version' | 'etag'>
+  ): Manifest {
+    const current = this.manifests.get(userId)
+    if (current) this.history?.push({ etag: 'etag', ...current })
+    const version = (current?.version ?? 0) + 1
+    const saved = {
+      ...next,
+      version,
+      etag: version === 1 ? 'etag' : `etag-${version}-${next.nonce}`
+    }
+    this.manifests.set(userId, saved)
+    return saved
+  }
+
+  private answerHistory(path: string, current?: Manifest): Reply {
+    if (!this.history) return error(404, 'Not found')
+    const [, , route, number] = path.split('/')
+    if (!number) {
+      const versions = this.history.toReversed().map((entry) => ({
+        version: entry.version,
+        etag: entry.etag,
+        size: entry.ciphertext.length,
+        created_at: Date.now() - 60_000,
+        replaced_at: Date.now()
+      }))
+      return { status: 200, body: { versions } }
+    }
+    const found = [...this.history, ...(current ? [current] : [])].find(
+      ({ version }) => version === Number(number)
+    )
+    if (route === 'lineage') {
+      return {
+        status: 200,
+        body: { etag: found ? (found.etag ?? 'etag') : null }
+      }
+    }
+    return found
+      ? { status: 200, body: found }
+      : error(404, 'Version not found')
+  }
+
+  private answer(
+    route: string,
+    body: Body,
+    token?: string,
+    ifMatch?: string
+  ): Reply {
     const byLogin = this.accounts.get(body.login)
     const session = this.sessions.find((s) => s.token === token)
     const user = [...this.accounts.values()].find(
@@ -232,6 +296,9 @@ export class FakeAuthServer {
     if (pinRoute) return this.answerPin(pinRoute[1], pinRoute[2], body)
 
     const manifest = this.manifests.get(user.userId)
+    if (/^GET \/vault\/(history|lineage)/.test(route)) {
+      return this.answerHistory(route.slice(4), manifest)
+    }
     switch (route) {
       case 'POST /auth/upgrade':
         if (body.password !== user.password) {
@@ -298,13 +365,21 @@ export class FakeAuthServer {
 
       case 'GET /vault/manifest':
         return manifest
-          ? { status: 200, body: { ...manifest, etag: 'etag' } }
+          ? { status: 200, body: { etag: 'etag', ...manifest } }
           : error(404, 'No manifest')
 
       case 'PUT /vault/manifest':
-        if (manifest) return error(409, 'If-Match header required')
-        this.manifests.set(user.userId, body as unknown as Manifest)
-        return { status: 200, body: { etag: 'etag', version: 1 } }
+        if (manifest && !ifMatch) return error(409, 'If-Match header required')
+        if (manifest && ifMatch !== (manifest.etag ?? 'etag')) {
+          return error(409, 'Version conflict')
+        }
+        return {
+          status: 200,
+          body: this.overwrite(user.userId, {
+            nonce: body.nonce,
+            ciphertext: body.ciphertext
+          })
+        }
     }
     return error(404, 'Not found')
   }

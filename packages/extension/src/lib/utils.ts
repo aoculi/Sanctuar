@@ -91,6 +91,10 @@ export function formatRelativeTime(timestamp: number, now = Date.now()): string 
   return rtf.format(0, 'second')
 }
 
+/** "1 bookmark", "2 bookmarks" */
+export const countOf = (count: number, noun: string) =>
+  `${count} ${noun}${count === 1 ? '' : 's'}`
+
 /**
  * Icon stored with a bookmark (captured from the tab), or null if it has none.
  * Nothing is guessed from the bookmark's URL, not even the site's own

@@ -9,15 +9,21 @@ import {
 } from 'react'
 
 import { fetchVaultManifest } from '@/api/vault-api'
-import { useQueryVault } from '@/components/hooks/queries/useQueryVault'
+import {
+  manifestApi,
+  useQueryVault
+} from '@/components/hooks/queries/useQueryVault'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { hashUrls, sendSavedUrls } from '@/lib/savedBadge'
 import { STORAGE_KEYS } from '@/lib/constants'
 import {
   decryptManifest,
   encryptManifest,
+  isUnreadable,
   KeysNotAvailableError,
-  type EncryptedManifestPayload
+  UnreadableVaultError,
+  type EncryptedManifestPayload,
+  type SaveManifestResult
 } from '@/lib/manifest'
 import {
   clearStorageItem,
@@ -26,6 +32,7 @@ import {
   setStorageItem
 } from '@/lib/storage'
 import type { ManifestV1 } from '@/lib/types'
+import { restoreVersion, VaultChangedError } from '@/lib/vaultHistory'
 
 export type StoredManifestData = {
   manifest: ManifestV1
@@ -115,7 +122,22 @@ type ManifestContextType = {
   }>
   reload: () => Promise<void>
   clear: () => void
-  setManifestFromLogin: (data: StoredManifestData) => void
+  /**
+   * The vault on the server does not open (see lib/vaultHistory). `manifest` is then
+   * the copy on this device, or null if there is none. Found out when unlocking,
+   * loading or saving.
+   */
+  isServerUnreadable: boolean
+  /**
+   * Restore an earlier version of the vault
+   * @param version - 'latest' to repair a vault that does not open on the server
+   * @returns What was restored
+   */
+  restore: (version: number | 'latest') => Promise<ManifestV1>
+  setManifestFromLogin: (
+    data: StoredManifestData | null,
+    state?: { isServerUnreadable: boolean }
+  ) => void
 }
 
 const ManifestContext = createContext<ManifestContextType | null>(null)
@@ -139,6 +161,7 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
   const [manifest, setManifest] = useState<ManifestV1 | null>(null)
   const [etag, setEtag] = useState<string | null>(null)
   const [serverVersion, setServerVersion] = useState(0)
+  const [isServerUnreadable, setIsServerUnreadable] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const isSavingRef = useRef(false)
   /** Goes up with every change, so that a slower, older load is ignored */
@@ -150,6 +173,7 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
     setManifest(null)
     setEtag(null)
     setServerVersion(0)
+    setIsServerUnreadable(false)
     forgetSavedManifests()
   }, [forgetSavedManifests])
 
@@ -158,6 +182,7 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
     try {
       const data = await loadManifestData()
       if (revision !== revisionRef.current) return
+      setIsServerUnreadable(false)
       if (data) {
         setManifest(data.manifest)
         setEtag(data.etag)
@@ -169,6 +194,9 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
       }
     } catch (error) {
       console.error('Failed to load the manifest:', error)
+      if (revision === revisionRef.current && isUnreadable(error)) {
+        setIsServerUnreadable(true)
+      }
     } finally {
       setIsLoading(false)
     }
@@ -246,6 +274,28 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
     }
   }, [forgetManifest, loadManifest])
 
+  /** Store and show what was just saved on the server */
+  const keep = useCallback(async (result: SaveManifestResult) => {
+    try {
+      isSavingRef.current = true
+      await saveManifestData({
+        manifest: result.manifest,
+        etag: result.etag,
+        serverVersion: result.version
+      })
+    } catch (error) {
+      console.error('Failed to save manifest to local storage:', error)
+    } finally {
+      isSavingRef.current = false
+    }
+
+    revisionRef.current++
+    setManifest({ ...result.manifest })
+    setEtag(result.etag)
+    setServerVersion(result.version)
+    setIsServerUnreadable(false)
+  }, [])
+
   /**
    * Save an updated manifest to server and storage
    */
@@ -255,47 +305,57 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
         throw new Error('Cannot save: manifest not loaded')
       }
 
-      const result = await saveManifestMutation.mutateAsync({
-        manifest: updatedManifest,
-        etag,
-        serverVersion,
-        baseSnapshot: manifest
-      })
-
-      try {
-        isSavingRef.current = true
-        await saveManifestData({
-          manifest: result.manifest,
-          etag: result.etag,
-          serverVersion: result.version
+      const result = await saveManifestMutation
+        .mutateAsync({
+          manifest: updatedManifest,
+          etag,
+          serverVersion,
+          baseSnapshot: manifest
         })
-      } catch (error) {
-        console.error('Failed to save manifest to local storage:', error)
-      } finally {
-        isSavingRef.current = false
-      }
-
-      revisionRef.current++
-      setManifest({ ...result.manifest })
-      setEtag(result.etag)
-      setServerVersion(result.version)
-
+        .catch((error: unknown) => {
+          if (error instanceof UnreadableVaultError) setIsServerUnreadable(true)
+          throw error
+        })
+      await keep(result)
       return result
     },
-    [manifest, etag, serverVersion, saveManifestMutation]
+    [manifest, etag, serverVersion, saveManifestMutation, keep]
+  )
+
+  // Not a mutation of React Query, which would hold on to the decrypted vault
+  const restore = useCallback(
+    async (version: number | 'latest') => {
+      const local = manifest && { manifest, etag, serverVersion }
+      try {
+        const result = await restoreVersion(version, local, manifestApi)
+        await keep(result)
+        return result.manifest
+      } catch (error) {
+        if (error instanceof VaultChangedError) await loadManifest()
+        throw error
+      }
+    },
+    [manifest, etag, serverVersion, keep, loadManifest]
   )
 
   const reload = useCallback(async () => {
     await loadManifest()
   }, [loadManifest])
 
-  const setManifestFromLogin = useCallback((data: StoredManifestData) => {
-    revisionRef.current++
-    setManifest(data.manifest)
-    setEtag(data.etag)
-    setServerVersion(data.serverVersion)
-    setIsLoading(false)
-  }, [])
+  const setManifestFromLogin = useCallback(
+    (
+      data: StoredManifestData | null,
+      { isServerUnreadable } = { isServerUnreadable: false }
+    ) => {
+      revisionRef.current++
+      setManifest(data?.manifest ?? null)
+      setEtag(data?.etag ?? null)
+      setServerVersion(data?.serverVersion ?? 0)
+      setIsServerUnreadable(isServerUnreadable)
+      setIsLoading(false)
+    },
+    []
+  )
 
   const contextValue: ManifestContextType = {
     manifest,
@@ -304,6 +364,8 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
     save,
     reload,
     clear: forgetManifest,
+    isServerUnreadable,
+    restore,
     setManifestFromLogin
   }
 

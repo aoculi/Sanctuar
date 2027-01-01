@@ -18,6 +18,7 @@ const { db, sqlite } = createTestDatabase()
 mock.module('../../../src/database/db', () => ({ db }))
 
 const { app } = await import('../../../src/app')
+const { upsertManifest } = await import('../../../src/services/vault.service')
 const { clearRateLimits } =
   await import('../../../src/middleware/rate-limit.middleware')
 const vaultRepository =
@@ -108,11 +109,21 @@ async function createAccount(name: string) {
   const wrappedMk = randomWrappedMk()
   await request('POST', '/user/wmk', token, { wrapped_mk: wrappedMk })
   const { body: vault } = await request('GET', '/vault', token)
-  await request('PUT', '/vault/manifest', token, {
+  const { body: first } = await request('PUT', '/vault/manifest', token, {
     version: 1,
     nonce: btoa('n'.repeat(24)),
     ciphertext: btoa(`manifest of ${name}`)
   })
+  // Through the service: request() sends no If-Match. Fills the history
+  await upsertManifest(
+    registered.body.user_id,
+    {
+      version: 2,
+      nonce: btoa('n'.repeat(24)),
+      ciphertext: btoa(`second manifest of ${name}`)
+    },
+    first.etag
+  )
   const nonce = btoa('n'.repeat(24))
   const item = `bm_${name}`
   const tag = `tag_${name}`

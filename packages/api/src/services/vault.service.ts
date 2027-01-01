@@ -22,6 +22,14 @@ export interface ManifestOutput {
   updated_at: number
 }
 
+export interface HistoryEntryOutput {
+  version: number
+  etag: string
+  size: number
+  created_at: number
+  replaced_at: number
+}
+
 export interface UpsertManifestInput {
   version: number
   nonce: string
@@ -141,8 +149,9 @@ export const getManifest = async (userId: string): Promise<ManifestOutput> => {
  * Create or update manifest with optimistic concurrency control
  * - Validates version sequencing
  * - Validates ETag for updates (version > 1)
+ * - Refuses an encrypted manifest that was saved before
  * - Computes new ETag
- * - Updates vault metadata
+ * - Updates vault metadata, and keeps the replaced manifest in the history
  * @param userId - The user ID from the authenticated token
  * @param input - Manifest data
  * @param ifMatch - If-Match header value (ETag for concurrency control)
@@ -275,3 +284,53 @@ export const upsertManifest = async (
     throw new Error('Failed to save manifest')
   }
 }
+
+/**
+ * List the earlier versions of a user's manifest, newest first
+ * @param userId - The user ID from the authenticated token
+ */
+export const getHistory = async (
+  userId: string
+): Promise<HistoryEntryOutput[]> => {
+  const versions = await vaultRepository.listHistory(userId)
+  return versions.map((entry) => ({
+    version: entry.version,
+    etag: entry.etag,
+    size: entry.size,
+    created_at: entry.createdAt,
+    replaced_at: entry.replacedAt
+  }))
+}
+
+/**
+ * Get one earlier version, in the format of getManifest()
+ * @param userId - The user ID from the authenticated token
+ * @returns undefined if it is not in the history
+ */
+export const getHistoryVersion = async (
+  userId: string,
+  version: number
+): Promise<ManifestOutput | undefined> => {
+  const entry = await vaultRepository.getHistoryVersion(userId, version)
+  return (
+    entry && {
+      vault_id: entry.vaultId,
+      version: entry.version,
+      etag: entry.etag,
+      nonce: entry.nonce.toString('base64'),
+      ciphertext: entry.ciphertext.toString('base64'),
+      size: entry.size,
+      updated_at: entry.createdAt
+    }
+  )
+}
+
+/**
+ * Get the ETag that a version has or had on this server
+ * @returns null if there is no record of that version
+ */
+export const getVersionEtag = async (
+  userId: string,
+  version: number
+): Promise<string | null> =>
+  (await vaultRepository.getVersionEtag(userId, version)) ?? null

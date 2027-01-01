@@ -25,6 +25,7 @@ import PinUnlock from '@/components/Screens/PinUnlock'
 import Register from '@/components/Screens/Register'
 import {
   UnknownSessionNotice,
+  UnreadableVaultNotice,
   VaultSizeNotice
 } from '@/components/parts/Notices'
 import LoadingScreen from '@/components/ui/LoadingScreen'
@@ -72,6 +73,7 @@ function RootContent() {
       {route === '/bookmark' && (
         <>
           <UnknownSessionNotice where='popup' />
+          <UnreadableVaultNotice />
           <VaultSizeNotice />
         </>
       )}

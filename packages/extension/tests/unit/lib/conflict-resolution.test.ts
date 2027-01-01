@@ -303,7 +303,7 @@ describe('threeWayMerge: collection links', () => {
       collections: [collection('c')],
       items: [bookmark('a', { collectionId: 'c' })]
     }
-    // deleteCollection also clears collectionId and sets updated_at
+    // deleteCollection also clears collectionId. Earlier versions set updated_at
     const deleted = {
       collections: [],
       items: [bookmark('a', { updated_at: T0 + 1 })]
@@ -319,6 +319,36 @@ describe('threeWayMerge: collection links', () => {
       expect(merged.collections).toEqual([])
       expect(merged.items[0].title).toBe('x')
       expect(merged.items[0].collectionId).toBeUndefined()
+    }
+  })
+
+  // Earlier versions set updated_at on the bookmarks of a collection they delete
+  it.each([
+    ['', T0],
+    [', by an earlier version of the extension', T0 + 9]
+  ])('keeps a move out of a collection deleted elsewhere%s', (_, updated_at) => {
+    const base = {
+      collections: [collection('c'), collection('d')],
+      items: [bookmark('a', { collectionId: 'c' }), bookmark('b', { collectionId: 'c' })]
+    }
+    const deleted = {
+      collections: [collection('d')],
+      items: [bookmark('a', { updated_at }), bookmark('b', { updated_at })]
+    }
+    const moved = {
+      collections: base.collections,
+      items: [
+        bookmark('a', { collectionId: 'd', updated_at: T0 + 1 }),
+        bookmark('b', { collectionId: 'c' })
+      ]
+    }
+    for (const merged of [
+      merge(base, deleted, moved),
+      merge(base, moved, deleted)
+    ]) {
+      expect(ids(merged.collections)).toEqual(['d'])
+      expect(byId(merged.items, 'a')?.collectionId).toBe('d')
+      expect(byId(merged.items, 'b')?.collectionId).toBeUndefined()
     }
   })
 
