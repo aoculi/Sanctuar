@@ -1,7 +1,12 @@
 import type { LoginResponse } from '@/api/auth-api'
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import type { ApiError } from '@/lib/api'
-import type { PinStoreData } from '@/lib/storage'
+import { STORAGE_KEYS } from '@/lib/constants'
+import {
+  getStorageItem,
+  setStorageItem,
+  type PinStoreData
+} from '@/lib/storage'
 
 export type RefreshTokenResult = {
   token: string
@@ -86,6 +91,28 @@ export async function bootstrapAuthSession(
     }
     return { kind: 'ready', isAuthenticated: true, session }
   }
+}
+
+/**
+ * Store a refreshed token, unless the session changed during the request:
+ * a logout in another page must not be undone, nor a new login overwritten.
+ * @returns the session now in storage, or null after a logout
+ */
+export async function storeRefreshedToken(
+  refreshedFrom: string | null,
+  refreshed: RefreshTokenResult
+): Promise<AuthSession | null> {
+  const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+  if (!current?.token) return null
+  if (current.token !== refreshedFrom) return current
+
+  const updated: AuthSession = {
+    ...current,
+    token: refreshed.token,
+    expiresAt: refreshed.expires_at
+  }
+  await setStorageItem(STORAGE_KEYS.SESSION, updated)
+  return updated
 }
 
 export function loginResponseToSession(response: LoginResponse): AuthSession {

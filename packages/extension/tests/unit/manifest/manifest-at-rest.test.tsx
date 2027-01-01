@@ -26,6 +26,7 @@ import {
   saveManifestData,
   useManifest
 } from '@/components/hooks/providers/useManifestProvider'
+import { useQueryVault } from '@/components/hooks/queries/useQueryVault'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { decryptManifest } from '@/lib/manifest'
 import { lockVault } from '@/lib/vaultLock'
@@ -82,8 +83,29 @@ describe('saveManifestData', () => {
     expect(JSON.stringify(getChromeStorageSnapshot())).not.toContain(SECRET_URL)
   })
 
-  it('still saves when there is no room for the encrypted copy', async () => {
+  it('leaves no encrypted copy behind a logout that lands during the write', async () => {
     seedUnlocked()
+    const logoutOnWrite = (changes: Record<string, unknown>) => {
+      if (changes[STORAGE_KEYS.ENCRYPTED_MANIFEST]) {
+        chrome.storage.onChanged.removeListener(logoutOnWrite)
+        chrome.storage.local.remove([
+          STORAGE_KEYS.SESSION,
+          STORAGE_KEYS.KEYSTORE,
+          STORAGE_KEYS.MANIFEST
+        ])
+      }
+    }
+    chrome.storage.onChanged.addListener(logoutOnWrite)
+
+    await saveManifestData(makeManifestData())
+
+    expect(
+      getChromeStorageSnapshot()[STORAGE_KEYS.ENCRYPTED_MANIFEST]
+    ).toBeUndefined()
+  })
+
+  /** Reject writes while `isFull` holds, as Chrome does at 10 MB */
+  function mockQuota(isFull: (items: Record<string, unknown>) => boolean) {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const set = chrome.storage.local.set.bind(chrome.storage.local) as (
       items: Record<string, unknown>,
@@ -93,12 +115,29 @@ describe('saveManifestData', () => {
       items: Record<string, unknown>,
       callback: () => void
     ) => {
-      if (!(STORAGE_KEYS.ENCRYPTED_MANIFEST in items)) return set(items, callback)
+      if (!isFull(items)) return set(items, callback)
       const runtime = chrome.runtime as { lastError?: { message: string } }
       runtime.lastError = { message: 'QUOTA_BYTES quota exceeded' }
       callback()
       runtime.lastError = undefined
     }) as never)
+  }
+
+  it('gives up the old encrypted copy when the manifest no longer fits', async () => {
+    seedUnlocked()
+    seedChromeStorage({ [STORAGE_KEYS.ENCRYPTED_MANIFEST]: { version: 2 } })
+    mockQuota(
+      () => STORAGE_KEYS.ENCRYPTED_MANIFEST in getChromeStorageSnapshot()
+    )
+
+    await saveManifestData(makeManifestData())
+
+    expect(getChromeStorageSnapshot()[STORAGE_KEYS.MANIFEST]).toBeDefined()
+  })
+
+  it('still saves when there is no room for the encrypted copy', async () => {
+    seedUnlocked()
+    mockQuota((items) => STORAGE_KEYS.ENCRYPTED_MANIFEST in items)
 
     await saveManifestData(makeManifestData())
 
@@ -147,6 +186,47 @@ describe('open page when the vault locks', () => {
 
     expect(result.current.manifest).toBeNull()
     expect(cachedSaves()).not.toContain(SECRET_URL)
+  })
+
+  it('forgets the manifest when only the key is removed', async () => {
+    const { result } = await renderUnlocked()
+
+    await act(async () => {
+      await chrome.storage.local.remove(STORAGE_KEYS.KEYSTORE)
+    })
+
+    expect(result.current.manifest).toBeNull()
+  })
+
+  it('forgets the save the hook itself still points to', async () => {
+    seedUnlocked()
+    vi.mocked(putVaultManifest).mockResolvedValue(saved)
+    const queryClient = new QueryClient()
+    const { result } = renderHook(() => useQueryVault(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      )
+    })
+    const { manifest, etag, serverVersion } = makeManifestData()
+    await act(async () => {
+      await result.current.saveManifest.mutateAsync({
+        manifest,
+        etag,
+        serverVersion
+      })
+    })
+    await waitFor(() =>
+      expect(result.current.saveManifest.variables).toBeDefined()
+    )
+
+    act(() => result.current.forgetSavedManifests())
+
+    await waitFor(() =>
+      expect(result.current.saveManifest.variables).toBeUndefined()
+    )
+    expect(result.current.saveManifest.data).toBeUndefined()
   })
 
   it('forgets a save that completes after the lock', async () => {

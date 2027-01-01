@@ -12,7 +12,8 @@ import { fetchRefreshToken } from '@/api/auth-api'
 import { MIN_REFRESH_INTERVAL, STORAGE_KEYS } from '@/lib/constants'
 import {
   bootstrapAuthSession,
-  loginResponseToSession
+  loginResponseToSession,
+  storeRefreshedToken
 } from '@/lib/sessionBootstrap'
 import {
   getPinStore,
@@ -108,23 +109,31 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
       })
 
       if (result.kind === 'none') {
-        setSessionState(result.session)
-        setIsAuthenticated(false)
-        if (!storedSession?.token) {
+        // Another page may have logged in while the server was answering
+        const current = await getStorageItem<AuthSession>(
+          STORAGE_KEYS.SESSION
+        ).catch(() => null)
+        if (current?.token && current.token !== storedSession?.token) {
+          setSessionState(current)
+          setIsAuthenticated(true)
           setIsLoading(false)
           return
         }
+        setSessionState(result.session)
+        setIsAuthenticated(false)
         // Signed out: the key and the manifest must not outlive the session
         await clearVaultStorage().catch(() => {})
         setIsLoading(false)
         return
       }
 
-      setSessionState(result.session)
-      setIsAuthenticated(true)
+      let session: AuthSession | null = result.session
       if (result.persistSession) {
         try {
-          await setStorageItem(STORAGE_KEYS.SESSION, result.persistSession)
+          session = await storeRefreshedToken(storedSession?.token ?? null, {
+            token: result.persistSession.token!,
+            expires_at: result.persistSession.expiresAt!
+          })
         } catch (storageError) {
           console.warn(
             'Failed to save refreshed session to storage:',
@@ -132,6 +141,9 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
           )
         }
       }
+      // null: logged out in another page during the refresh
+      setSessionState(session ?? defaultSession)
+      setIsAuthenticated(session !== null)
       setIsLoading(false)
     }
 

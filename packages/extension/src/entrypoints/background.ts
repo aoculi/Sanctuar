@@ -8,7 +8,8 @@ import {
   isSavedUrlsMessage,
   type SavedUrlsMessage
 } from '@/lib/savedBadge'
-import { getSettings, getStorageItem, setStorageItem } from '@/lib/storage'
+import { storeRefreshedToken } from '@/lib/sessionBootstrap'
+import { getSettings, getStorageItem } from '@/lib/storage'
 
 declare const browser: typeof chrome | undefined
 
@@ -234,12 +235,7 @@ async function proactiveTokenRefresh(): Promise<void> {
       console.log('[Background] Proactively refreshing token...')
       try {
         const refreshResponse = await fetchRefreshToken()
-        const updatedSession: AuthSession = {
-          ...session,
-          token: refreshResponse.token,
-          expiresAt: refreshResponse.expires_at
-        }
-        await setStorageItem(STORAGE_KEYS.SESSION, updatedSession)
+        await storeRefreshedToken(session.token, refreshResponse)
         console.log('[Background] Token refreshed successfully')
       } catch (error) {
         // Silent fail - will retry on next interval or when popup opens

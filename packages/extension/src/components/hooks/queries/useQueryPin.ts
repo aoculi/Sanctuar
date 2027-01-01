@@ -21,7 +21,8 @@ import { type ApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { getLockState } from '@/lib/lockState'
 import { decryptManifest } from '@/lib/manifest'
-import { getStorageItem, setStorageItem, type LockState } from '@/lib/storage'
+import { storeRefreshedToken } from '@/lib/sessionBootstrap'
+import { getStorageItem, type LockState } from '@/lib/storage'
 import { unlockWithPin } from '@/lib/unlock'
 import { lockVault } from '@/lib/vaultLock'
 
@@ -70,12 +71,7 @@ export const useQueryPin = () => {
         if (timeUntilExpiry <= 60000) {
           try {
             const refreshResponse = await fetchRefreshToken()
-            const updatedSession: AuthSession = {
-              ...currentSession,
-              token: refreshResponse.token,
-              expiresAt: refreshResponse.expires_at
-            }
-            await setStorageItem(STORAGE_KEYS.SESSION, updatedSession)
+            await storeRefreshedToken(currentSession.token, refreshResponse)
           } catch (error) {
             const apiError = error as ApiError
             if (apiError?.status === 401) {

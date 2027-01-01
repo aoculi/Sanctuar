@@ -66,7 +66,11 @@ export async function saveManifestData(
     ...(await encryptManifest(data.manifest, data.serverVersion)),
     etag: data.etag
   }
-  await setStorageItem(STORAGE_KEYS.MANIFEST, data)
+  await setStorageItem(STORAGE_KEYS.MANIFEST, data).catch(async () => {
+    // Storage full: the previous encrypted copy is the part we can do without
+    await clearStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST)
+    await setStorageItem(STORAGE_KEYS.MANIFEST, data)
+  })
 
   // The vault may have been locked while we were encrypting or writing
   if (!(await getStorageItem(STORAGE_KEYS.KEYSTORE))) {
@@ -81,6 +85,11 @@ export async function saveManifestData(
     // unlock needs this copy, so drop the outdated one and carry on.
     console.warn('Failed to store the encrypted manifest:', error)
     await clearStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST).catch(() => {})
+  }
+
+  // Logged out meanwhile: unlike a lock, a logout keeps no copy at all
+  if (!(await getStorageItem(STORAGE_KEYS.SESSION))) {
+    await clearStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST)
   }
 }
 

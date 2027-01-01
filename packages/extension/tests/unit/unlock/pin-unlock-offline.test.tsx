@@ -85,6 +85,23 @@ describe('PIN unlock while offline', () => {
     expect(getChromeStorageSnapshot()[STORAGE_KEYS.MANIFEST]).toEqual(data)
   })
 
+  it('does not use the copy on disk when the server answers with an error', async () => {
+    seedChromeStorage(unlockedVaultStorage(makeSession(), makeRealKeystore()))
+    await saveManifestData(makeManifestData())
+    await lockVault()
+    vi.mocked(fetchVaultManifest).mockRejectedValue({ status: 403 })
+
+    const { result } = renderPin()
+    await act(async () => {
+      await result.current.unlockWithPin.mutateAsync('123456').catch(() => {})
+    })
+
+    expect(setManifestFromLogin).not.toHaveBeenCalled()
+    expect(
+      getChromeStorageSnapshot()[STORAGE_KEYS.KEYSTORE]
+    ).toBeUndefined()
+  })
+
   it('locks again when there is no encrypted manifest to fall back on', async () => {
     seedChromeStorage({
       [STORAGE_KEYS.SESSION]: makeSession(),

@@ -148,5 +148,64 @@ describe('AuthSessionProvider', () => {
       expect(screen.getByTestId('authenticated')).toHaveTextContent('false')
       expect(getChromeStorageSnapshot()).toEqual({})
     })
+
+    it('removes a key and manifest left without a session', async () => {
+      seedUnlocked()
+      await chrome.storage.local.remove(STORAGE_KEYS.SESSION)
+
+      await renderLoaded()
+
+      expect(Object.keys(getChromeStorageSnapshot())).toEqual([pinKey])
+    })
+  })
+
+  describe('when the session changes during the refresh', () => {
+    async function renderWithPendingRefresh() {
+      const session = makeSession({ expiresAt: Date.now() - 1000 })
+      seedChromeStorage({ [STORAGE_KEYS.SESSION]: session })
+      let answer!: { resolve: (v: never) => void; reject: (e: unknown) => void }
+      vi.mocked(fetchRefreshToken).mockReturnValue(
+        new Promise((resolve, reject) => (answer = { resolve, reject }))
+      )
+      render(
+        <AuthSessionProvider>
+          <Probe />
+        </AuthSessionProvider>
+      )
+      await waitFor(() => expect(fetchRefreshToken).toHaveBeenCalled())
+      return answer
+    }
+
+    it('does not undo a logout', async () => {
+      const answer = await renderWithPendingRefresh()
+      await act(async () => {
+        await chrome.storage.local.remove(STORAGE_KEYS.SESSION)
+        answer.resolve({ token: 'refreshed', expires_at: 1 } as never)
+      })
+
+      await waitFor(() => {
+        expect(screen.getByTestId('loading')).toHaveTextContent('false')
+      })
+      expect(screen.getByTestId('authenticated')).toHaveTextContent('false')
+      expect(getChromeStorageSnapshot()).toEqual({})
+    })
+
+    it('does not wipe a new login when the old session is rejected', async () => {
+      const answer = await renderWithPendingRefresh()
+      const newLogin = {
+        [STORAGE_KEYS.SESSION]: makeSession({ token: 'new-login' }),
+        [STORAGE_KEYS.KEYSTORE]: makeKeystore()
+      }
+      await act(async () => {
+        await chrome.storage.local.set(newLogin)
+        answer.reject({ status: 401 })
+      })
+
+      await waitFor(() => {
+        expect(screen.getByTestId('loading')).toHaveTextContent('false')
+      })
+      expect(screen.getByTestId('authenticated')).toHaveTextContent('true')
+      expect(getChromeStorageSnapshot()).toEqual(newLogin)
+    })
   })
 })
