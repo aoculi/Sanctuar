@@ -197,6 +197,39 @@ export function useBookmarks() {
     [manifest, save]
   )
 
+  /**
+   * Add a tag to several bookmarks, or remove it from them, in a single save.
+   * Bookmarks that are already right are left untouched.
+   */
+  const setTagOnBookmarks = useCallback(
+    async (ids: string[], tagId: string, tagged: boolean) => {
+      if (!manifest) return
+
+      const idSet = new Set(ids)
+      const needsChange = (item: Bookmark) =>
+        idSet.has(item.id) && item.tags.includes(tagId) !== tagged
+      const items = manifest.items || []
+      if (!items.some(needsChange)) return
+
+      const now = Date.now()
+      await save({
+        ...manifest,
+        items: items.map((item: Bookmark) =>
+          needsChange(item)
+            ? {
+                ...item,
+                tags: tagged
+                  ? [...item.tags, tagId]
+                  : item.tags.filter((id) => id !== tagId),
+                updated_at: now
+              }
+            : item
+        )
+      })
+    },
+    [manifest, save]
+  )
+
   const getBookmark = useCallback(
     (id: string): Bookmark | undefined => {
       return manifest?.items?.find((item: Bookmark) => item.id === id)
@@ -227,6 +260,7 @@ export function useBookmarks() {
     addBookmarks,
     updateBookmark,
     updateBookmarks,
+    setTagOnBookmarks,
     deleteBookmark,
     deleteBookmarks,
     restoreBookmark,

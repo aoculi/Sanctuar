@@ -31,7 +31,7 @@ export default function TagManageModal({
   bookmarkIds
 }: TagManageModalProps) {
   const { tags, createTag, deleteTag, togglePinTag } = useTags()
-  const { updateBookmark, updateBookmarks, bookmarks } = useBookmarks()
+  const { updateBookmark, setTagOnBookmarks, bookmarks } = useBookmarks()
   const toast = useToast()
   const confirm = useConfirm()
   const latest = useLatest({ deleteTag })
@@ -71,14 +71,8 @@ export default function TagManageModal({
 
   const handleTagClick = async (tag: Tag) => {
     if (isBulkMode) {
-      const isSelected = isTagSelected(tag.id)
       try {
-        for (const b of bulkBookmarks) {
-          const newTags = isSelected
-            ? b.tags.filter((id: string) => id !== tag.id)
-            : [...b.tags, tag.id]
-          await updateBookmark(b.id, { tags: newTags })
-        }
+        await setTagOnBookmarks(bookmarkIds, tag.id, !isTagSelected(tag.id))
       } catch (error) {
         toast.error(`Failed to update tags: ${(error as Error).message}`)
       }
@@ -138,13 +132,9 @@ export default function TagManageModal({
     )
 
     if (existing) {
-      if (isBulkMode && bulkBookmarks.length > 0) {
+      if (isBulkMode) {
         try {
-          for (const b of bulkBookmarks) {
-            if (!b.tags.includes(existing.id)) {
-              await updateBookmark(b.id, { tags: [...b.tags, existing.id] })
-            }
-          }
+          await setTagOnBookmarks(bookmarkIds, existing.id, true)
         } catch (error) {
           toast.error(`Failed to add tag: ${(error as Error).message}`)
         }
@@ -164,9 +154,7 @@ export default function TagManageModal({
     try {
       const newTag = await createTag({ name })
       if (isBulkMode && newTag) {
-        for (const b of bulkBookmarks) {
-          await updateBookmark(b.id, { tags: [...b.tags, newTag.id] })
-        }
+        await setTagOnBookmarks(bookmarkIds, newTag.id, true)
       } else if (currentBookmark && newTag) {
         await updateBookmark(currentBookmark.id, {
           tags: [...currentBookmark.tags, newTag.id]

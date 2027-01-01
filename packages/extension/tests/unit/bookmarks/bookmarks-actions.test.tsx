@@ -268,6 +268,96 @@ describe('library actions', () => {
   })
 })
 
+describe('tagging the selection', () => {
+  const tagsOf = (id: string) =>
+    getManifest().items.find((item) => item.id === id)?.tags
+
+  beforeEach(() => {
+    startFrom(
+      manifest({
+        tags: [tag('work'), tag('later'), tag('news')],
+        items: [
+          bookmark('one', { title: 'One', tags: ['later'] }),
+          bookmark('two', { title: 'Two', tags: ['work', 'news'] }),
+          bookmark('three', { title: 'Three' })
+        ]
+      })
+    )
+  })
+
+  const openTags = async (user: ReturnType<typeof userEvent.setup>) => {
+    render(<View />)
+    await user.click(screen.getByRole('checkbox', { name: 'Select One' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Select Two' }))
+    await user.click(button('Add Tags'))
+    return within(
+      screen.getByRole('dialog', { name: 'Add Tags to 2 Bookmarks' })
+    )
+  }
+
+  it('adds a tag, then removes it, with one save each', async () => {
+    const user = userEvent.setup()
+    const dialog = await openTags(user)
+    const work = () => dialog.getByRole('button', { name: 'work' })
+    expect(work()).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(work())
+    await waitFor(() => expect(work()).toHaveAttribute('aria-pressed', 'true'))
+    expect(save).toHaveBeenCalledOnce()
+    expect(tagsOf('one')).toEqual(['later', 'work'])
+    // Already had it: not added twice, and not marked as edited
+    expect(getManifest().items[1]).toEqual(
+      bookmark('two', { title: 'Two', tags: ['work', 'news'] })
+    )
+    expect(tagsOf('three')).toEqual([])
+
+    await user.click(work())
+    await waitFor(() => expect(work()).toHaveAttribute('aria-pressed', 'false'))
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(tagsOf('one')).toEqual(['later'])
+    expect(tagsOf('two')).toEqual(['news'])
+  })
+
+  it('adds an existing tag typed in the search, in one save', async () => {
+    const user = userEvent.setup()
+    const dialog = await openTags(user)
+    const search = dialog.getByLabelText('Search or create tag')
+    await user.type(search, 'Later{Enter}')
+    await waitFor(() => expect(tagsOf('two')).toEqual(['work', 'news', 'later']))
+    expect(save).toHaveBeenCalledOnce()
+
+    // Nothing left to change
+    await user.type(search, 'Later{Enter}')
+    expect(save).toHaveBeenCalledOnce()
+  })
+
+  it('creates a tag and adds it to all of them, in two saves', async () => {
+    const user = userEvent.setup()
+    const dialog = await openTags(user)
+    await user.type(
+      dialog.getByLabelText('Search or create tag'),
+      'fresh{Enter}'
+    )
+    await waitFor(() => expect(tagsOf('two')).toHaveLength(3))
+    expect(save).toHaveBeenCalledTimes(2)
+    const fresh = getManifest().tags!.find((t) => t.name === 'fresh')!
+    expect(tagsOf('one')).toEqual(['later', fresh.id])
+    expect(tagsOf('two')).toEqual(['work', 'news', fresh.id])
+  })
+
+  it('shows one error when the save fails, and changes nothing', async () => {
+    const user = userEvent.setup()
+    const dialog = await openTags(user)
+    save.mockRejectedValueOnce(new Error('Server unreachable'))
+    await user.click(dialog.getByRole('button', { name: 'work' }))
+    expect(
+      await screen.findAllByText('Failed to update tags: Server unreachable')
+    ).toHaveLength(1)
+    expect(save).toHaveBeenCalledOnce()
+    expect(tagsOf('one')).toEqual(['later'])
+  })
+})
+
 describe('editing a bookmark', () => {
   const hideBox = () => screen.getByRole('checkbox', { name: 'Hide from list' })
 
