@@ -3,6 +3,7 @@ import type { Context, Next } from 'hono'
 import { every } from 'hono/combine'
 import { config } from '../config'
 import { getClientKey } from '../libs/client-ip'
+import { requireAuth } from './auth.middleware'
 import { limitBody } from './body-limit.middleware'
 
 /**
@@ -18,11 +19,15 @@ interface RateLimitEntry {
  * - ipLimits: Track attempts per IP address
  * - loginLimits: Track attempts per login identifier
  * - refreshLimits: Track refresh attempts per user ID
+ * - preloginLimits: Track salt lookups per IP address
+ * - credentialLimits: Track login upgrades and password changes per user ID
  */
 const rateLimitStore = {
   ipLimits: new Map<string, RateLimitEntry>(),
   loginLimits: new Map<string, RateLimitEntry>(),
-  refreshLimits: new Map<string, RateLimitEntry>()
+  refreshLimits: new Map<string, RateLimitEntry>(),
+  preloginLimits: new Map<string, RateLimitEntry>(),
+  credentialLimits: new Map<string, RateLimitEntry>()
 }
 
 /**
@@ -32,24 +37,9 @@ const rateLimitStore = {
 function cleanupExpiredEntries() {
   const now = Date.now()
 
-  // Clean IP limits
-  for (const [key, entry] of rateLimitStore.ipLimits.entries()) {
-    if (now >= entry.resetAt) {
-      rateLimitStore.ipLimits.delete(key)
-    }
-  }
-
-  // Clean login limits
-  for (const [key, entry] of rateLimitStore.loginLimits.entries()) {
-    if (now >= entry.resetAt) {
-      rateLimitStore.loginLimits.delete(key)
-    }
-  }
-
-  // Clean refresh limits
-  for (const [key, entry] of rateLimitStore.refreshLimits.entries()) {
-    if (now >= entry.resetAt) {
-      rateLimitStore.refreshLimits.delete(key)
+  for (const limits of Object.values(rateLimitStore)) {
+    for (const [key, entry] of limits.entries()) {
+      if (now >= entry.resetAt) limits.delete(key)
     }
   }
 }
@@ -57,15 +47,17 @@ function cleanupExpiredEntries() {
 /**
  * Check and update rate limit for a given key
  * @param store - Map to check/update
- * @param key - Identifier (IP or login)
+ * @param key - Identifier (IP, login or user ID)
+ * @param limits - Attempts allowed per window
  * @returns Object with isLimited flag and secondsUntilReset
  */
 function checkRateLimit(
   store: Map<string, RateLimitEntry>,
-  key: string
+  key: string,
+  limits: { maxAttempts: number; windowMs: number } = config.rateLimit.auth
 ): { isLimited: boolean; secondsUntilReset: number } {
   const now = Date.now()
-  const { maxAttempts, windowMs } = config.rateLimit.auth
+  const { maxAttempts, windowMs } = limits
 
   const entry = store.get(key)
 
@@ -176,12 +168,58 @@ export const rateLimitAuth = every(
 )
 
 /**
+ * Protection for the salt lookup before a login: limit per IP, then body size
+ */
+export const rateLimitPrelogin = every(async (c: Context, next: Next) => {
+  cleanupExpiredEntries()
+  const limits = config.rateLimit.prelogin
+  const limit = checkRateLimit(
+    rateLimitStore.preloginLimits,
+    getClientKey(c),
+    limits
+  )
+  if (limit.isLimited) return tooManyRequests(c, limits.maxAttempts, limit)
+  await next()
+}, limitBody(config.bodyLimit.auth))
+
+/**
+ * Protection for the endpoints that check a password or login key within a
+ * session, in this order: body size, session, limit per user, so that a stolen
+ * session cannot be used to guess them. The body limit must come first: it
+ * replaces the raw request, which requireAuth stores the user ID on.
+ */
+export const requireAuthForCredentials = every(
+  limitBody(config.bodyLimit.auth),
+  requireAuth,
+  async (c: Context, next: Next) => {
+    cleanupExpiredEntries()
+    const userId = (c.req.raw as any).userId as string
+    const limit = checkRateLimit(rateLimitStore.credentialLimits, userId)
+    if (limit.isLimited) {
+      return tooManyRequests(c, config.rateLimit.auth.maxAttempts, limit)
+    }
+    await next()
+  }
+)
+
+function tooManyRequests(
+  c: Context,
+  maxAttempts: number,
+  { secondsUntilReset }: { secondsUntilReset: number }
+) {
+  return c.json({ error: 'Too many requests. Please try again later.' }, 429, {
+    'Retry-After': secondsUntilReset.toString(),
+    'X-RateLimit-Limit': maxAttempts.toString(),
+    'X-RateLimit-Remaining': '0',
+    'X-RateLimit-Reset': secondsUntilReset.toString()
+  })
+}
+
+/**
  * Clear all rate limit data (useful for testing)
  */
 export function clearRateLimits() {
-  rateLimitStore.ipLimits.clear()
-  rateLimitStore.loginLimits.clear()
-  rateLimitStore.refreshLimits.clear()
+  for (const limits of Object.values(rateLimitStore)) limits.clear()
 }
 
 /**

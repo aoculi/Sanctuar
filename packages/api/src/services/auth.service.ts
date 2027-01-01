@@ -1,5 +1,6 @@
 // Authentication service - handles user registration and login
 import { nanoid } from 'nanoid'
+import type { UserRow } from '../database/schema'
 import { formatKdfParams, formatWrappedMk } from '../libs/auth-helpers'
 import {
   generateKdfParams,
@@ -10,7 +11,9 @@ import {
 } from '../libs/crypto'
 import {
   createConflictError,
+  createForbiddenError,
   createUnauthorizedError,
+  ERROR_MESSAGES,
   logError
 } from '../libs/errors'
 import {
@@ -18,16 +21,28 @@ import {
   getAccessTokenExpirationTimestamp,
   getSessionExpirationTimestamp
 } from '../libs/jwt'
+import {
+  AUTH_SCHEME,
+  fakeKdfSalt,
+  hashLoginKey,
+  verifyLoginKey
+} from '../libs/login-key'
+import * as serverSecretRepository from '../repositories/server-secret.repository'
 import * as sessionRepository from '../repositories/session.repository'
 import * as userRepository from '../repositories/user.repository'
 
-export interface RegisterUserInput {
-  login: string
-  password: string
-}
+/** Proof that the user knows their password, depending on the auth scheme */
+export type Credentials = { password: string } | { loginKey: string }
+
+export type RegisterUserInput = { login: string } & (
+  | { password: string }
+  // The extension makes the salts, because it needs kdf_salt for the login key
+  | { loginKey: string; kdfSalt: Buffer; hkdfSalt: Buffer }
+)
 
 export interface RegisterUserOutput {
   user_id: string
+  auth_scheme: number
   kdf: {
     algo: string
     salt: string
@@ -38,13 +53,24 @@ export interface RegisterUserOutput {
   }
 }
 
-export interface LoginUserInput {
-  login: string
-  password: string
+export interface PreloginOutput {
+  auth_scheme: number
+  salt: string | null
+}
+
+export type LoginUserInput = { login: string } & Credentials
+
+export interface ChangePasswordInput {
+  userId: string
+  loginKey: string
+  newLoginKey: string
+  newKdfSalt: Buffer
+  wrappedMk: Buffer
 }
 
 export interface LoginUserOutput {
   user_id: string
+  auth_scheme: number
   token: string
   expires_at: number
   created_at: number
@@ -65,17 +91,40 @@ export interface RefreshSessionOutput {
 }
 
 /**
+ * Tell the extension how to log in to an account, before it sends anything
+ * that depends on the password
+ * - Accounts with a login key: the salt needed to derive it
+ * - Accounts that still use a password: no salt, it comes with the login
+ * - Unknown logins: the same answer as for an account with a login key
+ */
+export const prelogin = async (login: string): Promise<PreloginOutput> => {
+  const user = await userRepository.findUserByLogin(login)
+  const secret =
+    await serverSecretRepository.getOrCreateServerSecret('prelogin_salt')
+  const fakeSalt = fakeKdfSalt(secret, login)
+
+  if (user?.authScheme === AUTH_SCHEME.PASSWORD) {
+    return { auth_scheme: AUTH_SCHEME.PASSWORD, salt: null }
+  }
+  return {
+    auth_scheme: AUTH_SCHEME.LOGIN_KEY,
+    salt: (user?.kdfSalt ?? fakeSalt).toString('base64')
+  }
+}
+
+/**
  * Register a new user
  * - Checks login availability
- * - Hashes password with Argon2id (AUTH parameters)
- * - Generates KDF parameters for client-side UEK derivation
+ * - Hashes the password with Argon2id (AUTH parameters), or the login key
+ * - Generates KDF parameters for client-side UEK derivation, with the salts of
+ *   the extension if it sent a login key
  * - Stores user credentials securely
  * @throws Error if login already exists or registration fails
  */
 export const registerUser = async (
   input: RegisterUserInput
 ): Promise<RegisterUserOutput> => {
-  const { login, password } = input
+  const { login } = input
 
   console.log('registerUser')
   // Check if login already exists
@@ -87,11 +136,17 @@ export const registerUser = async (
   // Generate user ID
   const userId = `u_${nanoid(21)}`
 
-  // Hash password with Argon2id (AUTH parameters) - generates its own salt
-  const authHash = await hashPassword(password)
+  // Argon2id generates its own salt
+  const usesLoginKey = 'loginKey' in input
+  const authScheme = usesLoginKey ? AUTH_SCHEME.LOGIN_KEY : AUTH_SCHEME.PASSWORD
+  const authHash = usesLoginKey
+    ? hashLoginKey(input.loginKey)
+    : await hashPassword(input.password)
 
   // Generate KDF parameters for client-side UEK derivation
-  const kdfParams = generateKdfParams()
+  const kdfParams = generateKdfParams(
+    usesLoginKey ? { salt: input.kdfSalt, hkdfSalt: input.hkdfSalt } : undefined
+  )
 
   // Get current timestamp
   const now = Date.now()
@@ -101,6 +156,7 @@ export const registerUser = async (
     await userRepository.createUser({
       userId,
       login,
+      authScheme,
       authHash,
       kdfAlgo: kdfParams.algo,
       kdfSalt: kdfParams.saltBuffer,
@@ -117,6 +173,7 @@ export const registerUser = async (
     // Return only what client needs for UEK derivation
     return {
       user_id: userId,
+      auth_scheme: authScheme,
       kdf: {
         algo: kdfParams.algo,
         salt: kdfParams.salt,
@@ -127,87 +184,218 @@ export const registerUser = async (
       }
     }
   } catch (error) {
+    // Another request registered the same login since the check above
+    if (await userRepository.loginExists(login)) throw createConflictError()
+
     logError('User registration failed', error)
     throw new Error('Failed to register user')
   }
 }
 
 /**
- * Login user and create session
- * - Verifies password against stored hash
- * - Creates session and generates JWT token
- * - Returns user info, token, and KDF parameters
- * @throws Error if credentials are invalid
+ * Check the credentials of an existing user
+ * @returns The auth_hash they match, or null if they are wrong
+ * @throws ConflictError if a password is sent for an account with a login key
  */
-export const loginUser = async (
-  input: LoginUserInput
-): Promise<LoginUserOutput> => {
-  const { login, password } = input
-
-  // Lookup user by login
-  const user = await userRepository.findUserByLogin(login)
-  if (!user) {
-    await verifyAgainstNoUser(password)
-    throw createUnauthorizedError()
+async function checkCredentials(
+  user: UserRow,
+  credentials: Credentials
+): Promise<string | null> {
+  if ('loginKey' in credentials) {
+    return user.authScheme === AUTH_SCHEME.LOGIN_KEY &&
+      verifyLoginKey(user.authHash, credentials.loginKey)
+      ? user.authHash
+      : null
   }
 
-  // Verify password (constant-time compare via Argon2id)
-  const isValid = await verifyPassword(user.authHash, password)
-  if (!isValid) {
-    console.log(`Login failed for user: ${user.userId}`)
-    throw createUnauthorizedError()
+  // There is no password hash to check against. Anyone can get this answer, but
+  // it only says what registering with the same login says too.
+  if (user.authScheme !== AUTH_SCHEME.PASSWORD) {
+    throw createConflictError(ERROR_MESSAGES.LOGIN_KEY_REQUIRED)
   }
+
+  const { password } = credentials
+  // Constant-time compare via Argon2id
+  if (!(await verifyPassword(user.authHash, password))) return null
 
   // Move hashes made with older cost parameters to the current ones
   if (needsRehash(user.authHash)) {
     try {
-      await userRepository.replaceUserAuthHash(
+      const newHash = await hashPassword(password)
+      const replaced = await userRepository.replaceUserAuthHash(
         user.userId,
         user.authHash,
-        await hashPassword(password)
+        newHash
       )
+      if (replaced) return newHash
     } catch (error) {
       // The old hash still works, so this can wait for the next login
       logError('Password rehash failed', error)
     }
   }
+  return user.authHash
+}
 
-  // Generate session ID and JWT ID
-  const sessionId = `s_${nanoid(21)}`
+/** Make a session and its access token, without storing the session */
+async function prepareSession(userId: string) {
   const jwtId = `jti_${nanoid(21)}`
-
-  const sessionExpiresAt = getSessionExpirationTimestamp()
-  const accessTokenExpiresAt = getAccessTokenExpirationTimestamp()
-
-  // Generate JWT token (short-lived access token)
-  const token = await generateToken(user.userId, jwtId)
-
-  // Create session record
-  const createdAt = Date.now()
-  try {
-    await sessionRepository.createSession({
-      sessionId,
-      userId: user.userId,
-      jwtId,
-      expiresAt: sessionExpiresAt,
-      createdAt
-    })
-
-    console.log(`User logged in successfully: ${user.userId}`)
-
-    // Return session info and KDF parameters
-    return {
-      user_id: user.userId,
-      token,
-      expires_at: accessTokenExpiresAt,
-      created_at: createdAt,
-      kdf: formatKdfParams(user),
-      wrapped_mk: formatWrappedMk(user)
-    }
-  } catch (error) {
-    logError('Session creation failed', error)
-    throw new Error('Failed to create session')
+  const expiresAt = getAccessTokenExpirationTimestamp()
+  const token = await generateToken(userId, jwtId)
+  const session = {
+    sessionId: `s_${nanoid(21)}`,
+    userId,
+    jwtId,
+    expiresAt: getSessionExpirationTimestamp(),
+    createdAt: Date.now()
   }
+  return { session, token, expiresAt }
+}
+
+function formatLogin(
+  user: UserRow,
+  { session, token, expiresAt }: Awaited<ReturnType<typeof prepareSession>>
+): LoginUserOutput {
+  return {
+    user_id: user.userId,
+    auth_scheme: user.authScheme,
+    token,
+    expires_at: expiresAt,
+    created_at: session.createdAt,
+    kdf: formatKdfParams(user),
+    wrapped_mk: formatWrappedMk(user)
+  }
+}
+
+/**
+ * Login user and create session
+ * - Verifies the password or login key against the stored hash
+ * - Creates session and generates JWT token
+ * - Returns user info, token, and KDF parameters
+ * @throws UnauthorizedError if credentials are invalid
+ * @throws ConflictError if a password is sent for an account with a login key
+ */
+export const loginUser = async (
+  input: LoginUserInput
+): Promise<LoginUserOutput> => {
+  // The stored hash can change while the password is being checked, for example
+  // because another login moved it to new cost parameters. Check again then.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const user = await userRepository.findUserByLogin(input.login)
+    if (!user) {
+      if ('password' in input) await verifyAgainstNoUser(input.password)
+      throw createUnauthorizedError()
+    }
+
+    const authHash = await checkCredentials(user, input)
+    if (!authHash) {
+      console.log(`Login failed for user: ${user.userId}`)
+      throw createUnauthorizedError()
+    }
+
+    const prepared = await prepareSession(user.userId)
+    if (sessionRepository.createSession(prepared.session, authHash)) {
+      console.log(`User logged in successfully: ${user.userId}`)
+      return formatLogin(user, prepared)
+    }
+  }
+  throw createConflictError(ERROR_MESSAGES.CREDENTIALS_CHANGED)
+}
+
+/**
+ * Switch an account from password to login key
+ *
+ * This is the last time the password is sent. The salt, the wrapped master key
+ * and the sessions stay the same. The extension must first check that the key
+ * it derived opens the wrapped master key: with a login key made from a wrong
+ * salt, nobody could log in to the account again.
+ *
+ * Sending the same login key again succeeds, for retries after a lost answer
+ * and for a second device that upgrades at the same time.
+ * @throws ForbiddenError if the password is wrong
+ * @throws ConflictError if the account has another login key, or no wrapped
+ *   master key to check the derived key with
+ */
+export const upgradeToLoginKey = async (
+  userId: string,
+  password: string,
+  loginKey: string
+): Promise<void> => {
+  // As in loginUser: the hash can change while the password is being checked
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const user = await userRepository.findUserById(userId)
+    if (!user) throw createForbiddenError()
+
+    if (user.authScheme === AUTH_SCHEME.LOGIN_KEY) {
+      if (verifyLoginKey(user.authHash, loginKey)) return
+      throw createConflictError(ERROR_MESSAGES.ALREADY_UPGRADED)
+    }
+    if (!user.wmkCiphertext) {
+      throw createConflictError(ERROR_MESSAGES.VAULT_NOT_INITIALIZED)
+    }
+    if (!(await verifyPassword(user.authHash, password))) {
+      throw createForbiddenError()
+    }
+
+    const upgraded = await userRepository.upgradeUserToLoginKey(
+      userId,
+      user.authHash,
+      hashLoginKey(loginKey)
+    )
+    if (upgraded) {
+      console.log(`Account upgraded to login key: ${userId}`)
+      return
+    }
+  }
+  throw createConflictError(ERROR_MESSAGES.CREDENTIALS_CHANGED)
+}
+
+/**
+ * Change the password of an account with a login key
+ *
+ * The extension encrypts the same master key with a key made from the new
+ * password, so the vault itself does not change. All sessions end, including
+ * the current one, which is replaced by the one in the result.
+ * @throws ForbiddenError if the current login key is wrong
+ * @throws ConflictError if the account still uses a password, has no wrapped
+ *   master key yet, was changed by another request at the same time, or if the
+ *   wrapped master key is still the old one
+ */
+export const changePassword = async (
+  input: ChangePasswordInput
+): Promise<LoginUserOutput> => {
+  const { userId, loginKey, newLoginKey, newKdfSalt, wrappedMk } = input
+
+  const user = await userRepository.findUserById(userId)
+  if (!user) throw createForbiddenError()
+  if (user.authScheme !== AUTH_SCHEME.LOGIN_KEY) {
+    throw createConflictError(ERROR_MESSAGES.UPGRADE_REQUIRED)
+  }
+  if (!verifyLoginKey(user.authHash, loginKey)) throw createForbiddenError()
+  if (!user.wmkCiphertext) {
+    throw createConflictError(ERROR_MESSAGES.VAULT_NOT_INITIALIZED)
+  }
+
+  // Still encrypted with the old password: the new one could never open it
+  if (formatWrappedMk(user) === wrappedMk.toString('base64')) {
+    throw createConflictError(ERROR_MESSAGES.WMK_NOT_REWRAPPED)
+  }
+
+  const prepared = await prepareSession(userId)
+  const updated = userRepository.replaceUserCredentials(
+    userId,
+    user.authHash,
+    {
+      authHash: hashLoginKey(newLoginKey),
+      kdfSalt: newKdfSalt,
+      wmkNonce: wrappedMk.subarray(0, 24),
+      wmkCiphertext: wrappedMk.subarray(24)
+    },
+    prepared.session
+  )
+  if (!updated) throw createConflictError(ERROR_MESSAGES.CREDENTIALS_CHANGED)
+
+  console.log(`Password changed for user: ${userId}`)
+  return formatLogin(updated, prepared)
 }
 
 /**

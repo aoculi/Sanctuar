@@ -1,7 +1,8 @@
 // User repository - handles all database operations for users
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull } from 'drizzle-orm'
 import { db } from '../database/db'
-import { NewUser, users } from '../database/schema'
+import { NewSession, NewUser, sessions, users } from '../database/schema'
+import { AUTH_SCHEME } from '../libs/login-key'
 
 /**
  * Find a user by login (email/username)
@@ -93,14 +94,102 @@ export async function setInitialUserWmk(
  * @param userId - The user ID to update
  * @param currentHash - The hash that is expected to be stored
  * @param newHash - The hash to store instead
+ * @returns True if the hash was replaced
  */
 export async function replaceUserAuthHash(
   userId: string,
   currentHash: string,
   newHash: string
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  const updated = await db
     .update(users)
     .set({ authHash: newHash, updatedAt: Date.now() })
     .where(and(eq(users.userId, userId), eq(users.authHash, currentHash)))
+    .returning({ userId: users.userId })
+
+  return updated.length > 0
+}
+
+/**
+ * Switch an account from password to login key, unless its hash changed in the
+ * meantime or it has no wrapped master key yet
+ * @param userId - The user ID to update
+ * @param currentHash - The password hash that is expected to be stored
+ * @param loginKeyHash - Hash of the login key
+ * @returns True if the account was switched
+ */
+export async function upgradeUserToLoginKey(
+  userId: string,
+  currentHash: string,
+  loginKeyHash: string
+): Promise<boolean> {
+  const updated = await db
+    .update(users)
+    .set({
+      authScheme: AUTH_SCHEME.LOGIN_KEY,
+      authHash: loginKeyHash,
+      updatedAt: Date.now()
+    })
+    .where(
+      and(
+        eq(users.userId, userId),
+        eq(users.authScheme, AUTH_SCHEME.PASSWORD),
+        eq(users.authHash, currentHash),
+        isNotNull(users.wmkCiphertext)
+      )
+    )
+    .returning({ userId: users.userId })
+
+  return updated.length > 0
+}
+
+/**
+ * Store everything that depends on the password at once, end all sessions of
+ * the user and open a new one. Either all of it happens or nothing does: a new
+ * salt without the matching wrapped master key would make the vault unreadable.
+ * @param userId - The user ID to update
+ * @param currentHash - The login key hash that is expected to be stored
+ * @param credentials - Values made from the new password
+ * @param newSession - Session to open
+ * @returns The updated user, or undefined if the stored hash had changed
+ */
+export function replaceUserCredentials(
+  userId: string,
+  currentHash: string,
+  credentials: {
+    authHash: string
+    kdfSalt: Buffer
+    wmkNonce: Buffer
+    wmkCiphertext: Buffer
+  },
+  newSession: NewSession
+) {
+  // Transactions are synchronous in bun:sqlite: nothing in here may be async
+  return db.transaction(
+    (tx) => {
+      const now = Date.now()
+      const user = tx
+        .update(users)
+        .set({ ...credentials, updatedAt: now })
+        .where(
+          and(
+            eq(users.userId, userId),
+            eq(users.authScheme, AUTH_SCHEME.LOGIN_KEY),
+            eq(users.authHash, currentHash),
+            isNotNull(users.wmkCiphertext)
+          )
+        )
+        .returning()
+        .get()
+      if (!user) return undefined
+
+      tx.update(sessions)
+        .set({ revokedAt: now })
+        .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)))
+        .run()
+      tx.insert(sessions).values(newSession).run()
+      return user
+    },
+    { behavior: 'immediate' }
+  )
 }

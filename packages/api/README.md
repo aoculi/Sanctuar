@@ -99,13 +99,54 @@ POST /auth/logout
   → same check as refresh, so an expired access token still ends the session
 ```
 
+### Login keys
+
+An account has one of two auth schemes (`users.auth_scheme`):
+
+| Scheme | The client sends | The server stores |
+|--------|------------------|-------------------|
+| 1 (older) | The password | Argon2id hash of the password |
+| 2 | A login key derived from the password | SHA-256 of the login key |
+
+With scheme 2 the server never receives the password. The client derives the login key from the key it already makes to open the wrapped master key:
+
+```text
+UEK       = Argon2id(password, kdf_salt, 512 MiB, t=3, p=1, 32 bytes)
+login key = HKDF-SHA256(ikm = UEK, salt = none, info = "VAULT/AUTH v1", 32 bytes)
+```
+
+`tests/libs/login-key.test.ts` has a test vector. A client that derives something else locks its users out.
+
+```text
+POST /auth/prelogin {login}
+  → scheme 2: {auth_scheme: 2, salt}   → derive the login key, then POST /auth/login {login, auth_key}
+  → scheme 1: {auth_scheme: 1, salt: null}
+  → unknown login: same answer as scheme 2, with a salt that never changes
+
+POST /auth/upgrade {password, auth_key}        scheme 1 → 2, after a password login
+POST /auth/password {auth_key, new_auth_key,   new password, scheme 2 only
+                     new_kdf_salt, wrapped_mk}  → like a login; all earlier sessions end
+```
+
+Rules for clients:
+
+- Before `POST /auth/upgrade`, check that the derived UEK opens `wrapped_mk`. A login key made from a wrong salt locks the user out for good.
+- Never send the password just because `prelogin` says scheme 1: a hostile server could say so. Ask the user first, and never do it for an account known to use scheme 2.
+- Check that the new UEK opens the new `wrapped_mk` before `POST /auth/password`, with the same additional data as the first one (`constructAadWmk` in the extension). The server cannot check this, and accepts a key that nobody can open.
+- `hkdf_salt` stays the same when the password changes. The vault keys are derived with it.
+- After a lost answer to `POST /auth/password`, call `prelogin` again, because the salt may be the old or the new one. Then log in with the new password, and if that fails with the old one.
+- After a lost answer to `POST /auth/register`, a retry gets a 409. Log in with the same password instead: `prelogin` returns the salt that was stored.
+
+**Updating the server:** back up the database, then run `bun run db:migrate` before starting the new version. Existing accounts stay on scheme 1 and older extensions keep working. Once an account uses scheme 2, older versions of the server and the extension cannot log in to it.
+
 After **30 days** without a successful refresh (or explicit logout), the user must log in with password again.
 
 ## Storage model
 
 | Table | Data |
 |-------|------|
-| `users` | Argon2id hash, KDF/HKDF salts, wrapped master key |
+| `users` | Auth scheme, Argon2id hash or login key hash, KDF/HKDF salts, wrapped master key |
+| `server_secrets` | Random secret for the salts that `prelogin` returns for unknown logins |
 | `sessions` | JWT `jti`, access/session expiry, revocation timestamp |
 | `vaults` + `manifests` | Encrypted manifest blob with ETag + version |
 | `bookmarks`, `tags`, `bookmark_tags` | Encrypted items, per-item DEK wrapped and versioned |
@@ -115,11 +156,12 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 ## Security
 
 - **Auth hashing**: Server-side Argon2id (128 MiB, 3 iters) for password verification; older hashes are upgraded at login. At most 256 MiB is used by concurrent hashes (one 512 MiB hash at a time for accounts not upgraded yet), then requests wait, then get a 503
-- **Wrapped master key**: can be set once and is never replaced, because the vault cannot be decrypted without it
-- **Body limits**: 16 KB on register/login, 8 MB elsewhere, checked before parsing
+- **Login keys**: accounts on scheme 2 never send their password (see [Login keys](#login-keys)). The extension does not use them yet, so its accounts still send the password
+- **Wrapped master key**: `POST /user/wmk` can set it once. Only a password change replaces it, together with the salt and login key it belongs to
+- **Body limits**: 16 KB on `/auth` endpoints with a body, 8 MB elsewhere, checked before parsing
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side
 - **Transport**: Loopback by default; adjust `HOST`/`PORT` to expose
-- **Rate limiting**: Per IP and per login on register/login; per user on refresh
+- **Rate limiting**: Per IP and per login on register/login; per IP on prelogin; per user on refresh, upgrade and password change
 - **JWT**: HS256; access tokens verified strictly; refresh allows expired access tokens within server session window
 
 ## Example usage (manual)
@@ -152,8 +194,11 @@ Base URL: `http://127.0.0.1:3500`
 
 ```text
 # Auth
+POST   /auth/prelogin
 POST   /auth/register
 POST   /auth/login
+POST   /auth/upgrade           (requires Bearer token)
+POST   /auth/password          (requires Bearer token)
 POST   /auth/logout            (Bearer token; expired access token OK if server session valid)
 POST   /auth/refresh           (Bearer token; expired access token OK if server session valid)
 GET    /auth/session           (requires Bearer token, non-expired)

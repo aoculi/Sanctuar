@@ -17,7 +17,12 @@ export const users = sqliteTable(
     userId: text('user_id').primaryKey(), // nanoid/uuid
     login: text('login').notNull(), // unique username/email
 
-    // Argon2id PHC string for AUTH (includes its own salt & params)
+    // How the account logs in (see AUTH_SCHEME in libs/login-key.ts):
+    // 1 = the password is sent, 2 = a login key derived from it is sent
+    authScheme: integer('auth_scheme').notNull().default(1),
+
+    // Scheme 1: Argon2id PHC string (includes its own salt & params)
+    // Scheme 2: SHA-256 of the login key, as "sha256$<base64>"
     authHash: text('auth_hash').notNull(),
 
     // UEK KDF (client-side) parameters we persist for future derivations
@@ -43,6 +48,14 @@ export const users = sqliteTable(
     index('users_updated_at_idx').on(table.updatedAt)
   ]
 )
+
+// SERVER SECRETS
+// Random values the server creates once and must keep across restarts
+export const serverSecrets = sqliteTable('server_secrets', {
+  name: text('name').primaryKey(),
+  value: blob('value', { mode: 'buffer' }).notNull(),
+  createdAt: integer('created_at').notNull()
+})
 
 // SESSIONS
 export const sessions = sqliteTable(

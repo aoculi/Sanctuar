@@ -1,5 +1,18 @@
 // Zod validation utilities for consistent error handling across routes
-import { ZodError } from 'zod'
+import { z, ZodError } from 'zod'
+
+/**
+ * Standard base64 of exactly the given number of bytes
+ */
+export function base64Bytes(length: number) {
+  return z.string().refine(
+    (value) => {
+      const bytes = Buffer.from(value, 'base64')
+      return bytes.length === length && bytes.toString('base64') === value
+    },
+    { message: `Must be ${length} bytes in base64` }
+  )
+}
 
 /**
  * Interface for formatted validation errors

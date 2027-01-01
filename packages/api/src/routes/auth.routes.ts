@@ -1,67 +1,232 @@
 // Authentication routes - handles /auth endpoints
 import { zValidator } from '@hono/zod-validator'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { config } from '../config'
 import { ERROR_MESSAGES, ERROR_NAMES, logError } from '../libs/errors'
-import { createValidationErrorHandler } from '../libs/validation'
-import { requireAuth, requireAuthForRefresh } from '../middleware/auth.middleware'
+import { base64Bytes, createValidationErrorHandler } from '../libs/validation'
+import {
+  requireAuth,
+  requireAuthForRefresh
+} from '../middleware/auth.middleware'
 import {
   rateLimitAuth,
-  rateLimitRefresh
+  rateLimitPrelogin,
+  rateLimitRefresh,
+  requireAuthForCredentials
 } from '../middleware/rate-limit.middleware'
 import * as sessionRepository from '../repositories/session.repository'
 import {
+  changePassword,
   loginUser,
   logoutUser,
+  prelogin,
   refreshSession,
-  registerUser
+  registerUser,
+  upgradeToLoginKey
 } from '../services/auth.service'
 
 const auth = new Hono()
 
 export type AppType = typeof auth
 
-// Validation schema for registration and login
-const authSchema = z.object({
-  login: z
-    .string()
-    .min(
-      config.validation.login.minLength,
-      `Login must be at least ${config.validation.login.minLength} characters`
-    )
-    .max(
-      config.validation.login.maxLength,
-      `Login must not exceed ${config.validation.login.maxLength} characters`
-    )
-    .trim(),
-  password: z
-    .string()
-    .min(
-      config.validation.password.minLength,
-      `Password must be at least ${config.validation.password.minLength} characters`
-    )
-    .max(
-      config.validation.password.maxLength,
-      `Password must not exceed ${config.validation.password.maxLength} characters`
-    )
+const loginField = z
+  .string()
+  .min(
+    config.validation.login.minLength,
+    `Login must be at least ${config.validation.login.minLength} characters`
+  )
+  .max(
+    config.validation.login.maxLength,
+    `Login must not exceed ${config.validation.login.maxLength} characters`
+  )
+  .trim()
+
+const passwordField = z
+  .string()
+  .min(
+    config.validation.password.minLength,
+    `Password must be at least ${config.validation.password.minLength} characters`
+  )
+  .max(
+    config.validation.password.maxLength,
+    `Password must not exceed ${config.validation.password.maxLength} characters`
+  )
+
+const loginKeyField = base64Bytes(32)
+const kdfSaltField = base64Bytes(32)
+const hkdfSaltField = base64Bytes(16)
+// 24-byte nonce, 32-byte master key, 16-byte authentication tag
+const wrappedMkField = base64Bytes(72)
+
+const preloginSchema = z.object({ login: loginField })
+
+/** Either the password or a login key, never both: see libs/login-key.ts */
+function requireOneCredential(
+  body: { password?: string; auth_key?: string },
+  ctx: z.RefinementCtx
+) {
+  if (body.password === undefined && body.auth_key === undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['password'],
+      message: 'Password is required'
+    })
+  }
+  if (body.password !== undefined && body.auth_key !== undefined) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['password'],
+      message: 'Do not send the password along with a login key'
+    })
+  }
+}
+
+const loginSchema = z
+  .object({
+    login: loginField,
+    password: passwordField.optional(),
+    auth_key: loginKeyField.optional()
+  })
+  .superRefine(requireOneCredential)
+  .transform(({ login, password, auth_key }) =>
+    auth_key !== undefined
+      ? { login, loginKey: auth_key }
+      : { login, password: password! }
+  )
+
+const registerSchema = z
+  .object({
+    login: loginField,
+    password: passwordField.optional(),
+    auth_key: loginKeyField.optional(),
+    kdf_salt: kdfSaltField.optional(),
+    hkdf_salt: hkdfSaltField.optional()
+  })
+  .superRefine((body, ctx) => {
+    requireOneCredential(body, ctx)
+    for (const field of ['kdf_salt', 'hkdf_salt'] as const) {
+      if (body.auth_key !== undefined && body[field] === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [field],
+          message: 'Required with a login key'
+        })
+      }
+    }
+  })
+  .transform(({ login, password, auth_key, kdf_salt, hkdf_salt }) =>
+    auth_key !== undefined
+      ? {
+          login,
+          loginKey: auth_key,
+          kdfSalt: Buffer.from(kdf_salt!, 'base64'),
+          hkdfSalt: Buffer.from(hkdf_salt!, 'base64')
+        }
+      : { login, password: password! }
+  )
+
+const upgradeSchema = z.object({
+  password: passwordField,
+  auth_key: loginKeyField
 })
+
+const changePasswordSchema = z
+  .object({
+    auth_key: loginKeyField,
+    new_auth_key: loginKeyField,
+    new_kdf_salt: kdfSaltField,
+    wrapped_mk: wrappedMkField
+  })
+  // The new key comes from a new salt, so it always differs. If it does not, it
+  // was not made from the salt sent with it, and storing both would lock the
+  // user out for good.
+  .refine((body) => body.new_auth_key !== body.auth_key, {
+    path: ['new_auth_key'],
+    message: 'Must be derived with the new salt'
+  })
+
+/**
+ * Answer for errors that the auth service throws on purpose, 500 for others
+ */
+function authErrorResponse(c: Context, context: string, error: unknown) {
+  if (error instanceof Error) {
+    switch (error.name) {
+      case ERROR_NAMES.UNAUTHORIZED:
+        return c.json({ error: error.message }, 401)
+      case ERROR_NAMES.FORBIDDEN:
+        return c.json({ error: error.message }, 403)
+      case ERROR_NAMES.CONFLICT:
+        return c.json({ error: error.message }, 409)
+      case ERROR_NAMES.BUSY:
+        return c.json({ error: error.message }, 503, { 'Retry-After': '5' })
+    }
+  }
+  logError(context, error)
+  return c.json({ error: ERROR_MESSAGES.INTERNAL_SERVER_ERROR }, 500)
+}
+
+/**
+ * POST /auth/prelogin
+ *
+ * Ask how an account logs in, before sending anything made from the password
+ * - auth_scheme 2: derive the login key with the salt, then log in with it
+ * - auth_scheme 1: the account was made before login keys. It logs in with its
+ *   password, and can then be switched with POST /auth/upgrade
+ * - Unknown logins get auth_scheme 2 and a salt that is always the same
+ * - Rate limited: 20 per minute per IP
+ *
+ * A server could answer 1 to be sent the password, so a client must never fall
+ * back to a password login without asking, or for an account it knows uses 2.
+ *
+ * Request body:
+ *   - login: string
+ *
+ * Response 200:
+ *   { "auth_scheme": 2, "salt": "<base64, 32 bytes>" }
+ *   { "auth_scheme": 1, "salt": null }
+ *
+ * Errors:
+ *   - 400: Invalid input
+ *   - 413: Request body too large
+ *   - 429: Too many requests (rate limited)
+ *   - 500: Server error
+ */
+auth.post(
+  '/prelogin',
+  rateLimitPrelogin,
+  zValidator('json', preloginSchema, createValidationErrorHandler()),
+  async (c) => {
+    try {
+      return c.json(await prelogin(c.req.valid('json').login), 200)
+    } catch (error) {
+      return authErrorResponse(c, 'Prelogin error', error)
+    }
+  }
+)
 
 /**
  * POST /auth/register
  *
  * Register a new user credential on the API
- * - Server generates salts and derives password verifier
+ * - With a login key: the client makes the salts and derives the key
+ * - With a password (older extensions): the server generates the salts
  * - Returns KDF info for client to derive UEK later
  * - Rate limited: 5 attempts per minute per IP/login
  *
  * Request body:
  *   - login: string (email or username; unique)
+ *   and either
+ *   - auth_key: base64, 32 bytes
+ *   - kdf_salt: base64, 32 bytes, the salt auth_key was derived with
+ *   - hkdf_salt: base64, 16 bytes
+ *   or
  *   - password: string (8-128 characters)
  *
  * Response 201:
  *   {
  *     "user_id": "u_xxxxx",
+ *     "auth_scheme": 2,
  *     "kdf": {
  *       "algo": "argon2id",
  *       "salt": "<base64>",
@@ -82,30 +247,13 @@ const authSchema = z.object({
 auth.post(
   '/register',
   rateLimitAuth,
-  zValidator('json', authSchema, createValidationErrorHandler()),
+  zValidator('json', registerSchema, createValidationErrorHandler()),
   async (c) => {
     try {
-      const { login, password } = c.req.valid('json')
-
-      // Register user through auth service
-      const result = await registerUser({ login, password })
-
       // Return success with user_id and KDF parameters
-      return c.json(result, 201)
+      return c.json(await registerUser(c.req.valid('json')), 201)
     } catch (error) {
-      // Handle known errors
-      if (error instanceof Error && error.name === ERROR_NAMES.CONFLICT) {
-        return c.json({ error: ERROR_MESSAGES.LOGIN_EXISTS }, 409)
-      }
-
-      if (error instanceof Error && error.name === ERROR_NAMES.BUSY) {
-        return c.json({ error: ERROR_MESSAGES.SERVER_BUSY }, 503, {
-          'Retry-After': '5'
-        })
-      }
-
-      logError('Registration error', error)
-      return c.json({ error: ERROR_MESSAGES.INTERNAL_SERVER_ERROR }, 500)
+      return authErrorResponse(c, 'Registration error', error)
     }
   }
 )
@@ -113,7 +261,7 @@ auth.post(
 /**
  * POST /auth/login
  *
- * Verify password and issue short-lived session
+ * Verify password or login key and issue short-lived session
  * - Verifies credentials against stored hash
  * - Creates session and generates JWT token
  * - Returns KDF info and wrapped master key (if exists)
@@ -121,11 +269,15 @@ auth.post(
  *
  * Request body:
  *   - login: string (email or username)
- *   - password: string
+ *   and either
+ *   - auth_key: base64, 32 bytes (auth_scheme 2, see POST /auth/prelogin)
+ *   or
+ *   - password: string (auth_scheme 1)
  *
  * Response 200:
  *   {
  *     "user_id": "u_xxxxx",
+ *     "auth_scheme": 2,
  *     "token": "<JWT>",
  *     "expires_at": 1730000000000,
  *     "created_at": 1730000000000,
@@ -142,6 +294,7 @@ auth.post(
  * Errors:
  *   - 400: Invalid input
  *   - 401: Invalid credentials
+ *   - 409: Password sent for an account with a login key
  *   - 413: Request body too large
  *   - 429: Too many requests (rate limited)
  *   - 500: Server error
@@ -150,30 +303,111 @@ auth.post(
 auth.post(
   '/login',
   rateLimitAuth,
-  zValidator('json', authSchema, createValidationErrorHandler()),
+  zValidator('json', loginSchema, createValidationErrorHandler()),
   async (c) => {
     try {
-      const { login, password } = c.req.valid('json')
-
-      // Login user through auth service
-      const result = await loginUser({ login, password })
-
       // Return session info and user data
+      return c.json(await loginUser(c.req.valid('json')), 200)
+    } catch (error) {
+      return authErrorResponse(c, 'Login error', error)
+    }
+  }
+)
+
+/**
+ * POST /auth/upgrade
+ *
+ * Switch the account from password to login key. The password is sent for the
+ * last time. Salt, wrapped master key and sessions do not change.
+ * - The client must first check that the key it derived from the password opens
+ *   the wrapped master key. A login key made from a wrong salt would lock the
+ *   user out for good.
+ * - Sending the same login key again is a success
+ * - Rate limited: 5 attempts per minute per user
+ *
+ * Auth: Authorization: Bearer <token>
+ *
+ * Request body:
+ *   - password: string
+ *   - auth_key: base64, 32 bytes
+ *
+ * Response 200:
+ *   { "ok": true }
+ *
+ * Errors:
+ *   - 400: Invalid input
+ *   - 401: Invalid, expired, or revoked token
+ *   - 403: Wrong password
+ *   - 409: Account has another login key, or no wrapped master key yet
+ *   - 413: Request body too large
+ *   - 429: Too many requests (rate limited)
+ *   - 500: Server error
+ *   - 503: Too many password checks in progress
+ */
+auth.post(
+  '/upgrade',
+  requireAuthForCredentials,
+  zValidator('json', upgradeSchema, createValidationErrorHandler()),
+  async (c) => {
+    try {
+      const userId = (c.req.raw as any).userId as string
+      const { password, auth_key } = c.req.valid('json')
+      await upgradeToLoginKey(userId, password, auth_key)
+      return c.json({ ok: true }, 200)
+    } catch (error) {
+      return authErrorResponse(c, 'Login upgrade error', error)
+    }
+  }
+)
+
+/**
+ * POST /auth/password
+ *
+ * Change the password of an account with a login key
+ * - The client makes a new salt, derives a new key and login key from the new
+ *   password, and encrypts the same master key with the new key
+ * - Everything is replaced at once, or nothing if anything changed meanwhile
+ * - All sessions end. The answer is that of a login, with a new token.
+ * - If the answer gets lost, log in with the new password, then with the old one
+ * - Rate limited: 5 attempts per minute per user
+ *
+ * Auth: Authorization: Bearer <token>
+ *
+ * Request body:
+ *   - auth_key: base64, 32 bytes, current login key
+ *   - new_auth_key: base64, 32 bytes
+ *   - new_kdf_salt: base64, 32 bytes, the salt new_auth_key was derived with
+ *   - wrapped_mk: base64, nonce (24B) + ciphertext (48B)
+ *
+ * Response 200: same as POST /auth/login
+ *
+ * Errors:
+ *   - 400: Invalid input
+ *   - 401: Invalid, expired, or revoked token
+ *   - 403: Wrong current login key
+ *   - 409: Account still uses a password, has no wrapped master key yet, or was
+ *          changed by another request at the same time
+ *   - 413: Request body too large
+ *   - 429: Too many requests (rate limited)
+ *   - 500: Server error
+ */
+auth.post(
+  '/password',
+  requireAuthForCredentials,
+  zValidator('json', changePasswordSchema, createValidationErrorHandler()),
+  async (c) => {
+    try {
+      const body = c.req.valid('json')
+      const result = await changePassword({
+        userId: (c.req.raw as any).userId as string,
+        loginKey: body.auth_key,
+        newLoginKey: body.new_auth_key,
+        newKdfSalt: Buffer.from(body.new_kdf_salt, 'base64'),
+        wrappedMk: Buffer.from(body.wrapped_mk, 'base64')
+      })
       return c.json(result, 200)
     } catch (error) {
-      // Handle known errors
-      if (error instanceof Error && error.name === ERROR_NAMES.UNAUTHORIZED) {
-        return c.json({ error: ERROR_MESSAGES.INVALID_CREDENTIALS }, 401)
-      }
-
-      if (error instanceof Error && error.name === ERROR_NAMES.BUSY) {
-        return c.json({ error: ERROR_MESSAGES.SERVER_BUSY }, 503, {
-          'Retry-After': '5'
-        })
-      }
-
-      logError('Login error', error)
-      return c.json({ error: ERROR_MESSAGES.INTERNAL_SERVER_ERROR }, 500)
+      return authErrorResponse(c, 'Password change error', error)
     }
   }
 )

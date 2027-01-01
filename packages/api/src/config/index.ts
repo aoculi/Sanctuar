@@ -48,6 +48,12 @@ export const config = {
     auth: {
       maxAttempts: 5, // Maximum attempts per window
       windowMs: 60 * 1000 // 1 minute window
+    },
+    // Salt lookup before a login. Cheap, and never limited per login: that would
+    // let anyone block somebody else's logins.
+    prelogin: {
+      maxAttempts: 20,
+      windowMs: 60 * 1000
     }
   },
 
