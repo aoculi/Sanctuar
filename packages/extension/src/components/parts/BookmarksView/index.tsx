@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
+import { useManifest } from '@/components/hooks/providers/useManifestProvider'
+import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useBookmarkSelection } from '@/components/hooks/useBookmarkSelection'
 import { useTagManageModal } from '@/components/hooks/useTagManageModal'
 import type { Bookmark } from '@/lib/types'
+import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
 import BookmarkEditModal from '@/components/parts/Bookmarks/BookmarkEditModal'
 import BulkActionBar from '@/components/parts/Bookmarks/BulkActionBar'
@@ -33,13 +36,32 @@ export default function BookmarksView({
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null)
   const [editingBookmark, setEditingBookmark] = useState<Bookmark | null>(null)
 
+  const { manifest } = useManifest()
+  const { settings } = useSettings()
+  const visibleBookmarks = useMemo(
+    () =>
+      filterVisibleBookmarks(manifest?.items ?? [], {
+        tags: manifest?.tags ?? [],
+        searchQuery,
+        selectedTags,
+        collectionId: selectedCollectionId,
+        showHidden: settings.showHiddenBookmarks
+      }),
+    [
+      manifest,
+      searchQuery,
+      selectedTags,
+      selectedCollectionId,
+      settings.showHiddenBookmarks
+    ]
+  )
+
   const {
     selectedIds,
-    filteredBookmarks,
     handleToggleSelect,
     handleSelectAll,
     handleClearSelection
-  } = useBookmarkSelection(selectedCollectionId)
+  } = useBookmarkSelection(visibleBookmarks)
 
   const tagModal = useTagManageModal()
 
@@ -83,7 +105,7 @@ export default function BookmarksView({
             onCollectionDeleted={() => setSelectedCollectionId(null)}
           />
           <BulkActionBar
-            totalCount={filteredBookmarks.length}
+            totalCount={visibleBookmarks.length}
             selectedIds={selectedIds}
             onSelectAll={handleSelectAll}
             onClearSelection={handleClearSelection}
