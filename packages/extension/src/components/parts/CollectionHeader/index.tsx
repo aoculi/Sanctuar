@@ -1,5 +1,4 @@
-import { Folder, Inbox, Library, Trash2 } from 'lucide-react'
-import * as Icons from 'lucide-react'
+import { Inbox, Library, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
@@ -7,6 +6,7 @@ import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
 
 import ActionBtn from '@/components/ui/ActionBtn'
+import { getIconByName } from '@/components/ui/IconPicker'
 import IconPickerModal from '@/components/ui/IconPickerModal'
 import Text from '@/components/ui/Text'
 
@@ -86,13 +86,7 @@ export default function CollectionHeader({
 
   const canDelete = !hasBookmarks && !hasChildren
 
-  const getIcon = (iconName?: string) => {
-    if (!iconName) return Folder
-    const Icon = (Icons as unknown as Record<string, typeof Folder>)[iconName]
-    return Icon || Folder
-  }
-
-  const Icon = getIcon(collection.icon)
+  const Icon = getIconByName(collection.icon)
 
   const startEditing = () => {
     setEditingName(collection.name)

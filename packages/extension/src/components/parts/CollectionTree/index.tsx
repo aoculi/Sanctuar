@@ -1,5 +1,4 @@
-import { ExternalLink, Folder, Inbox, Library } from 'lucide-react'
-import * as Icons from 'lucide-react'
+import { ExternalLink, Inbox, Library } from 'lucide-react'
 import { useMemo } from 'react'
 
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
@@ -16,6 +15,7 @@ import { openUrlsInTabs } from '@/lib/tabs'
 import type { Bookmark } from '@/lib/types'
 
 import ActionBtn from '@/components/ui/ActionBtn'
+import { getIconByName } from '@/components/ui/IconPicker'
 import Text from '@/components/ui/Text'
 
 import styles from './styles.module.css'
@@ -63,12 +63,6 @@ export default function CollectionTree({
     () => nonPinnedBookmarks.filter((b: Bookmark) => !b.collectionId).length,
     [nonPinnedBookmarks]
   )
-
-  const getIcon = (iconName?: string) => {
-    if (!iconName) return Folder
-    const Icon = (Icons as unknown as Record<string, typeof Folder>)[iconName]
-    return Icon || Folder
-  }
 
   const handleDrop = async (e: React.DragEvent, targetId: string) => {
     e.preventDefault()
@@ -120,7 +114,7 @@ export default function CollectionTree({
   }
 
   const renderNode = (node: CollectionTreeNode, depth: number) => {
-    const Icon = getIcon(node.collection.icon)
+    const Icon = getIconByName(node.collection.icon)
     const isSelected = selectedCollectionId === node.collection.id
     const dragging = isDragging(node.collection.id)
     const dropZoneClass = getDropZoneClass(node.collection.id)
