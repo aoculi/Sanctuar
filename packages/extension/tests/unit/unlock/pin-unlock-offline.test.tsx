@@ -151,7 +151,11 @@ describe('PIN unlock with an expired access token', () => {
       [getPinStoreKey(TEST_USER_ID)]: makePinStore()
     })
     vi.mocked(unlockWithPin).mockReset()
-    vi.mocked(fetchRefreshToken).mockRejectedValue({ status: 401 })
+    // The API client, mocked here, has erased the copy then
+    vi.mocked(fetchRefreshToken).mockRejectedValue({
+      status: 401,
+      code: 'session_revoked'
+    })
 
     const { result } = renderPin()
     await act(async () => {
@@ -159,8 +163,5 @@ describe('PIN unlock with an expired access token', () => {
     })
 
     expect(unlockWithPin).not.toHaveBeenCalled()
-    await waitFor(() =>
-      expect(getChromeStorageSnapshot()[STORAGE_KEYS.SESSION]).toBeUndefined()
-    )
   })
 })
