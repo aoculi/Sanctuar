@@ -1,10 +1,7 @@
 import { CheckCircle, Loader2, TriangleAlert, XCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-import {
-  useAuthSession,
-  type AuthSession
-} from '@/components/hooks/providers/useAuthSessionProvider'
+import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
@@ -13,9 +10,8 @@ import { useBookmarkExport } from '@/components/hooks/useBookmarkExport'
 import { useBookmarkImport } from '@/components/hooks/useBookmarkImport'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { STORAGE_KEYS } from '@/lib/constants'
-import { setupPin, verifyPin } from '@/lib/pin'
+import { removePin, setupPin, verifyPin } from '@/lib/pin'
 import {
-  clearPinStore,
   getApiUrl,
   getPinStore,
   getStorageItem,
@@ -23,7 +19,6 @@ import {
 } from '@/lib/storage'
 import type { KeystoreData } from '@/lib/unlock'
 import { isInsecureApiUrl } from '@/lib/validation'
-import { clearPinStorage } from '@/lib/vaultLock'
 
 import { ActiveSessions } from '@/components/parts/ActiveSessions'
 import { ChangePasswordModal } from '@/components/parts/ChangePasswordModal'
@@ -219,13 +214,6 @@ export default function Settings() {
       // Create PIN store (setupPin now stores internally with user-specific key)
       await setupPin(pin, keystoreData, session.userId, vaultId)
 
-      // That takes a moment, in which this device may have been signed out
-      const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-      if (current?.userId !== session.userId) {
-        await clearPinStorage(session.userId)
-        throw new Error('You were signed out. Please sign in again.')
-      }
-
       // Adjust auto-lock timeout if needed
       const newTimeout =
         fields.autoLockTimeout === 'never' ? '20min' : fields.autoLockTimeout
@@ -278,8 +266,7 @@ export default function Settings() {
     }
     setFields(newFields)
 
-    // Remove PIN store from storage (user-specific key)
-    await clearPinStore(session.userId)
+    await removePin(session.userId)
 
     // Save settings - only pass Settings properties, not fields (which includes apiUrl)
     await updateSettings({
@@ -557,8 +544,8 @@ export default function Settings() {
                   </Text>
                   <Text size='2' color='light'>
                     {fields.useCodePin
-                      ? 'Use a 6-digit PIN to quickly unlock after auto-lock timeout.'
-                      : 'Vault will never auto-lock. Close and reopen without re-entering password.'}
+                      ? 'Unlocks the vault after an auto-lock or a browser restart.'
+                      : 'Without a PIN, your password is needed after each browser restart.'}
                   </Text>
                 </div>
 

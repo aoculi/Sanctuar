@@ -33,8 +33,9 @@ import {
   type Credentials,
   type SignInResult
 } from '@/lib/signIn'
+import { renewPin } from '@/lib/pin'
 import { getStorageItem } from '@/lib/storage'
-import { unlock } from '@/lib/unlock'
+import { unlock, type KeystoreData } from '@/lib/unlock'
 
 export const QUERY_KEYS = {
   login: () => ['auth', 'login'] as const,
@@ -63,7 +64,14 @@ export const useQueryAuth = () => {
   ) => {
     try {
       // Set session immediately after login
+      const previous = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
       await setSession(loginData)
+
+      // Signing in again after a browser restart, without a PIN: the session
+      // from before is no longer used
+      if (previous?.token && previous.token !== loginData.token) {
+        fetchLogout(previous.token).catch(() => {})
+      }
 
       // Phase 2: Fetch manifest
       setPhase('fetching')
@@ -122,6 +130,13 @@ export const useQueryAuth = () => {
       if (manifestData) {
         await saveManifestData(manifestData)
         setManifestFromLogin(manifestData)
+      }
+
+      const keystore = await getStorageItem<KeystoreData>(STORAGE_KEYS.KEYSTORE)
+      if (keystore) {
+        await renewPin(loginData.user_id, keystore).catch((error) =>
+          console.warn('Failed to renew the PIN:', error)
+        )
       }
     } finally {
       zeroize(uek)

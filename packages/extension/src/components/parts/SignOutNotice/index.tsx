@@ -23,7 +23,7 @@ function getText({ reason, vaultWasOpen, pinWasRemoved }: StoredNotice) {
   if (reason !== 'account_deleted' && vaultWasOpen) {
     sentences.push('If you had unsaved changes, they are lost.')
   }
-  if (reason === 'session_revoked' && pinWasRemoved) {
+  if (pinWasRemoved) {
     sentences.push('Set your PIN again in Settings after signing in.')
   }
   return sentences.join(' ')

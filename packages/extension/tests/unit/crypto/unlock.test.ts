@@ -24,6 +24,7 @@ import {
 
 import {
   getChromeStorageSnapshot,
+  getDiskSnapshot,
   resetChromeStorage,
   seedChromeStorage
 } from '../../helpers/chrome-storage'
@@ -72,8 +73,6 @@ async function firstUnlock() {
 
 describe('first unlock', () => {
   it('uploads a wrapped master key and opens the vault', async () => {
-    seedChromeStorage({ [STORAGE_KEYS.IS_SOFT_LOCKED]: true })
-
     const { result, path, options, wrappedMk, mak } = await firstUnlock()
 
     expect(result).toEqual({
@@ -91,7 +90,7 @@ describe('first unlock', () => {
       wmkLabel: 'wmk_v1',
       manifestLabel: 'manifest_v1'
     })
-    expect(getChromeStorageSnapshot()[STORAGE_KEYS.IS_SOFT_LOCKED]).toBe(false)
+    expect(getDiskSnapshot()).toEqual({})
   })
 
   it('gives every vault its own key, even with the same password', async () => {

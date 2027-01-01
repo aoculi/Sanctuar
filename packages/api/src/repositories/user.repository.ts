@@ -5,6 +5,7 @@ import {
   bookmarks,
   bookmarkTags,
   deletedAccounts,
+  devicePins,
   manifests,
   type NewSession,
   type NewUser,
@@ -239,6 +240,7 @@ export function deleteUserAccount(
       }
       tx.delete(vaults).where(eq(vaults.userId, userId)).run()
       tx.delete(sessions).where(eq(sessions.userId, userId)).run()
+      tx.delete(devicePins).where(eq(devicePins.userId, userId)).run()
 
       tx.insert(deletedAccounts).values({ userId, deletedAt: Date.now() }).run()
       return true

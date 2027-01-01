@@ -97,7 +97,6 @@ describe('AuthSessionProvider', () => {
       seedChromeStorage({
         [STORAGE_KEYS.SESSION]: session,
         [STORAGE_KEYS.KEYSTORE]: makeKeystore(),
-        [STORAGE_KEYS.MANIFEST]: makeManifestData(),
         [STORAGE_KEYS.ENCRYPTED_MANIFEST]: encrypted,
         [STORAGE_KEYS.LAST_COLLECTION]: 'c1',
         [pinKey]: makePinStore()
@@ -123,8 +122,6 @@ describe('AuthSessionProvider', () => {
 
       const snapshot = getChromeStorageSnapshot()
       expect(snapshot[STORAGE_KEYS.KEYSTORE]).toBeUndefined()
-      expect(snapshot[STORAGE_KEYS.MANIFEST]).toBeUndefined()
-      expect(snapshot[STORAGE_KEYS.IS_SOFT_LOCKED]).toBe(true)
       expect(snapshot[STORAGE_KEYS.SESSION]).toBeDefined()
       expect(snapshot[STORAGE_KEYS.ENCRYPTED_MANIFEST]).toEqual(encrypted)
     })
@@ -197,7 +194,7 @@ describe('AuthSessionProvider', () => {
         [STORAGE_KEYS.KEYSTORE]: makeKeystore()
       }
       await act(async () => {
-        await chrome.storage.local.set(newLogin)
+        seedChromeStorage(newLogin)
         answer.reject({ status: 401 })
       })
 

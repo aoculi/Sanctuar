@@ -50,10 +50,10 @@ describe('0005_login_key migration', () => {
   })
 })
 
-describe('0006_active_sessions migration', () => {
+describe('0007_active_sessions migration', () => {
   it('keeps existing sessions, without claiming to know their device', () => {
     const sqlite = new Database(':memory:')
-    files.filter((f) => f < '0006').forEach((f) => apply(sqlite, f))
+    files.filter((f) => f < '0007').forEach((f) => apply(sqlite, f))
     sqlite.run(
       `INSERT INTO users (user_id, login, auth_hash, kdf_salt, created_at, updated_at)
        VALUES ('u', 'u', 'hash', x'00', 1, 1)`
@@ -69,7 +69,7 @@ describe('0006_active_sessions migration', () => {
     const select = 'SELECT * FROM sessions ORDER BY session_id'
     const before = sqlite.prepare(select).all() as object[]
 
-    apply(sqlite, files.find((f) => f.startsWith('0006'))!)
+    apply(sqlite, files.find((f) => f.startsWith('0007'))!)
 
     expect(sqlite.prepare(select).all()).toEqual(
       before.map((row) => ({

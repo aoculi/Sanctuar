@@ -20,13 +20,17 @@ import { NavigationProvider } from '@/components/hooks/providers/useNavigationPr
 import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
 import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import App from '@/components/Screens/App'
-import { STORAGE_KEYS } from '@/lib/constants'
+import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
 import { DELETE_ACCOUNT_ERRORS } from '@/lib/deleteAccount'
 import { setupPin } from '@/lib/pin'
 import type { KeystoreData } from '@/lib/unlock'
 
-import { getChromeStorageSnapshot } from '../../helpers/chrome-storage'
+import {
+  getChromeStorageSnapshot,
+  seedChromeStorage
+} from '../../helpers/chrome-storage'
 import { FakeAuthServer } from '../../helpers/fake-auth-server'
+import { makePinStore } from '../../helpers/fixtures'
 
 const PASSWORD = 'copper violin marsh'
 const NOTICE_DELETED =
@@ -246,6 +250,8 @@ describe('active sessions', () => {
 
   it('returns to the sign-in form once signed out elsewhere', async () => {
     await openWithOthers()
+    const userId = session().userId!
+    seedChromeStorage({ [getPinStoreKey(userId)]: makePinStore({ userId }) })
     server.endSessions(() => true)
     await user.click(
       screen.getByRole('button', { name: 'Sign out Chrome on Windows' })

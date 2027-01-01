@@ -23,21 +23,28 @@ vi.mock(
   })
 )
 
+import { fetchRefreshToken } from '@/api/auth-api'
 import { fetchVaultManifest } from '@/api/vault-api'
-import { AuthSessionProvider } from '@/components/hooks/providers/useAuthSessionProvider'
+import {
+  AuthSessionProvider,
+  type AuthSession
+} from '@/components/hooks/providers/useAuthSessionProvider'
 import { saveManifestData } from '@/components/hooks/providers/useManifestProvider'
 import { useQueryPin } from '@/components/hooks/queries/useQueryPin'
-import { STORAGE_KEYS } from '@/lib/constants'
-import { setStorageItems } from '@/lib/storage'
+import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
+import { setStorageItem } from '@/lib/storage'
 import { unlockWithPin } from '@/lib/unlock'
 import { lockVault } from '@/lib/vaultLock'
 import {
   getChromeStorageSnapshot,
+  getDiskSnapshot,
   seedChromeStorage
 } from '../../helpers/chrome-storage'
 import {
   SECRET_URL,
+  TEST_USER_ID,
   makeManifestData,
+  makePinStore,
   makeRealKeystore,
   makeSession,
   unlockedVaultStorage
@@ -59,10 +66,7 @@ function renderPin() {
 describe('PIN unlock while offline', () => {
   beforeEach(() => {
     vi.mocked(unlockWithPin).mockImplementation(async () => {
-      await setStorageItems({
-        [STORAGE_KEYS.KEYSTORE]: makeRealKeystore(),
-        [STORAGE_KEYS.IS_SOFT_LOCKED]: false
-      })
+      await setStorageItem(STORAGE_KEYS.KEYSTORE, makeRealKeystore())
       return { success: true, isFirstUnlock: false }
     })
     vi.mocked(fetchVaultManifest).mockRejectedValue(OFFLINE)
@@ -81,8 +85,7 @@ describe('PIN unlock while offline', () => {
     })
 
     expect(setManifestFromLogin).toHaveBeenCalledWith(data)
-    // Back on disk for the next popup and for open tabs
-    expect(getChromeStorageSnapshot()[STORAGE_KEYS.MANIFEST]).toEqual(data)
+    expect(JSON.stringify(getDiskSnapshot())).not.toContain(SECRET_URL)
   })
 
   it('does not use the copy on disk when the server answers with an error', async () => {
@@ -97,15 +100,12 @@ describe('PIN unlock while offline', () => {
     })
 
     expect(setManifestFromLogin).not.toHaveBeenCalled()
-    expect(
-      getChromeStorageSnapshot()[STORAGE_KEYS.KEYSTORE]
-    ).toBeUndefined()
+    expect(getChromeStorageSnapshot()[STORAGE_KEYS.KEYSTORE]).toBeUndefined()
   })
 
   it('locks again when there is no encrypted manifest to fall back on', async () => {
     seedChromeStorage({
-      [STORAGE_KEYS.SESSION]: makeSession(),
-      [STORAGE_KEYS.IS_SOFT_LOCKED]: true
+      [STORAGE_KEYS.SESSION]: makeSession()
     })
 
     const { result } = renderPin()
@@ -116,6 +116,51 @@ describe('PIN unlock while offline', () => {
     await waitFor(() => expect(result.current.unlockWithPin.isError).toBe(true))
     const snapshot = getChromeStorageSnapshot()
     expect(snapshot[STORAGE_KEYS.KEYSTORE]).toBeUndefined()
-    expect(snapshot[STORAGE_KEYS.IS_SOFT_LOCKED]).toBe(true)
+  })
+})
+
+describe('PIN unlock with an expired access token', () => {
+  const expired = () => makeSession({ expiresAt: Date.now() - 1000 })
+
+  it('refreshes it first, because the PIN needs the server', async () => {
+    seedChromeStorage({ [STORAGE_KEYS.SESSION]: expired() })
+    vi.mocked(fetchRefreshToken).mockResolvedValue({
+      token: 'fresh',
+      expires_at: Date.now() + 3_600_000,
+      created_at: Date.now()
+    })
+    let tokenAtUnlock: unknown
+    vi.mocked(unlockWithPin).mockImplementation(async () => {
+      tokenAtUnlock = (
+        getChromeStorageSnapshot()[STORAGE_KEYS.SESSION] as AuthSession
+      ).token
+      throw new Error('stop here')
+    })
+
+    const { result } = renderPin()
+    await act(async () => {
+      await result.current.unlockWithPin.mutateAsync('123456').catch(() => {})
+    })
+
+    expect(tokenAtUnlock).toBe('fresh')
+  })
+
+  it('does not try the PIN once the server ended the session', async () => {
+    seedChromeStorage({
+      [STORAGE_KEYS.SESSION]: expired(),
+      [getPinStoreKey(TEST_USER_ID)]: makePinStore()
+    })
+    vi.mocked(unlockWithPin).mockReset()
+    vi.mocked(fetchRefreshToken).mockRejectedValue({ status: 401 })
+
+    const { result } = renderPin()
+    await act(async () => {
+      await result.current.unlockWithPin.mutateAsync('123456').catch(() => {})
+    })
+
+    expect(unlockWithPin).not.toHaveBeenCalled()
+    await waitFor(() =>
+      expect(getChromeStorageSnapshot()[STORAGE_KEYS.SESSION]).toBeUndefined()
+    )
   })
 })

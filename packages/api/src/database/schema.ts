@@ -94,6 +94,26 @@ export const deletedAccounts = sqliteTable('deleted_accounts', {
   deletedAt: integer('deleted_at').notNull()
 })
 
+// DEVICE PINS
+// The server's half of a PIN unlock. Without it, a copy of a browser profile
+// cannot be used to try PINs. See routes/pin.routes.ts.
+export const devicePins = sqliteTable(
+  'device_pins',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.userId, { onDelete: 'cascade' }),
+    pinId: text('pin_id').notNull(), // random, chosen by the device
+
+    proofHash: text('proof_hash').notNull(), // SHA-256, see libs/login-key.ts
+    share: blob('share', { mode: 'buffer' }).notNull(), // 32B
+    failedAttempts: integer('failed_attempts').notNull().default(0),
+
+    updatedAt: integer('updated_at').notNull()
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.pinId] })]
+)
+
 export const vaults = sqliteTable('vaults', {
   vaultId: text('vault_id').primaryKey(),
   userId: text('user_id').notNull(),
@@ -239,6 +259,8 @@ export type NewUser = typeof users.$inferInsert
 
 export type SessionRow = typeof sessions.$inferSelect
 export type NewSession = typeof sessions.$inferInsert
+
+export type NewDevicePin = typeof devicePins.$inferInsert
 
 export type VaultRow = typeof vaults.$inferSelect
 export type NewVault = typeof vaults.$inferInsert

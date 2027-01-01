@@ -105,8 +105,8 @@ A 401 about the token or session has a `code` that says what the device should d
 | `code` | Meaning | What the extension does |
 |--------|---------|-------------------------|
 | `token_invalid` | The access token expired | Refreshes it, then repeats the request |
-| `session_revoked` | Signed out from another device, or the password changed | Erases its copy of the vault, including the PIN, and shows the sign-in form |
-| `session_expired` | Not used for 30 days | Same, but the PIN works again after signing in |
+| `session_revoked` | Signed out from another device, or the password changed | Erases its copy of the vault and shows the sign-in form, which says why. The PIN works again after signing in, unless an earlier version set it up |
+| `session_expired` | Not used for 30 days | Same |
 | `account_deleted` | The account was deleted | Erases everything about the account |
 | none | The session is unknown, for example after restoring an older backup | Keeps what is open, so it can still be exported. A page opened after that signs out: see below |
 
@@ -114,11 +114,11 @@ A 401 about the token or session has a `code` that says what the device should d
 
 `GET /auth/sessions` lists the sessions a user can still use. For each one the server stores the browser and system as one word each (such as "Firefox" and "Linux", see `src/libs/device.ts`), and when it was created and last used. It does not store the User-Agent header or the IP address. "Last used" is the last login or refresh, so it can be an hour old for a device in use.
 
-`DELETE /auth/sessions/:id` ends another session, and `DELETE /auth/sessions` all others. The ended device is refused at its next request. Until then, and for as long as it is offline, it can still open the copy of the vault it has.
+`DELETE /auth/sessions/:id` ends another session, and `DELETE /auth/sessions` all others. The ended device is refused at its next request. Until then, while it is offline, it can still open the copy of the vault it has, but only until its browser closes: after that, a [PIN unlock](#pin-unlock) needs the server (except with a PIN set up before the server held half of it, until its first unlock online). Its row in `device_pins` stays, because only a valid session can use it.
 
 ### Deleting an account
 
-`POST /auth/delete {auth_key}` needs the login key again, like a password change (scheme 2 only, and the same rate limit). It deletes the user, sessions, vaults, manifests and all items in one transaction.
+`POST /auth/delete {auth_key}` needs the login key again, like a password change (scheme 2 only, and the same rate limit). It deletes the user, sessions, PIN shares, vaults, manifests and all items in one transaction.
 
 - **What stays:** the random user ID and the date, in `deleted_accounts`. It is how the other devices learn that they have to erase their copy. An account that is merely missing does not have that effect, for example after the server was started with an empty or older database. Pages that are open then keep the vault, so it can still be exported. Do that first: a page opened afterwards signs out and clears the local copy, at once on a device without a PIN, otherwise at the next unlock with the PIN. Each device also keeps a hash of the login, which protects the password at a later sign-in (`login_key_account` in the extension).
 - **Backups** made before the deletion still contain the account. SQLite also leaves the (encrypted) bytes of deleted rows in the file until they are overwritten; `VACUUM` removes them.
@@ -167,6 +167,22 @@ Rules for clients:
 
 **Restoring a backup** made before an account was switched: the server says scheme 1 again, which looks the same as a server trying to get the password. So the extension refuses to sign in on every device that used the login key. If you restored the backup yourself, remove the extension from the browser and install it again.
 
+### PIN unlock
+
+A browser with a PIN opens the vault after a restart without the password. The PIN has only 6 digits, so the server holds half of what is needed:
+
+```text
+P     = Argon2id(PIN, salt)            salt: 32 random bytes that never leave the device
+proof = HKDF-SHA256(P, info = "VAULT/PIN-PROOF v1")
+key   = HKDF-SHA256(P + share, info = "VAULT/PIN-KEY v1")    opens the vault key stored on the device
+
+PUT    /pin/:id {proof, share}     set or replace, `id` is chosen by the device
+POST   /pin/:id/unlock {proof}     → {share}, or 403 {details: {attempts_left}}
+DELETE /pin/:id
+```
+
+The third wrong PIN in a row deletes the share, and only the password opens the vault on that device. A copy of the browser profile does not allow trying PINs without the server. With its session token it gets those three tries, or two between the owner's own unlocks, until that session ends. The server cannot try PINs without the salt. Someone who has both the database and the browser profile can.
+
 After **30 days** without a successful refresh (or explicit logout), the user must log in with password again.
 
 ## Storage model
@@ -177,6 +193,7 @@ After **30 days** without a successful refresh (or explicit logout), the user mu
 | `server_secrets` | Random secret for the salts that `prelogin` returns for unknown logins |
 | `sessions` | JWT `jti`, session expiry, revocation timestamp, browser and system name, last use |
 | `deleted_accounts` | Random user ID and deletion date of deleted accounts |
+| `device_pins` | Per browser with a PIN: hash of the proof, share, wrong attempts |
 | `vaults` + `manifests` | Encrypted manifest blob with ETag + version |
 | `bookmarks`, `tags`, `bookmark_tags` | Encrypted items, per-item DEK wrapped and versioned |
 
@@ -240,6 +257,11 @@ DELETE /auth/sessions/:id      (requires Bearer token)
 
 # User
 POST   /user/wmk               (requires Bearer token)
+
+# PIN
+PUT    /pin/:id                (requires Bearer token)
+POST   /pin/:id/unlock         (requires Bearer token)
+DELETE /pin/:id                (requires Bearer token)
 
 # Vault
 GET    /vault                  (requires Bearer token)

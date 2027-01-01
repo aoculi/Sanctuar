@@ -4,9 +4,9 @@
  */
 
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
-import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
+import { STORAGE_KEYS } from '@/lib/constants'
 import { withSessionLock } from '@/lib/sessionLock'
-import { getStorageItem, setStorageItem } from '@/lib/storage'
+import { getPinStore, getStorageItem, setStorageItem } from '@/lib/storage'
 import { clearAccountStorage, clearVaultStorage } from '@/lib/vaultLock'
 
 const END_REASONS = [
@@ -34,10 +34,15 @@ export function getSessionEnd(error: unknown): SessionEndReason | null {
 
 /** Call with the lock held */
 async function erase(userId: string, reason: SessionEndReason): Promise<void> {
+  // This device may be lost. Its PIN may stay, as the server gives its half only
+  // to a signed-in device. But a PIN set up by an earlier version opens the vault
+  // key, which never changes, with what is on this device alone.
+  const removesPin =
+    reason !== 'account_deleted' && (await getPinStore(userId))?.version === 1
   const notice: SignOutNotice = {
     reason,
     vaultWasOpen: !!(await getStorageItem(STORAGE_KEYS.KEYSTORE)),
-    pinWasRemoved: !!(await getStorageItem(getPinStoreKey(userId)))
+    pinWasRemoved: removesPin
   }
   // First, so that it is there when the sign-in form appears
   await setStorageItem(STORAGE_KEYS.SIGN_OUT_NOTICE, notice).catch(() => {})
@@ -45,11 +50,7 @@ async function erase(userId: string, reason: SessionEndReason): Promise<void> {
   if (reason === 'account_deleted') {
     await clearAccountStorage(userId)
   } else {
-    // The PIN opens the vault key, which never changes. A device that the user
-    // signed out from elsewhere may be lost, so it must not keep that.
-    await clearVaultStorage(
-      reason === 'session_revoked' ? { pinOf: userId } : {}
-    )
+    await clearVaultStorage(removesPin ? { pinOf: userId } : {})
   }
 }
 

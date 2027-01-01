@@ -1,6 +1,8 @@
 import {
   DEFAULT_AUTO_LOCK_TIMEOUT,
   DEFAULT_AUTO_LOCK_TIMEOUT_MS,
+  LEGACY_LOCAL_KEYS,
+  SESSION_AREA_KEYS,
   STORAGE_KEYS
 } from '@/lib/constants'
 import {
@@ -37,9 +39,10 @@ export type AadContext = {
 }
 
 /**
- * PIN store data - contains PIN-encrypted MAK for quick unlock
+ * PIN set up by an earlier version. Everything needed to try PINs is on disk,
+ * so it is replaced at the first unlock (see lib/pin).
  */
-export interface PinStoreData {
+export interface PinStoreV1 {
   pinHash: string // Argon2id hash for verification
   pinHashSalt: string // Salt for PIN hash (base64)
   pinKeySalt: string // Salt for PIN encryption key (base64)
@@ -47,8 +50,22 @@ export interface PinStoreData {
   aadContext: AadContext // For manifest decryption
   userId: string
   vaultId: string
-  version: number // For migrations
+  version: 1
 }
+
+/** Needs the server's half to open the MAK: see lib/pin */
+export interface PinStoreV2 {
+  pinId: string // Id of the server's half
+  salt: string // For the key derived from the PIN. Never leaves this device
+  encryptedMak: string // With the PIN and the server's half (nonce || ciphertext)
+  sealedPinKey: string // Key derived from the PIN, encrypted with the MAK
+  aadContext: AadContext
+  userId: string
+  vaultId: string
+  version: 2
+}
+
+export type PinStoreData = PinStoreV1 | PinStoreV2
 
 /**
  * Lock state tracking for PIN attempts
@@ -75,117 +92,78 @@ export class StorageError extends Error {
   }
 }
 
-/**
- * Check if chrome.storage.local is available
- */
-function isStorageAvailable(): boolean {
-  return !!chrome?.storage?.local
+type Area = 'local' | 'session'
+
+const areaOf = (key: string): Area =>
+  SESSION_AREA_KEYS.includes(key) ? 'session' : 'local'
+
+/** Run one storage call, turning its callback and lastError into a promise */
+function callStorage<T>(
+  operation: StorageError['operation'],
+  area: Area,
+  key: string,
+  call: (
+    storage: chrome.storage.StorageArea,
+    done: (result?: unknown) => void
+  ) => void
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const storage = chrome?.storage?.[area]
+    if (!storage) {
+      reject(
+        new StorageError(
+          `chrome.storage.${area} is not available`,
+          operation,
+          key
+        )
+      )
+      return
+    }
+    call(storage, (result) => {
+      const error = chrome.runtime.lastError
+      if (error) {
+        reject(
+          new StorageError(
+            `Failed to ${operation} storage item: ${error.message}`,
+            operation,
+            key,
+            error
+          )
+        )
+        return
+      }
+      resolve(result as T)
+    })
+  })
 }
 
 /**
- * Get value from chrome.storage.local
- * @param key - Storage key
+ * Get a stored value
  * @returns Promise resolving to the value or null if not found
  * @throws StorageError if storage operation fails
  */
-export function getStorageItem<T>(key: string): Promise<T | null> {
-  return new Promise((resolve, reject) => {
-    if (!isStorageAvailable()) {
-      reject(
-        new StorageError('chrome.storage.local is not available', 'get', key)
-      )
-      return
-    }
-
-    chrome.storage.local.get(key, (result) => {
-      if (chrome.runtime.lastError) {
-        reject(
-          new StorageError(
-            `Failed to get storage item: ${chrome.runtime.lastError.message}`,
-            'get',
-            key,
-            chrome.runtime.lastError
-          )
-        )
-        return
-      }
-      resolve(result[key] ?? null)
-    })
-  })
+export async function getStorageItem<T>(key: string): Promise<T | null> {
+  const result = await callStorage<Record<string, T>>(
+    'get',
+    areaOf(key),
+    key,
+    (storage, done) => storage.get(key, done)
+  )
+  return result[key] ?? null
 }
 
 /**
- * Set value in chrome.storage.local
- * @param key - Storage key
- * @param value - Value to store
- * @returns Promise resolving to void on success
+ * Store a value
  * @throws StorageError if storage operation fails
  */
 export function setStorageItem(key: string, value: unknown): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!isStorageAvailable()) {
-      reject(
-        new StorageError('chrome.storage.local is not available', 'set', key)
-      )
-      return
-    }
-
-    chrome.storage.local.set({ [key]: value }, () => {
-      if (chrome.runtime.lastError) {
-        reject(
-          new StorageError(
-            `Failed to set storage item: ${chrome.runtime.lastError.message}`,
-            'set',
-            key,
-            chrome.runtime.lastError
-          )
-        )
-        return
-      }
-      resolve()
-    })
-  })
+  return callStorage('set', areaOf(key), key, (storage, done) =>
+    storage.set({ [key]: value }, done)
+  )
 }
 
 /**
- * Set multiple values in chrome.storage.local atomically.
- * All changes fire as a single storage onChanged event, preventing race
- * conditions where observers see a partial update.
- */
-export function setStorageItems(items: Record<string, unknown>): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!isStorageAvailable()) {
-      reject(
-        new StorageError(
-          'chrome.storage.local is not available',
-          'set',
-          Object.keys(items).join(',')
-        )
-      )
-      return
-    }
-
-    chrome.storage.local.set(items, () => {
-      if (chrome.runtime.lastError) {
-        reject(
-          new StorageError(
-            `Failed to set storage items: ${chrome.runtime.lastError.message}`,
-            'set',
-            Object.keys(items).join(','),
-            chrome.runtime.lastError
-          )
-        )
-        return
-      }
-      resolve()
-    })
-  })
-}
-
-/**
- * Remove value from chrome.storage.local
- * @param key - Storage key
- * @returns Promise resolving to void on success
+ * Remove a stored value
  * @throws StorageError if storage operation fails
  */
 export function clearStorageItem(key: string): Promise<void> {
@@ -193,37 +171,52 @@ export function clearStorageItem(key: string): Promise<void> {
 }
 
 /**
- * Remove multiple values from chrome.storage.local atomically.
- * All removals fire as a single storage onChanged event.
+ * Remove several values. Those in memory go first, as they are the secret ones,
+ * and a failure there does not keep the others.
+ * @throws StorageError if storage operation fails
  */
-export function clearStorageItems(keys: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!isStorageAvailable()) {
-      reject(
-        new StorageError(
-          'chrome.storage.local is not available',
-          'remove',
-          keys.join(',')
-        )
+export async function clearStorageItems(keys: string[]): Promise<void> {
+  const results = []
+  for (const area of ['session', 'local'] as const) {
+    const ofArea = keys.filter((key) => areaOf(key) === area)
+    if (ofArea.length === 0) continue
+    results.push(
+      await callStorage('remove', area, ofArea.join(','), (storage, done) =>
+        storage.remove(ofArea, done)
+      ).then(
+        () => null,
+        (error: unknown) => ({ error })
       )
-      return
-    }
+    )
+  }
+  const failed = results.find((result) => result !== null)
+  if (failed) throw failed.error
+}
 
-    chrome.storage.local.remove(keys, () => {
-      if (chrome.runtime.lastError) {
-        reject(
-          new StorageError(
-            `Failed to remove storage item: ${chrome.runtime.lastError.message}`,
-            'remove',
-            keys.join(','),
-            chrome.runtime.lastError
-          )
-        )
-        return
-      }
-      resolve()
-    })
-  })
+/** Delete what earlier versions wrote to disk in the clear */
+export function clearLegacyItems(): Promise<void> {
+  return callStorage(
+    'remove',
+    'local',
+    LEGACY_LOCAL_KEYS.join(','),
+    (storage, done) => storage.remove(LEGACY_LOCAL_KEYS, done)
+  )
+}
+
+type StorageChanges = { [key: string]: chrome.storage.StorageChange }
+
+/**
+ * Keep the changes of a storage event that were made where the key belongs.
+ * For use in every chrome.storage.onChanged listener: removing the key that an
+ * earlier version left on disk must not look like a lock.
+ */
+export function ownChanges(
+  changes: StorageChanges,
+  areaName: string
+): StorageChanges {
+  return Object.fromEntries(
+    Object.entries(changes).filter(([key]) => areaOf(key) === areaName)
+  )
 }
 
 /**

@@ -36,7 +36,7 @@ const randomSalt = (length: number) =>
 
 /**
  * The API as seen by the extension, behind a stubbed `fetch`. It follows
- * packages/api/README.md, "Login keys", and records every request.
+ * packages/api/README.md, "Login keys" and "PIN unlock", and records every request.
  */
 export class FakeAuthServer {
   accounts = new Map<string, Account>()
@@ -45,6 +45,7 @@ export class FakeAuthServer {
   /** Tokens of ended sessions, with the code they are refused with */
   ended = new Map<string, string>()
   private tokens = 0
+  pins = new Map<string, { proof: string; share: string; failed: number }>()
   requests: { path: string; body: string }[] = []
   /**
    * Answer a path differently: return undefined to go on as usual.
@@ -136,6 +137,32 @@ export class FakeAuthServer {
     }
   }
 
+  private answerPin(method: string, id: string, body: Body): Reply {
+    const ok: Reply = { status: 200, body: { ok: true } }
+    if (method === 'DELETE') {
+      this.pins.delete(id)
+      return ok
+    }
+    if (method === 'PUT') {
+      this.pins.set(id, { proof: body.proof, share: body.share, failed: 0 })
+      return ok
+    }
+    const pin = this.pins.get(id)
+    if (!pin) return error(404, 'PIN not set')
+    if (body.proof === pin.proof) {
+      pin.failed = 0
+      return { status: 200, body: { share: pin.share } }
+    }
+    if (++pin.failed >= 3) this.pins.delete(id)
+    return {
+      status: 403,
+      body: {
+        error: 'Invalid PIN',
+        details: { attempts_left: 3 - pin.failed }
+      }
+    }
+  }
+
   private answer(route: string, body: Body, token?: string): Reply {
     const byLogin = this.accounts.get(body.login)
     const session = this.sessions.find((s) => s.token === token)
@@ -198,6 +225,10 @@ export class FakeAuthServer {
         ? { status: 200, body: { ok: true } }
         : error(404, 'Session not found')
     }
+    const pinRoute =
+      /^(PUT|POST|DELETE) \/pin\/([\w-]{16,64})(\/unlock)?$/.exec(route)
+    if (pinRoute) return this.answerPin(pinRoute[1], pinRoute[2], body)
+
     const manifest = this.manifests.get(user.userId)
     switch (route) {
       case 'POST /auth/upgrade':

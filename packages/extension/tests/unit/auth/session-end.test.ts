@@ -27,12 +27,7 @@ import {
   seedChromeStorage
 } from '../../helpers/chrome-storage'
 import { FakeAuthServer } from '../../helpers/fake-auth-server'
-import {
-  makeKeystore,
-  makeManifestData,
-  makePinStore,
-  makeSession
-} from '../../helpers/fixtures'
+import { makeKeystore, makePinStore, makeSession } from '../../helpers/fixtures'
 
 const keys = () => Object.keys(getChromeStorageSnapshot()).sort()
 const stored = <T>(key: string) => getChromeStorageSnapshot()[key] as T
@@ -51,7 +46,7 @@ beforeEach(() => {
   seedChromeStorage({
     [STORAGE_KEYS.SESSION]: makeSession({ userId, token }),
     [STORAGE_KEYS.KEYSTORE]: makeKeystore(),
-    [STORAGE_KEYS.MANIFEST]: makeManifestData(),
+    [STORAGE_KEYS.PIN_SHARE]: { pinId: 'p', share: 's' },
     [STORAGE_KEYS.ENCRYPTED_MANIFEST]: { ciphertext: 'x' },
     [STORAGE_KEYS.LAST_COLLECTION]: 'c1',
     [getPinStoreKey(userId)]: makePinStore({ userId }),
@@ -64,7 +59,33 @@ beforeEach(() => {
 })
 
 describe('a request with a session that is over', () => {
-  it('signs out and drops the PIN after a sign-out elsewhere', async () => {
+  it('signs out after a sign-out elsewhere, and keeps a PIN that needs the server', async () => {
+    const pinStore = { ...makePinStore({ userId }), version: 2 }
+    seedChromeStorage({ [getPinStoreKey(userId)]: pinStore })
+    server.endSessions(() => true)
+    await expect(apiClient('/vault')).rejects.toMatchObject({
+      status: 401,
+      code: 'session_revoked'
+    })
+    expect(keys()).toEqual(
+      [
+        STORAGE_KEYS.API_URL,
+        STORAGE_KEYS.SIGN_OUT_NOTICE,
+        getSettingsKey(userId),
+        getPinStoreKey(userId),
+        getLockStateKey(userId),
+        getPinStoreKey('u_other'),
+        MARK
+      ].sort()
+    )
+    expect(notice()).toEqual({
+      reason: 'session_revoked',
+      vaultWasOpen: true,
+      pinWasRemoved: false
+    })
+  })
+
+  it('drops a PIN of an earlier version, which this device can try alone', async () => {
     server.endSessions(() => true)
     await expect(apiClient('/vault')).rejects.toMatchObject({
       status: 401,
@@ -87,6 +108,9 @@ describe('a request with a session that is over', () => {
   })
 
   it('keeps the PIN after 30 days without connecting', async () => {
+    seedChromeStorage({
+      [getPinStoreKey(userId)]: { ...makePinStore({ userId }), version: 2 }
+    })
     server.endSessions(() => true, 'session_expired')
     await expect(apiClient('/vault')).rejects.toMatchObject({ status: 401 })
     expect(keys()).toContain(getPinStoreKey(userId))
@@ -212,6 +236,20 @@ it('leaves another account alone when forgetting a deleted one', async () => {
       getPinStoreKey(userId)
     ])
   )
+})
+
+it('does not store a PIN of an account that is deleted during its setup', async () => {
+  const { setupPin } = await import('@/lib/pin')
+  server.override = (path) => {
+    if (path.startsWith('/pin/')) void endSession(token, 'account_deleted')
+    return undefined
+  }
+  const keystore = makeKeystore({ mak: btoa('k'.repeat(32)) })
+  await expect(setupPin('493817', keystore, userId, userId)).rejects.toThrow(
+    'You were signed out'
+  )
+  expect(keys()).not.toContain(getPinStoreKey(userId))
+  expect(keys()).not.toContain(STORAGE_KEYS.PIN_SHARE)
 })
 
 it('does not bring back a session that ended during a PIN unlock', async () => {

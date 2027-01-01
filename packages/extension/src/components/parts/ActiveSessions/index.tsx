@@ -21,7 +21,7 @@ import styles from './styles.module.css'
 export const ACTIVE_SESSIONS_KEY = ['active-sessions']
 
 const WHAT_HAPPENS =
-  'The next time it contacts the server, it returns to the sign-in screen, and its copy of your vault and its PIN are removed. Changes not saved there are lost.'
+  'The next time it contacts the server, it returns to the sign-in screen, and its copy of your vault is removed. Changes not saved there are lost.'
 
 function getDeviceName({ browser, os }: ActiveSession): string {
   if (browser && os) return `${browser} on ${os}`
@@ -169,8 +169,8 @@ export function ActiveSessions() {
 
       <Text size='2' color='light'>
         A device loses access the next time it contacts the server. Until then,
-        someone who has it can still open the copy of your vault saved on it if
-        it was left unlocked, or with its PIN.
+        as long as its browser stays open, someone who has it can still open the
+        copy of your vault on it if it was left unlocked, or with its PIN.
       </Text>
 
       {!isError && sessions.length > 1 && (

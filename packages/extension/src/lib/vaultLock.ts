@@ -8,31 +8,21 @@ import {
   getSettingsKey,
   STORAGE_KEYS
 } from '@/lib/constants'
-import { clearStorageItems, setStorageItem } from '@/lib/storage'
-
-/** Readable without any key: must never outlive an unlocked vault */
-const UNLOCKED_ONLY_KEYS = [STORAGE_KEYS.KEYSTORE, STORAGE_KEYS.MANIFEST]
-
-/** Written by older versions, see loadManifestData() */
-const LEGACY_MANIFEST_META = 'manifest_meta'
+import { clearStorageItem, clearStorageItems } from '@/lib/storage'
 
 /**
- * Soft lock: drop the key and the decrypted manifest, keep the session and the
- * encrypted manifest so the vault can be reopened with the PIN, even offline.
- *
- * Secrets go first (in one change event), then the flag, so observers never see
- * keystore + is_locked at the same time (which would flash the PIN screen).
+ * Lock: drop the vault key. The session and the encrypted manifest stay, so the
+ * vault can be reopened with the PIN. Closing the browser has the same effect.
  */
-export async function lockVault(): Promise<void> {
-  await clearStorageItems(UNLOCKED_ONLY_KEYS)
-  await setStorageItem(STORAGE_KEYS.IS_SOFT_LOCKED, true)
+export function lockVault(): Promise<void> {
+  return clearStorageItem(STORAGE_KEYS.KEYSTORE)
 }
 
 const SESSION_KEYS = [
   STORAGE_KEYS.SESSION,
-  ...UNLOCKED_ONLY_KEYS,
+  STORAGE_KEYS.KEYSTORE,
+  STORAGE_KEYS.PIN_SHARE,
   STORAGE_KEYS.ENCRYPTED_MANIFEST,
-  STORAGE_KEYS.IS_SOFT_LOCKED,
   STORAGE_KEYS.LAST_COLLECTION,
   STORAGE_KEYS.LAST_SESSION_CHECK
 ]
@@ -45,8 +35,8 @@ const pinKeys = (userId: string) => [
 /**
  * Logout: drop everything tied to the session.
  * The PIN store and the PIN attempt counter persist, tied to the account.
- * @param pinOf - Drop the PIN of this account too, in the same change: a page
- *   that closes half-way must not leave it behind
+ * @param pinOf - Drop the PIN of this account too, in the same call: a page that
+ *   closes half-way must not leave it behind
  */
 export async function clearVaultStorage({
   pinOf
@@ -54,14 +44,9 @@ export async function clearVaultStorage({
   await clearStorageItems([...SESSION_KEYS, ...(pinOf ? pinKeys(pinOf) : [])])
 }
 
-/** Drop the PIN of an account, which would still open its vault key */
-export async function clearPinStorage(userId: string): Promise<void> {
-  await clearStorageItems(pinKeys(userId))
-}
-
 /**
- * The account was deleted: drop everything about it, in one change event. A new
- * key that holds something about an account must be added here.
+ * The account was deleted: drop everything about it, in one call. A new key that
+ * holds something about an account must be added here.
  *
  * The `login_key_account` marks stay (see lib/loginKeyAccounts). They contain no
  * login, and only if they outlive a deletion can a server not use a false one to
@@ -73,7 +58,7 @@ export async function clearAccountStorage(
   { keepVault = false } = {}
 ): Promise<void> {
   await clearStorageItems([
-    ...(keepVault ? [] : [...SESSION_KEYS, LEGACY_MANIFEST_META]),
+    ...(keepVault ? [] : SESSION_KEYS),
     ...pinKeys(userId),
     getSettingsKey(userId)
   ])

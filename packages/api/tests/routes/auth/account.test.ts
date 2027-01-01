@@ -27,6 +27,8 @@ const { createBookmark } =
 const { createTag } = await import('../../../src/repositories/tag.repository')
 const { createBookmarkTagLink } =
   await import('../../../src/repositories/bookmark-tag.repository')
+const { setDevicePin } =
+  await import('../../../src/repositories/device-pin.repository')
 const sessionRepository =
   await import('../../../src/repositories/session.repository')
 const { createSession } = sessionRepository
@@ -131,6 +133,8 @@ async function createAccount(name: string) {
     })
   ]
   expect(created.map(({ status }) => status)).toEqual([201, 201, 201])
+  const pin = { proof: randomLoginKey(), share: randomLoginKey() }
+  await request('PUT', `/pin/pin_of_${name}_12345678`, token, pin)
   return {
     login: name,
     authKey,
@@ -327,6 +331,14 @@ describe('POST /auth/delete', () => {
         updatedAt: 1
       }))
     expect(saveManifest).toThrow()
+    expect(() =>
+      setDevicePin({
+        userId,
+        pinId: 'pin_of_alice_12345678',
+        proof: randomLoginKey(),
+        share: Buffer.alloc(32)
+      })
+    ).toThrow()
     expect(() => vaultRepository.findOrCreateVault(userId, 'vlt_new')).toThrow()
 
     const item = {

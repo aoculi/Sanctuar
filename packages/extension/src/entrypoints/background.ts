@@ -8,7 +8,7 @@ import {
   type SavedUrlsMessage
 } from '@/lib/savedBadge'
 import { checkSession } from '@/lib/sessionCheck'
-import { getSettings, getStorageItem } from '@/lib/storage'
+import { getSettings, getStorageItem, ownChanges } from '@/lib/storage'
 
 declare const browser: typeof chrome | undefined
 
@@ -186,17 +186,8 @@ async function handleSavedUrlsUpdate(hashes: unknown): Promise<void> {
 
 async function checkAuthState(): Promise<boolean> {
   try {
-    const storageApi =
-      typeof browser !== 'undefined' && browser.storage
-        ? browser.storage
-        : chrome.storage
-
-    const result = await storageApi.local.get([
-      STORAGE_KEYS.SESSION,
-      STORAGE_KEYS.KEYSTORE
-    ])
-    const authSession = result[STORAGE_KEYS.SESSION] as AuthSession | undefined
-    const keystore = result[STORAGE_KEYS.KEYSTORE]
+    const authSession = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    const keystore = await getStorageItem(STORAGE_KEYS.KEYSTORE)
 
     return !!(
       authSession &&
@@ -219,18 +210,13 @@ export default defineBackground(() => {
       ? browser.storage
       : chrome.storage
 
-  storageApi.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'local') return
+  storageApi.onChanged.addListener((allChanges, areaName) => {
+    const changes = ownChanges(allChanges, areaName)
 
-    // Lock (auto or soft) and logout remove the keystore/manifest or the
-    // session: drop the saved-URL set and every badge right away
+    // A lock removes the keystore, a logout the session too: drop the
+    // saved-URL set and every badge right away
     const removed = (key: string) => !!changes[key] && !changes[key].newValue
-    if (
-      removed(STORAGE_KEYS.SESSION) ||
-      removed(STORAGE_KEYS.KEYSTORE) ||
-      removed(STORAGE_KEYS.MANIFEST) ||
-      changes[STORAGE_KEYS.IS_SOFT_LOCKED]?.newValue === true
-    ) {
+    if (removed(STORAGE_KEYS.SESSION) || removed(STORAGE_KEYS.KEYSTORE)) {
       clearSavedBadges()
     }
 
@@ -247,11 +233,7 @@ export default defineBackground(() => {
       })
     }
 
-    if (
-      changes[STORAGE_KEYS.SESSION] ||
-      changes[STORAGE_KEYS.KEYSTORE] ||
-      changes[STORAGE_KEYS.IS_SOFT_LOCKED]
-    ) {
+    if (changes[STORAGE_KEYS.SESSION] || changes[STORAGE_KEYS.KEYSTORE]) {
       checkAuthState().then((isAuthenticated) => {
         updateIconForAuthState(isAuthenticated)
         if (!isAuthenticated) clearSavedBadges()
@@ -287,6 +269,15 @@ export default defineBackground(() => {
   setInterval(() => {
     checkAndApplyAutoLock()
   }, AUTO_LOCK_CHECK_INTERVAL)
+
+  // Chrome stops the background, and the timer with it, after 30 idle seconds.
+  // An alarm wakes it up. Firefox keeps it running and has no permission for it.
+  if (chrome.alarms) {
+    chrome.alarms.onAlarm.addListener((alarm) => {
+      if (alarm.name === 'auto-lock') checkAndApplyAutoLock()
+    })
+    chrome.alarms.create('auto-lock', { periodInMinutes: 1 })
+  }
 
   checkAndApplyAutoLock()
 

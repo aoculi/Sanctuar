@@ -75,8 +75,8 @@ function DeleteAccountForm({
       </Text>
       <Text size='2' color='light'>
         Your other devices are signed out and their copy is removed the next
-        time they contact the server. Until then, a copy can still be opened on
-        them.
+        time they contact the server. Until then, as long as the browser stays
+        open, a copy can still be opened there.
       </Text>
 
       {/* Auto-locked while this was open */}

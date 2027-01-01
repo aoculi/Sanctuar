@@ -1,14 +1,18 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
 import { base64ToUint8Array, deriveKeyFromPassword } from '@/lib/crypto'
 import { decryptManifest } from '@/lib/manifest'
+import { getPinStore } from '@/lib/storage'
 import { unlock, unlockWithPin } from '@/lib/unlock'
 
 import {
+  closeBrowser,
   getChromeStorageSnapshot,
+  getDiskSnapshot,
   seedChromeStorage
 } from '../../helpers/chrome-storage'
+import { FakeAuthServer } from '../../helpers/fake-auth-server'
 import { makePinStore, makeSession } from '../../helpers/fixtures'
 import { GOLDEN, GOLDEN_MANIFEST } from '../../helpers/golden-vault'
 
@@ -51,8 +55,13 @@ async function unlockGolden(hkdfSalt: string | null) {
 
 describe('vaults created by earlier versions stay readable', () => {
   beforeEach(() => {
+    const server = new FakeAuthServer().install()
+    server.addPasswordAccount('sam', { userId: GOLDEN.userId })
     seedChromeStorage({
-      [STORAGE_KEYS.SESSION]: makeSession({ userId: GOLDEN.userId })
+      [STORAGE_KEYS.SESSION]: makeSession({
+        userId: GOLDEN.userId,
+        token: server.addSession(GOLDEN.userId).token
+      })
     })
   })
 
@@ -83,7 +92,7 @@ describe('vaults created by earlier versions stay readable', () => {
   )
 
   it(
-    'opens with a PIN that was set up earlier',
+    'opens with a PIN that was set up earlier, and replaces it',
     async () => {
       seedChromeStorage({
         [getPinStoreKey(GOLDEN.userId)]: makePinStore({
@@ -102,6 +111,22 @@ describe('vaults created by earlier versions stay readable', () => {
       expect(getChromeStorageSnapshot()[STORAGE_KEYS.KEYSTORE]).toMatchObject({
         mak: GOLDEN.mak
       })
+      expect(await openGoldenManifest()).toEqual(GOLDEN_MANIFEST)
+
+      // What allowed trying PINs on a copy of the disk is gone
+      await vi.waitFor(
+        async () =>
+          expect(await getPinStore(GOLDEN.userId)).toMatchObject({
+            version: 2
+          }),
+        10_000
+      )
+      const disk = JSON.stringify(getDiskSnapshot())
+      expect(disk).not.toContain(GOLDEN.pinHash)
+      expect(disk).not.toContain(GOLDEN.encryptedMak)
+
+      closeBrowser()
+      await unlockWithPin(GOLDEN.pin)
       expect(await openGoldenManifest()).toEqual(GOLDEN_MANIFEST)
     },
     FULL_COST_TIMEOUT

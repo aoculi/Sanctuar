@@ -3,7 +3,7 @@
  *
  * This module handles the unlock flow:
  * - Opens the master key with the key derived from the password (UEK)
- * - Stores MAK and aadContext in chrome.storage for manifest decryption
+ * - Keeps MAK and aadContext in memory (chrome.storage.session) for manifest decryption
  * - Provides zeroize functionality to clear sensitive data
  */
 
@@ -21,19 +21,24 @@ import {
 } from '@/lib/crypto'
 import { whenCryptoReady } from '@/lib/cryptoEnv'
 import {
-  incrementFailedPinAttempts,
+  recordFailedPinAttempt,
   resetLockState,
   getLockState
 } from '@/lib/lockState'
-import { decryptMakWithPin, verifyPin } from '@/lib/pin'
+import {
+  forgetShare,
+  openMakWithPin,
+  PIN_ERRORS,
+  PinRevokedError,
+  setupPin,
+  WrongPinError
+} from '@/lib/pin'
 import { withSessionLock } from '@/lib/sessionLock'
 import {
   getPinStore,
   getStorageItem,
   setStorageItem,
-  setStorageItems,
-  type AadContext,
-  type PinStoreData
+  type AadContext
 } from '@/lib/storage'
 
 /**
@@ -52,7 +57,7 @@ export function resetLockTimer(): Promise<void> {
 }
 
 /**
- * Keystore data stored in chrome.storage
+ * Vault key, in chrome.storage.session while the vault is unlocked
  */
 export type KeystoreData = {
   mak: string // base64-encoded MAK
@@ -118,7 +123,7 @@ export function unwrapMasterKey(
  * Performs the unlock flow:
  * 1. Unwraps or generates MK (Master Key) with the UEK
  * 2. Derives operational keys (KEK, MAK)
- * 3. Stores MAK and aadContext in chrome.storage
+ * 3. Stores MAK and aadContext in chrome.storage.session
  * 4. Zeroizes all intermediate keys
  *
  * @param input - Unlock parameters (uek, userId, vaultId, kdf, wrappedMk)
@@ -193,20 +198,15 @@ export async function unlock(input: UnlockInput): Promise<UnlockResult> {
       manifestLabel: AAD_LABELS.manifest
     }
 
-    // Store MAK and aadContext, clearing the lock flag in the same atomic write.
-    // This prevents the route guard from briefly seeing a 'locked' state
-    // (keystore set but IS_SOFT_LOCKED still true) that would flash the PIN screen.
     const keystoreData: KeystoreData = {
       mak: uint8ArrayToBase64(mak),
       aadContext
     }
-    await setStorageItems({
-      [STORAGE_KEYS.KEYSTORE]: keystoreData,
-      [STORAGE_KEYS.IS_SOFT_LOCKED]: false
-    })
+    await setStorageItem(STORAGE_KEYS.KEYSTORE, keystoreData)
 
-    // Reset lock state on successful unlock (clears failed PIN attempts)
-    await resetLockState(userId)
+    // Lift the PIN lockout. A PIN that needs the server's half stays locked out
+    // until renewPin() has set a new one.
+    if ((await getPinStore(userId))?.version !== 2) await resetLockState(userId)
 
     // Zeroize local temporaries (MK, KEK, MAK)
     cryptoZeroize(mk, kek, mak)
@@ -248,39 +248,54 @@ export async function unlockWithPin(pin: string): Promise<UnlockResult> {
   // Check lock state using user-specific key
   const lockState = await getLockState(session.userId)
   if (lockState.isHardLocked) {
-    throw new Error('Too many failed attempts. Please login with password.')
+    throw new Error(PIN_ERRORS.needsPassword)
   }
 
-  // Verify PIN and decrypt MAK
-  const isValid = await verifyPin(pin, pinStore)
-  if (!isValid) {
-    await incrementFailedPinAttempts(pinStore.userId)
-    throw new Error('Invalid PIN')
+  let mak: Uint8Array
+  try {
+    mak = await openMakWithPin(pin, pinStore)
+  } catch (error) {
+    if (error instanceof WrongPinError) {
+      const { isHardLocked } = await recordFailedPinAttempt(
+        session.userId,
+        error.attemptsLeft
+      )
+      if (isHardLocked) await forgetShare()
+    } else if (error instanceof PinRevokedError) {
+      await recordFailedPinAttempt(session.userId, 0)
+      await forgetShare()
+    }
+    throw error
   }
-
-  const mak = await decryptMakWithPin(pin, pinStore)
 
   const keystoreData: KeystoreData = {
     mak: uint8ArrayToBase64(mak),
     aadContext: pinStore.aadContext
   }
 
-  // Atomically restore keystore, clear the lock flag, and refresh the timer so
-  // observers never see keystore without a cleared is_locked (PIN screen flash).
   await withSessionLock(async () => {
-    // Checking the PIN takes a moment, in which this device may have been signed
-    // out or the token refreshed
+    // Logged out in another page meanwhile: the key must not come back
     const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-    if (current?.userId !== session.userId) throw new Error('No session found')
-    await setStorageItems({
-      [STORAGE_KEYS.KEYSTORE]: keystoreData,
-      [STORAGE_KEYS.IS_SOFT_LOCKED]: false,
-      [STORAGE_KEYS.SESSION]: { ...current, createdAt: Date.now() }
+    if (current?.userId !== session.userId) {
+      await forgetShare()
+      cryptoZeroize(mak)
+      throw new Error('No session found')
+    }
+    // The idle timer first, or the next check could lock the vault right away
+    await setStorageItem(STORAGE_KEYS.SESSION, {
+      ...current,
+      createdAt: Date.now()
     })
+    await setStorageItem(STORAGE_KEYS.KEYSTORE, keystoreData)
   })
+  await resetLockState(session.userId)
 
-  // Reset lock state on successful unlock
-  await resetLockState(pinStore.userId)
+  // Set up by an earlier version: replace it, or try again at the next unlock
+  if (pinStore.version !== 2) {
+    setupPin(pin, keystoreData, session.userId, pinStore.vaultId).catch(
+      (error) => console.warn('Failed to upgrade the PIN:', error)
+    )
+  }
 
   cryptoZeroize(mak)
 
