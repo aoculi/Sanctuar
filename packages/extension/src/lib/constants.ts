@@ -98,21 +98,43 @@ export const KEY_DERIVATION = {
   kek_info: 'VAULT/KEK v1',
   mak_info: 'VAULT/MAK v1',
   /** Changing it locks every account with a login key out */
-  auth_info: 'VAULT/AUTH v1'
+  auth_info: 'VAULT/AUTH v1',
+  pin_proof_info: 'VAULT/PIN-PROOF v1',
+  pin_key_info: 'VAULT/PIN-KEY v1',
+  pin_seal_info: 'VAULT/PIN-SEAL v1'
 }
 
-// Storage keys for chrome.storage.local
+// Storage keys. All in chrome.storage.local, on disk, except SESSION_AREA_KEYS
 export const STORAGE_KEYS = {
   SETTINGS: 'settings',
   SESSION: 'session',
-  KEYSTORE: 'keystore',
-  MANIFEST: 'manifest', // Decrypted manifest - only present while the vault is unlocked
-  ENCRYPTED_MANIFEST: 'encrypted_manifest', // Same manifest encrypted with the MAK - kept on lock for offline PIN unlock
-  IS_SOFT_LOCKED: 'is_locked', // Soft lock flag - vault locked but can unlock with PIN (vs hard lock requiring password)
+  KEYSTORE: 'keystore', // The vault key. Present = unlocked
+  PIN_SHARE: 'pin_share', // The server's half of the PIN unlock, for auto-locks while offline (see lib/pin)
+  ENCRYPTED_MANIFEST: 'encrypted_manifest', // The only local copy of the manifest
   API_URL: 'api_url', // Global API URL setting (not user-specific)
   LAST_COLLECTION: 'last_collection', // Collection id picked on the last save from the popup (an opaque id, no names)
   LIBRARY_SORT: 'library_sort' // How the library lists are sorted (see lib/bookmarkSort)
 } as const
+
+/**
+ * Kept in chrome.storage.session: in memory, never on disk, and gone when the
+ * browser closes, which locks the vault
+ */
+export const SESSION_AREA_KEYS: readonly string[] = [
+  STORAGE_KEYS.KEYSTORE,
+  STORAGE_KEYS.PIN_SHARE
+]
+
+/**
+ * Written to disk by earlier versions: the vault key, the decrypted manifest,
+ * its metadata and a lock flag
+ */
+export const LEGACY_LOCAL_KEYS = [
+  'keystore',
+  'manifest',
+  'manifest_meta',
+  'is_locked'
+]
 
 export function getPinStoreKey(userId: string): string {
   return `pin_store:${userId}`

@@ -18,6 +18,7 @@ import {
 import {
   getPinStore,
   getStorageItem,
+  ownChanges,
   setStorageItem
 } from '@/lib/storage'
 import { clearVaultStorage, lockVault } from '@/lib/vaultLock'
@@ -157,12 +158,9 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
       changes: { [key: string]: chrome.storage.StorageChange },
       areaName: string
     ) => {
-      // Only react to local storage changes for the session key
-      if (areaName !== 'local' || !changes[STORAGE_KEYS.SESSION]) {
-        return
-      }
+      const change = ownChanges(changes, areaName)[STORAGE_KEYS.SESSION]
+      if (!change) return
 
-      const change = changes[STORAGE_KEYS.SESSION]
       const newSession = change.newValue as AuthSession | undefined
 
       // Session was cleared (logout in another window)

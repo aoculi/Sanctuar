@@ -10,9 +10,8 @@ import { useBookmarkExport } from '@/components/hooks/useBookmarkExport'
 import { useBookmarkImport } from '@/components/hooks/useBookmarkImport'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { STORAGE_KEYS } from '@/lib/constants'
-import { setupPin, verifyPin } from '@/lib/pin'
+import { removePin, setupPin, verifyPin } from '@/lib/pin'
 import {
-  clearPinStore,
   getApiUrl,
   getPinStore,
   getStorageItem,
@@ -264,8 +263,7 @@ export default function Settings() {
     }
     setFields(newFields)
 
-    // Remove PIN store from storage (user-specific key)
-    await clearPinStore(session.userId)
+    await removePin(session.userId)
 
     // Save settings - only pass Settings properties, not fields (which includes apiUrl)
     await updateSettings({
@@ -543,8 +541,8 @@ export default function Settings() {
                   </Text>
                   <Text size='2' color='light'>
                     {fields.useCodePin
-                      ? 'Use a 6-digit PIN to quickly unlock after auto-lock timeout.'
-                      : 'Vault will never auto-lock. Close and reopen without re-entering password.'}
+                      ? 'Unlocks the vault after an auto-lock or a browser restart.'
+                      : 'Without a PIN, your password is needed after each browser restart.'}
                   </Text>
                 </div>
 

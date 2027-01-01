@@ -32,6 +32,7 @@ import { unlockWithPin, type KeystoreData } from '@/lib/unlock'
 import { clearVaultStorage, lockVault } from '@/lib/vaultLock'
 
 import {
+  closeBrowser,
   getChromeStorageSnapshot,
   seedChromeStorage
 } from '../../helpers/chrome-storage'
@@ -232,6 +233,25 @@ it('keeps the PIN working', async () => {
   expect(stored(STORAGE_KEYS.KEYSTORE)).toBeUndefined()
   await unlockWithPin('493817')
   expect(mak()).toBe(keystore.mak)
+
+  // Too many wrong PINs: the password brings the same PIN back
+  await lockVault()
+  for (const pin of ['1', '2', '3']) await unlockWithPin(pin).catch(() => {})
+  await expect(unlockWithPin('493817')).rejects.toThrow('Too many')
+  await authenticate('login', NEW)
+  closeBrowser()
+  await unlockWithPin('493817')
+  expect(mak()).toBe(keystore.mak)
+})
+
+it('ends the session it replaces when signing in after a restart', async () => {
+  seedChromeStorage({
+    [STORAGE_KEYS.SESSION]: { ...session(), token: 'before-restart' }
+  })
+  closeBrowser()
+  await authenticate('login', OLD)
+  expect(server.paths()).toContain('/auth/logout')
+  expect(session().token).not.toBe('before-restart')
 })
 
 it('does not sign in again after a logout during the change', async () => {

@@ -8,12 +8,23 @@ import {
   useState
 } from 'react'
 
+import { fetchVaultManifest } from '@/api/vault-api'
 import { useQueryVault } from '@/components/hooks/queries/useQueryVault'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { hashUrls, sendSavedUrls } from '@/lib/savedBadge'
 import { STORAGE_KEYS } from '@/lib/constants'
-import { encryptManifest, type EncryptedManifestPayload } from '@/lib/manifest'
-import { clearStorageItem, getStorageItem, setStorageItem } from '@/lib/storage'
+import {
+  decryptManifest,
+  encryptManifest,
+  KeysNotAvailableError,
+  type EncryptedManifestPayload
+} from '@/lib/manifest'
+import {
+  clearStorageItem,
+  getStorageItem,
+  ownChanges,
+  setStorageItem
+} from '@/lib/storage'
 import type { ManifestV1 } from '@/lib/types'
 
 export type StoredManifestData = {
@@ -22,28 +33,7 @@ export type StoredManifestData = {
   serverVersion: number
 }
 
-export async function loadManifestData(): Promise<StoredManifestData | null> {
-  const stored = await getStorageItem<StoredManifestData>(STORAGE_KEYS.MANIFEST)
-  if (stored?.manifest) {
-    return stored
-  }
-
-  const oldManifest = await getStorageItem<ManifestV1>(STORAGE_KEYS.MANIFEST)
-  if (oldManifest && 'items' in oldManifest) {
-    const oldMeta = await getStorageItem<{ etag: string; version: number }>(
-      'manifest_meta'
-    ).catch(() => null)
-    return {
-      manifest: oldManifest,
-      etag: oldMeta?.etag ?? null,
-      serverVersion: oldMeta?.version ?? oldManifest.version ?? 0
-    }
-  }
-
-  return null
-}
-
-/** The manifest as it may stay on disk while the vault is locked */
+/** The manifest as it is stored on this device */
 export type StoredEncryptedManifest = EncryptedManifestPayload & {
   etag: string | null
 }
@@ -54,9 +44,41 @@ export function loadEncryptedManifestData(): Promise<StoredEncryptedManifest | n
   )
 }
 
+async function openManifestData(
+  encrypted: StoredEncryptedManifest
+): Promise<StoredManifestData> {
+  return {
+    manifest: await decryptManifest(encrypted),
+    etag: encrypted.etag,
+    serverVersion: encrypted.version
+  }
+}
+
 /**
- * Store the decrypted manifest for the unlocked vault, plus an encrypted copy
- * that survives a lock.
+ * Open the local copy of the manifest, or the server's if there is none: an
+ * unlocked vault must never look empty because a copy is missing.
+ * @returns null if the vault is locked
+ */
+export async function loadManifestData(): Promise<StoredManifestData | null> {
+  if (!(await getStorageItem(STORAGE_KEYS.KEYSTORE))) return null
+
+  const local = await loadEncryptedManifestData()
+  if (local) {
+    try {
+      return await openManifestData(local)
+    } catch (error) {
+      if (error instanceof KeysNotAvailableError) return null
+      console.warn('Failed to open the local manifest:', error)
+    }
+  }
+
+  const data = await openManifestData(await fetchVaultManifest())
+  await saveManifestData(data)
+  return data
+}
+
+/**
+ * Store the manifest, encrypted
  * @throws KeysNotAvailableError if the vault is locked: nothing is written
  */
 export async function saveManifestData(
@@ -66,23 +88,12 @@ export async function saveManifestData(
     ...(await encryptManifest(data.manifest, data.serverVersion)),
     etag: data.etag
   }
-  await setStorageItem(STORAGE_KEYS.MANIFEST, data).catch(async () => {
-    // Storage full: the previous encrypted copy is the part we can do without
-    await clearStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST)
-    await setStorageItem(STORAGE_KEYS.MANIFEST, data)
-  })
-
-  // The vault may have been locked while we were encrypting or writing
-  if (!(await getStorageItem(STORAGE_KEYS.KEYSTORE))) {
-    await clearStorageItem(STORAGE_KEYS.MANIFEST)
-    return
-  }
 
   try {
     await setStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST, encrypted)
   } catch (error) {
-    // Most likely the storage quota on a very large vault. Only offline PIN
-    // unlock needs this copy, so drop the outdated one and carry on.
+    // Most likely the storage quota on a very large vault. Drop the outdated
+    // copy: the next page then loads the manifest from the server.
     console.warn('Failed to store the encrypted manifest:', error)
     await clearStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST).catch(() => {})
   }
@@ -130,9 +141,12 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
   const [serverVersion, setServerVersion] = useState(0)
   const [isLoading, setIsLoading] = useState(true)
   const isSavingRef = useRef(false)
+  /** Goes up with every change, so that a slower, older load is ignored */
+  const revisionRef = useRef(0)
 
   /** Drop every decrypted copy this page holds in memory */
   const forgetManifest = useCallback(() => {
+    revisionRef.current++
     setManifest(null)
     setEtag(null)
     setServerVersion(0)
@@ -140,8 +154,10 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
   }, [forgetSavedManifests])
 
   const loadManifest = useCallback(async () => {
+    const revision = ++revisionRef.current
     try {
       const data = await loadManifestData()
+      if (revision !== revisionRef.current) return
       if (data) {
         setManifest(data.manifest)
         setEtag(data.etag)
@@ -152,7 +168,7 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
         setServerVersion(0)
       }
     } catch (error) {
-      console.error('Failed to load manifest from storage:', error)
+      console.error('Failed to load the manifest:', error)
     } finally {
       setIsLoading(false)
     }
@@ -204,45 +220,31 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
       changes: { [key: string]: chrome.storage.StorageChange },
       areaName: string
     ) => {
-      if (areaName !== 'local') return
+      const changed = ownChanges(changes, areaName)
 
       // Locked or logged out, here or in another page
-      const keystoreChange = changes[STORAGE_KEYS.KEYSTORE]
+      const keystoreChange = changed[STORAGE_KEYS.KEYSTORE]
       if (keystoreChange && !keystoreChange.newValue) {
         forgetManifest()
         return
       }
 
-      if (!changes[STORAGE_KEYS.MANIFEST]) return
+      // Removed: no room for it, or a logout, which removes the keystore too
+      if (!changed[STORAGE_KEYS.ENCRYPTED_MANIFEST]?.newValue) return
 
       // Skip if we're the ones who triggered the save
       if (isSavingRef.current) {
         return
       }
 
-      const change = changes[STORAGE_KEYS.MANIFEST]
-      const newData = change.newValue as StoredManifestData | undefined
-
-      if (!newData || !newData.manifest) {
-        forgetManifest()
-        return
-      }
-
-      setManifest(newData.manifest)
-      setEtag(newData.etag)
-      setServerVersion(newData.serverVersion)
+      await loadManifest()
     }
 
     chrome.storage.onChanged.addListener(handleStorageChange)
     return () => {
       chrome.storage.onChanged.removeListener(handleStorageChange)
     }
-  }, [forgetManifest])
-
-  const clear = useCallback(() => {
-    forgetManifest()
-    clearStorageItem(STORAGE_KEYS.MANIFEST).catch(() => {})
-  }, [forgetManifest])
+  }, [forgetManifest, loadManifest])
 
   /**
    * Save an updated manifest to server and storage
@@ -273,6 +275,7 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
         isSavingRef.current = false
       }
 
+      revisionRef.current++
       setManifest({ ...result.manifest })
       setEtag(result.etag)
       setServerVersion(result.version)
@@ -287,6 +290,7 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
   }, [loadManifest])
 
   const setManifestFromLogin = useCallback((data: StoredManifestData) => {
+    revisionRef.current++
     setManifest(data.manifest)
     setEtag(data.etag)
     setServerVersion(data.serverVersion)
@@ -299,7 +303,7 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
     isSaving: saveManifestMutation.isPending,
     save,
     reload,
-    clear,
+    clear: forgetManifest,
     setManifestFromLogin
   }
 

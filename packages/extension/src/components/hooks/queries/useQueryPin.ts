@@ -41,6 +41,19 @@ async function relockVault(): Promise<void> {
   await lockVault().catch(() => {})
 }
 
+/** @throws if the server ended the session */
+async function refreshExpiredToken(): Promise<void> {
+  const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+  if (!session?.expiresAt || session.expiresAt - Date.now() > 60000) return
+  try {
+    await storeRefreshedToken(session.token, await fetchRefreshToken())
+  } catch (error) {
+    if ((error as ApiError)?.status === 401) throw error
+    // Offline: the unlock itself tells whether it can do without the server
+    console.warn('Token refresh failed in PIN unlock, continuing:', error)
+  }
+}
+
 export const useQueryPin = () => {
   const { setManifestFromLogin } = useManifest()
   const { setFlash, navigate } = useNavigation()
@@ -58,35 +71,13 @@ export const useQueryPin = () => {
       setLockState(state)
     },
     mutationFn: async (pin: string) => {
-      // Phase 1: Verify PIN and decrypt MAK (restores keystore)
+      // Phase 1: The PIN needs the server, and the token may have expired while
+      // the browser was closed
       setPhase('verifying')
-      const result = await unlockWithPin(pin)
+      await refreshExpiredToken()
 
-      // Phase 2: Check if token needs refresh before API calls
-      // This handles the case where the token expired while popup was closed
-      const currentSession = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-      if (currentSession && currentSession.expiresAt) {
-        const timeUntilExpiry = currentSession.expiresAt - Date.now()
-        // If token is expired or expires in less than 60 seconds, refresh it
-        if (timeUntilExpiry <= 60000) {
-          try {
-            const refreshResponse = await fetchRefreshToken()
-            await storeRefreshedToken(currentSession.token, refreshResponse)
-          } catch (error) {
-            const apiError = error as ApiError
-            if (apiError?.status === 401) {
-              // Session is expired server-side — re-lock and surface the error
-              await relockVault()
-              const sessionExpiredError = new Error('Session expired. Please login again.')
-              ;(sessionExpiredError as ApiError & Error).status = 401
-              throw sessionExpiredError
-            }
-            // For other errors (network issues), continue and let the manifest
-            // fetch attempt handle it
-            console.warn('Token refresh failed in PIN unlock, continuing:', error)
-          }
-        }
-      }
+      // Phase 2: Open the vault key
+      const result = await unlockWithPin(pin)
 
       // Phase 3: Fetch and decrypt manifest from server
       setPhase('loading')

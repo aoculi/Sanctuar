@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/api/vault-api', () => ({
   fetchVault: vi.fn(),
@@ -19,10 +19,11 @@ vi.mock('@/lib/savedBadge', () => ({
   sendSavedUrls: vi.fn()
 }))
 
-import { putVaultManifest } from '@/api/vault-api'
+import { fetchVaultManifest, putVaultManifest } from '@/api/vault-api'
 import {
   ManifestProvider,
   loadEncryptedManifestData,
+  loadManifestData,
   saveManifestData,
   useManifest
 } from '@/components/hooks/providers/useManifestProvider'
@@ -46,6 +47,8 @@ function seedUnlocked() {
   seedChromeStorage(unlockedVaultStorage(makeSession(), makeRealKeystore()))
 }
 
+beforeEach(() => vi.mocked(fetchVaultManifest).mockReset())
+
 describe('saveManifestData', () => {
   it('stores an encrypted copy that decrypts to the same manifest', async () => {
     seedUnlocked()
@@ -67,32 +70,13 @@ describe('saveManifestData', () => {
     expect(JSON.stringify(getChromeStorageSnapshot())).not.toContain(SECRET_URL)
   })
 
-  it('takes the decrypted manifest back when the vault locks during the write', async () => {
-    seedUnlocked()
-    const lockOnWrite = (changes: Record<string, unknown>) => {
-      if (changes[STORAGE_KEYS.MANIFEST]) {
-        chrome.storage.onChanged.removeListener(lockOnWrite)
-        // The auto-lock removed the manifest just before this write landed
-        chrome.storage.local.remove(STORAGE_KEYS.KEYSTORE)
-      }
-    }
-    chrome.storage.onChanged.addListener(lockOnWrite)
-
-    await saveManifestData(makeManifestData())
-
-    expect(JSON.stringify(getChromeStorageSnapshot())).not.toContain(SECRET_URL)
-  })
-
   it('leaves no encrypted copy behind a logout that lands during the write', async () => {
     seedUnlocked()
     const logoutOnWrite = (changes: Record<string, unknown>) => {
       if (changes[STORAGE_KEYS.ENCRYPTED_MANIFEST]) {
         chrome.storage.onChanged.removeListener(logoutOnWrite)
-        chrome.storage.local.remove([
-          STORAGE_KEYS.SESSION,
-          STORAGE_KEYS.KEYSTORE,
-          STORAGE_KEYS.MANIFEST
-        ])
+        chrome.storage.local.remove(STORAGE_KEYS.SESSION)
+        chrome.storage.session.remove(STORAGE_KEYS.KEYSTORE)
       }
     }
     chrome.storage.onChanged.addListener(logoutOnWrite)
@@ -123,27 +107,61 @@ describe('saveManifestData', () => {
     }) as never)
   }
 
-  it('gives up the old encrypted copy when the manifest no longer fits', async () => {
+  it('drops an outdated copy when there is no room for the new one', async () => {
     seedUnlocked()
     seedChromeStorage({ [STORAGE_KEYS.ENCRYPTED_MANIFEST]: { version: 2 } })
-    mockQuota(
-      () => STORAGE_KEYS.ENCRYPTED_MANIFEST in getChromeStorageSnapshot()
-    )
-
-    await saveManifestData(makeManifestData())
-
-    expect(getChromeStorageSnapshot()[STORAGE_KEYS.MANIFEST]).toBeDefined()
-  })
-
-  it('still saves when there is no room for the encrypted copy', async () => {
-    seedUnlocked()
     mockQuota((items) => STORAGE_KEYS.ENCRYPTED_MANIFEST in items)
 
     await saveManifestData(makeManifestData())
 
-    const snapshot = getChromeStorageSnapshot()
-    expect(snapshot[STORAGE_KEYS.MANIFEST]).toBeDefined()
-    expect(snapshot[STORAGE_KEYS.ENCRYPTED_MANIFEST]).toBeUndefined()
+    expect(
+      getChromeStorageSnapshot()[STORAGE_KEYS.ENCRYPTED_MANIFEST]
+    ).toBeUndefined()
+  })
+})
+
+describe('loadManifestData', () => {
+  /** What the server would return for the test manifest */
+  async function encryptedOnServer() {
+    seedUnlocked()
+    await saveManifestData(makeManifestData())
+    const encrypted = (await loadEncryptedManifestData())!
+    await chrome.storage.local.remove(STORAGE_KEYS.ENCRYPTED_MANIFEST)
+    return { ...encrypted, vault_id: 'v', updated_at: 1, etag: 'etag-3' }
+  }
+
+  it('opens the copy on disk without the server', async () => {
+    seedUnlocked()
+    await saveManifestData(makeManifestData())
+
+    expect(await loadManifestData()).toEqual(makeManifestData())
+    expect(fetchVaultManifest).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['is missing', undefined],
+    [
+      'cannot be opened',
+      { version: 3, nonce: btoa('n'.repeat(24)), ciphertext: 'YWJj' }
+    ]
+  ])('asks the server when the copy on disk %s', async (_name, copy) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(fetchVaultManifest).mockResolvedValue(await encryptedOnServer())
+    if (copy) seedChromeStorage({ [STORAGE_KEYS.ENCRYPTED_MANIFEST]: copy })
+
+    expect(await loadManifestData()).toEqual(makeManifestData())
+    expect(await decryptManifest((await loadEncryptedManifestData())!)).toEqual(
+      makeManifestData().manifest
+    )
+  })
+
+  it('opens nothing while locked', async () => {
+    seedUnlocked()
+    await saveManifestData(makeManifestData())
+    await lockVault()
+
+    expect(await loadManifestData()).toBeNull()
+    expect(fetchVaultManifest).not.toHaveBeenCalled()
   })
 })
 
@@ -151,7 +169,7 @@ describe('open page when the vault locks', () => {
   async function renderUnlocked() {
     seedUnlocked()
     const data = makeManifestData()
-    seedChromeStorage({ [STORAGE_KEYS.MANIFEST]: data })
+    await saveManifestData(data)
     const queryClient = new QueryClient()
     const { result } = renderHook(() => useManifest(), {
       wrapper: ({ children }: { children: ReactNode }) => (
@@ -192,10 +210,20 @@ describe('open page when the vault locks', () => {
     const { result } = await renderUnlocked()
 
     await act(async () => {
-      await chrome.storage.local.remove(STORAGE_KEYS.KEYSTORE)
+      await chrome.storage.session.remove(STORAGE_KEYS.KEYSTORE)
     })
 
     expect(result.current.manifest).toBeNull()
+  })
+
+  it('shows what another page saved', async () => {
+    const { result, edited } = await renderUnlocked()
+
+    await act(() =>
+      saveManifestData({ manifest: edited, etag: 'etag-4', serverVersion: 4 })
+    )
+
+    await waitFor(() => expect(result.current.manifest).toEqual(edited))
   })
 
   it('forgets the save the hook itself still points to', async () => {
