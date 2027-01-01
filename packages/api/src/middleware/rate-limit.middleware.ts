@@ -21,8 +21,8 @@ interface RateLimitEntry {
  * - refreshLimits: Track refresh attempts per user ID
  * - preloginLimits: Track salt lookups per IP address
  * - credentialLimits: Track login upgrades, password changes and account
- *   deletions per user ID
- * - saveLimits: Track saves of the manifest per user ID
+ *   deletions per session
+ * - saveLimits: Track saves of the manifest per session
  */
 const rateLimitStore = {
   ipLimits: new Map<string, RateLimitEntry>(),
@@ -187,8 +187,10 @@ export const rateLimitPrelogin = every(async (c: Context, next: Next) => {
 
 /**
  * Protection for the endpoints that check a password or login key within a
- * session, in this order: body size, session, limit per user, so that a stolen
- * session cannot be used to guess them. The body limit must come first: it
+ * session, in this order: body size, session, limit per session, so that a stolen
+ * one cannot be used to guess them. Not per user: whoever stole it could then keep
+ * the owner from changing the password, which is what ends that session. New
+ * sessions need the password, so nobody gets more attempts that way. The body limit must come first: it
  * replaces the raw request, which requireAuth stores the user ID on.
  */
 export const requireAuthForCredentials = every(
@@ -196,8 +198,8 @@ export const requireAuthForCredentials = every(
   requireAuth,
   async (c: Context, next: Next) => {
     cleanupExpiredEntries()
-    const userId = (c.req.raw as any).userId as string
-    const limit = checkRateLimit(rateLimitStore.credentialLimits, userId)
+    const jwtId = (c.req.raw as any).jwtId as string
+    const limit = checkRateLimit(rateLimitStore.credentialLimits, jwtId)
     if (limit.isLimited) {
       return tooManyRequests(c, config.rateLimit.auth.maxAttempts, limit)
     }
@@ -206,13 +208,14 @@ export const requireAuthForCredentials = every(
 )
 
 /**
- * Limit saves of the manifest per user. Use it after requireAuth
+ * Limit saves of the manifest. Per session, so that a stolen one cannot keep the
+ * owner from repairing the vault. Use it after requireAuth
  */
 export async function rateLimitSaves(c: Context, next: Next) {
   cleanupExpiredEntries()
   const limits = config.rateLimit.saves
-  const userId = (c.req.raw as any).userId as string
-  const limit = checkRateLimit(rateLimitStore.saveLimits, userId, limits)
+  const jwtId = (c.req.raw as any).jwtId as string
+  const limit = checkRateLimit(rateLimitStore.saveLimits, jwtId, limits)
   if (limit.isLimited) return tooManyRequests(c, limits.maxAttempts, limit)
   await next()
 }

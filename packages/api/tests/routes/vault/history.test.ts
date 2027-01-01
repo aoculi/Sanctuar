@@ -360,6 +360,35 @@ describe('vault history and a stolen session', () => {
     expect(contents()).toEqual(['one'])
   })
 
+  it('cannot use up the limits that its owner needs to get rid of it', async () => {
+    const owner = await request('POST', '/auth/login', undefined, {
+      login: 'alice',
+      auth_key: alice.loginKey
+    })
+    for (const [method, path, { maxAttempts }] of [
+      ['PUT', '/vault/manifest', config.rateLimit.saves],
+      ['POST', '/auth/password', config.rateLimit.auth]
+    ] as const) {
+      let status = 0
+      for (let i = 0; i <= maxAttempts; i++) {
+        status = (await request(method, path, alice.token, {})).status
+      }
+      expect(status).toBe(429)
+    }
+
+    expect((await put(owner.body.token, 'repaired')).status).toBe(201)
+    const kdfSalt = newKdfSalt()
+    const next = await deriveKeys('new password', kdfSalt)
+    const changed = await request('POST', '/auth/password', owner.body.token, {
+      auth_key: alice.loginKey,
+      new_auth_key: next.loginKey,
+      new_kdf_salt: kdfSalt,
+      wrapped_mk: wrapMasterKey(alice.masterKey, next.uek)
+    })
+    expect(changed.status).toBe(200)
+    expect((await request('GET', '/vault', alice.token)).status).toBe(401)
+  })
+
   it('limits how fast versions can be saved', async () => {
     const { maxAttempts } = config.rateLimit.saves
     config.rateLimit.saves.maxAttempts = 3

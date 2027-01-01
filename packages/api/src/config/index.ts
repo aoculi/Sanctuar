@@ -55,7 +55,7 @@ export const config = {
       maxAttempts: 20,
       windowMs: 60 * 1000
     },
-    // Saves of the manifest, per user. Far more than someone can make by hand:
+    // Saves of the manifest, per session. Far more than someone can make by hand:
     // it only slows down a stolen session that floods the history
     saves: {
       maxAttempts: 120,
