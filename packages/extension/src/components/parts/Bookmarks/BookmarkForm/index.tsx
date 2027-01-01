@@ -1,5 +1,5 @@
 import { Check, Globe, Loader2, RefreshCw } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
 import { useCollections } from '@/components/hooks/useCollections'
 import { useTags } from '@/components/hooks/useTags'
@@ -8,7 +8,8 @@ import { getFaviconUrl } from '@/lib/utils'
 import {
   MAX_DESCRIPTION_LENGTH,
   MAX_TAGS_PER_ITEM,
-  normalizeDescription
+  normalizeDescription,
+  validateBookmarkUrl
 } from '@/lib/validation'
 
 import Button from '@/components/ui/Button'
@@ -35,6 +36,8 @@ export type BookmarkFormData = {
 interface BookmarkFormProps {
   /** Initial data for editing, or partial data for new bookmarks */
   initialData?: Partial<BookmarkFormData>
+  /** URL the bookmark already has; always valid, whatever its protocol */
+  savedUrl?: string
   /** Called when form is submitted with validated data */
   onSubmit: (data: BookmarkFormData) => void
   /** Whether the form is currently submitting */
@@ -72,6 +75,7 @@ const emptyFormData: BookmarkFormData = {
 
 export default function BookmarkForm({
   initialData,
+  savedUrl,
   onSubmit,
   isSubmitting = false,
   submitLabel = 'Save',
@@ -84,6 +88,9 @@ export default function BookmarkForm({
   secondaryAction
 }: BookmarkFormProps) {
   const noteRef = useRef<HTMLTextAreaElement>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
+  const urlRef = useRef<HTMLInputElement>(null)
+  const id = useId()
   const { collections, createCollection } = useCollections()
   const { tags, createTag } = useTags()
 
@@ -129,28 +136,8 @@ export default function BookmarkForm({
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {}
 
-    // URL validation
-    if (!form.url?.trim()) {
-      newErrors.url = 'URL is required'
-    } else {
-      try {
-        const parsed = new URL(form.url?.trim())
-        const allowedProtocols = [
-          'http:',
-          'https:',
-          'javascript:',
-          'file:',
-          'data:',
-          'about:'
-        ]
-        if (!allowedProtocols.includes(parsed.protocol)) {
-          newErrors.url =
-            'URL must use a valid protocol (http://, https://, javascript:, etc.)'
-        }
-      } catch {
-        newErrors.url = 'Please enter a valid URL'
-      }
-    }
+    const urlError = validateBookmarkUrl(form.url ?? '', savedUrl)
+    if (urlError) newErrors.url = urlError
 
     // Title validation
     if (!form.title?.trim()) {
@@ -163,6 +150,8 @@ export default function BookmarkForm({
     }
 
     setErrors(newErrors)
+    if (newErrors.title) titleRef.current?.focus()
+    else if (newErrors.url) urlRef.current?.focus()
     return Object.keys(newErrors).length === 0
   }
 
@@ -228,6 +217,7 @@ export default function BookmarkForm({
     <form
       onSubmit={handleSubmit}
       onKeyDown={handleKeyDown}
+      noValidate
       className={`${styles.form} ${layout === 'popup' ? styles.popup : ''}`}
     >
       <div className={styles.content}>
@@ -248,8 +238,11 @@ export default function BookmarkForm({
           </div>
           <div className={styles.headerInfo}>
             <input
+              ref={titleRef}
               type='text'
               aria-label='Title'
+              aria-invalid={!!errors.title}
+              aria-describedby={errors.title ? `${id}-title-error` : undefined}
               className={`${styles.titleInput} ${errors.title ? styles.inputError : ''}`}
               value={form.title}
               onChange={(e) => {
@@ -260,8 +253,11 @@ export default function BookmarkForm({
               placeholder='Bookmark title'
             />
             <input
+              ref={urlRef}
               type='url'
               aria-label='URL'
+              aria-invalid={!!errors.url}
+              aria-describedby={errors.url ? `${id}-url-error` : undefined}
               className={`${styles.urlInput} ${errors.url ? styles.inputError : ''}`}
               value={form.url}
               onChange={(e) => {
@@ -319,12 +315,16 @@ export default function BookmarkForm({
         </div>
 
         {(errors.title || errors.url) && (
-          <div className={styles.headerErrors}>
+          <div className={styles.headerErrors} role='alert'>
             {errors.title && (
-              <span className={styles.fieldError}>{errors.title}</span>
+              <span id={`${id}-title-error`} className={styles.fieldError}>
+                {errors.title}
+              </span>
             )}
             {errors.url && (
-              <span className={styles.fieldError}>{errors.url}</span>
+              <span id={`${id}-url-error`} className={styles.fieldError}>
+                {errors.url}
+              </span>
             )}
           </div>
         )}

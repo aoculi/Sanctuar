@@ -7,23 +7,29 @@ export const MAX_COLLECTION_NAME_LENGTH = 50
 export const MAX_DESCRIPTION_LENGTH = 300
 export const MANIFEST_SIZE_WARNING_THRESHOLD = 4 * 1024 * 1024 // 4MB (warn before 5MB limit)
 
+const ALLOWED_PROTOCOLS = ['http:', 'https:', 'file:', 'data:', 'about:']
+
+export const BOOKMARKLET_ERROR =
+  "Bookmarklets (javascript: links) can't be saved, because browsers don't let Sanctuar run them"
+
 /**
- * URL validation - allows http, https, javascript, and other common bookmark protocols
- * JavaScript URLs (bookmarklets) and other protocols are valid bookmarks
+ * True for a `javascript:` URL. New ones are refused (they can't run from an
+ * extension page), but vaults may still hold some from earlier versions.
+ */
+export function isBookmarklet(url: string): boolean {
+  try {
+    return new URL(url.trim()).protocol === 'javascript:'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * URL validation - allows http, https and other common bookmark protocols
  */
 export function isValidUrl(url: string): boolean {
   try {
-    const parsed = new URL(url)
-    // Allow common bookmark protocols
-    const allowedProtocols = [
-      'http:',
-      'https:',
-      'javascript:',
-      'file:',
-      'data:',
-      'about:'
-    ]
-    return allowedProtocols.includes(parsed.protocol)
+    return ALLOWED_PROTOCOLS.includes(new URL(url).protocol)
   } catch {
     // If URL parsing fails, it's not a valid URL
     return false
@@ -31,23 +37,40 @@ export function isValidUrl(url: string): boolean {
 }
 
 /**
- * Bookmark input validation
+ * Error message for a bookmark URL, or null when it can be saved.
+ * `savedUrl` is the URL the bookmark already has: leaving it unchanged is
+ * always fine, so an old bookmarklet can still be renamed or tagged.
  */
-export function validateBookmarkInput(data: {
-  url: string
-  title: string
-  note: string
-  picture: string
-  tags: string[]
-}): string | null {
-  if (!data.url.trim()) {
-    return 'URL is required'
-  }
-
-  const trimmedUrl = data.url.trim()
+export function validateBookmarkUrl(
+  url: string,
+  savedUrl?: string
+): string | null {
+  const trimmedUrl = url.trim()
+  if (!trimmedUrl) return 'URL is required'
+  if (savedUrl !== undefined && trimmedUrl === savedUrl.trim()) return null
+  if (isBookmarklet(trimmedUrl)) return BOOKMARKLET_ERROR
   if (!isValidUrl(trimmedUrl)) {
-    return 'Please enter a valid URL (http://, https://, javascript:, etc.)'
+    return 'Please enter a valid URL, such as https://example.com'
   }
+  return null
+}
+
+/**
+ * Bookmark input validation
+ * @param savedUrl - Current URL when editing an existing bookmark
+ */
+export function validateBookmarkInput(
+  data: {
+    url: string
+    title: string
+    note: string
+    picture: string
+    tags: string[]
+  },
+  savedUrl?: string
+): string | null {
+  const urlError = validateBookmarkUrl(data.url, savedUrl)
+  if (urlError) return urlError
 
   if (!data.title.trim()) {
     return 'Title is required'
