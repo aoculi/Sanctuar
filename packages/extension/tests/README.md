@@ -28,6 +28,9 @@ pnpm test:auth            # API + extension auth-related tests
 | `unit/unlock/pin-unlock-offline.test.tsx` | Offline PIN unlock from the encrypted manifest |
 | `unit/manifest/manifest-at-rest.test.tsx` | What stays on disk and in memory after a lock |
 | `unit/lib/storage.test.ts` | Atomic `setStorageItems` |
+| `unit/crypto/vault-compatibility.test.ts` | Fixed vectors at full Argon2id cost: existing vaults must stay readable |
+| `unit/crypto/*.test.ts` | Encryption, password unlock, PIN setup, unlock and lockout (light Argon2id) |
+| `unit/components/collection-icons.test.tsx` | Every saved icon name keeps its icon |
 | `integration/cold-start-flow.test.ts` | Long idle → PIN screen with session preserved |
 
 ## Adding tests
