@@ -271,13 +271,29 @@ export type SaveManifestApi = {
   fetch: () => Promise<EncryptedManifest>
 }
 
+/** The server refuses the manifest because it is over its size limit */
+export class VaultFullError extends Error {
+  readonly status = 413
+
+  constructor() {
+    super(
+      'Your vault is full, so this change was not saved. ' +
+        'Delete some bookmarks, then try again.'
+    )
+    this.name = 'VaultFullError'
+  }
+}
+
+/** How many times to merge and retry when other devices keep saving first */
+const MAX_MERGE_ATTEMPTS = 3
+
 /**
  * Encrypts and saves a manifest to the server with automatic conflict resolution
  *
  * On 409 conflict:
  * 1. Fetches the latest server manifest
  * 2. Performs 3-way merge (base, local, remote)
- * 3. Retries save with merged result
+ * 3. Retries save with merged result, up to MAX_MERGE_ATTEMPTS times
  *
  * @param input - The manifest data and version info
  * @param api - API functions for save and fetch
@@ -302,54 +318,64 @@ export async function saveManifest(
       headers['If-Match'] = currentEtag
     }
 
-    return api.save({ body: encrypted, headers })
+    try {
+      return await api.save({ body: encrypted, headers })
+    } catch (error) {
+      throw hasStatus(error, 413) ? new VaultFullError() : error
+    }
   }
 
+  let conflict: unknown
   try {
     const response = await attemptSave(manifest, serverVersion, etag)
     return { ...response, manifest }
   } catch (error: unknown) {
-    // Handle conflict (409)
-    if (isConflictError(error) && baseSnapshot) {
-      const { threeWayMerge } = await import('@/lib/conflictResolution')
+    if (!hasStatus(error, 409) || !baseSnapshot) throw error
+    conflict = error
+  }
 
-      // Fetch latest from server
-      const serverData = await api.fetch()
-      const remoteManifest = await decryptManifest(serverData)
+  const { threeWayMerge } = await import('@/lib/conflictResolution')
 
-      // 3-way merge
-      const resolution = threeWayMerge({
-        base: baseSnapshot,
-        local: manifest,
-        remote: remoteManifest
-      })
+  for (let attempt = 0; attempt < MAX_MERGE_ATTEMPTS; attempt++) {
+    // Fetch latest from server
+    const serverData = await api.fetch()
+    const remoteManifest = await decryptManifest(serverData)
 
-      // Retry with merged manifest
+    // If the server went back in time (restored backup), what it misses was
+    // not deleted by anyone: merge without a base, which keeps everything
+    const isNewerThanBase =
+      serverData.version > serverVersion || serverData.etag === etag
+
+    const { merged } = threeWayMerge({
+      base: isNewerThanBase ? baseSnapshot : createEmptyManifest(0),
+      local: manifest,
+      remote: remoteManifest
+    })
+
+    try {
       const response = await attemptSave(
-        resolution.merged,
+        merged,
         serverData.version,
         serverData.etag
       )
-
-      return {
-        ...response,
-        manifest: resolution.merged,
-        conflictResolved: true
-      }
+      return { ...response, manifest: merged, conflictResolved: true }
+    } catch (error: unknown) {
+      if (!hasStatus(error, 409)) throw error
+      conflict = error
     }
-
-    throw error
   }
+
+  throw conflict
 }
 
 /**
- * Check if an error is a 409 conflict
+ * Check the HTTP status of an API error
  */
-function isConflictError(error: unknown): boolean {
+function hasStatus(error: unknown, status: number): boolean {
   return (
     typeof error === 'object' &&
     error !== null &&
     'status' in error &&
-    (error as { status: number }).status === 409
+    error.status === status
   )
 }
