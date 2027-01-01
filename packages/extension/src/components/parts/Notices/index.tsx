@@ -5,6 +5,7 @@ import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvi
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useBookmarkExport } from '@/components/hooks/useBookmarkExport'
 import { useLogout } from '@/components/hooks/useLogout'
+import { EXPORT_CONTENTS } from '@/lib/bookmarkExport'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { getStorageItem } from '@/lib/storage'
 import { openExtensionPage } from '@/lib/tabs'
@@ -114,9 +115,7 @@ function LibraryNotice() {
         </>
       }
     >
-      {UNKNOWN_SESSION} Export them before you sign in again. The file has their
-      titles, addresses, dates and collections. It leaves out the rest, such as
-      notes, descriptions and tags. It is not encrypted.
+      {UNKNOWN_SESSION} Export them before you sign in again. {EXPORT_CONTENTS}
       {logoutDialog}
     </Notice>
   )

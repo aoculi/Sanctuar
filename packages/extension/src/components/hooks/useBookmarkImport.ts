@@ -2,10 +2,10 @@ import { useState } from 'react'
 
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
-import { useTags } from '@/components/hooks/useTags'
 
 import {
   createCollectionsFromTree,
+  getFolderKey,
   prepareBookmarksForImport,
   processBookmarkImport
 } from '@/lib/bookmarkImport'
@@ -31,7 +31,6 @@ export function useBookmarkImport(
   const { preserveFolderStructure, importDuplicates } = options
 
   const toast = useToast()
-  const { tags } = useTags()
   const { manifest, reload: reloadManifest, save } = useManifest()
 
   const [importFile, setImportFile] = useState<File | null>(null)
@@ -54,11 +53,7 @@ export function useBookmarkImport(
 
     try {
       // Step 1: Process the bookmark file
-      const processResult = await processBookmarkImport({
-        file: importFile,
-        preserveFolderStructure,
-        existingTags: tags
-      })
+      const processResult = await processBookmarkImport({ file: importFile })
 
       if (processResult.errors.length > 0) {
         console.warn('Import warnings:', processResult.errors)
@@ -94,7 +89,8 @@ export function useBookmarkImport(
       // Step 3: Prepare bookmarks
       const prepareResult = prepareBookmarksForImport({
         bookmarksWithPaths: processResult.bookmarksWithPaths,
-        preserveFolderStructure,
+        tagByFolder: preserveFolderStructure && !processResult.isSanctuarFile,
+        pinnedTags: processResult.pinnedTags,
         importDuplicates,
         tags: manifest.tags || [],
         existingBookmarks: manifest.items || []
@@ -112,42 +108,33 @@ export function useBookmarkImport(
       }
 
       // Step 4: Create bookmarks with collection IDs
-      const now = Date.now()
-      const urlToPath = new Map<string, string[]>()
-      processResult.bookmarksWithPaths.forEach(({ bookmark, folderPath }) => {
-        const key = bookmark.url.trim().toLowerCase()
-        if (!urlToPath.has(key)) {
-          urlToPath.set(key, folderPath)
-        }
-      })
-
       const newBookmarks: Bookmark[] = []
       let invalidCount = 0
-      for (const bookmark of prepareResult.bookmarksToImport) {
+      for (const imported of prepareResult.bookmarksToImport) {
+        const { bookmark, folderPath } = imported
         const validationError = validateBookmarkInput({
           url: bookmark.url,
           title: bookmark.title,
           note: bookmark.note,
           picture: bookmark.picture,
-          tags: bookmark.tags
+          // Too many tags is no reason to lose the bookmark
+          tags: []
         })
         if (validationError) {
           invalidCount++
           continue
         }
 
-        const path = urlToPath.get(bookmark.url.trim().toLowerCase()) || []
-        const pathKey = path.join('/')
         const collectionId = preserveFolderStructure
-          ? pathToCollectionId.get(pathKey)
+          ? pathToCollectionId.get(getFolderKey(folderPath))
           : undefined
 
         newBookmarks.push({
           ...bookmark,
           id: generateId(),
           collectionId,
-          created_at: now,
-          updated_at: now
+          created_at: imported.createdAt,
+          updated_at: imported.updatedAt
         })
       }
 
@@ -155,6 +142,7 @@ export function useBookmarkImport(
       const updatedManifest = {
         ...manifest,
         items: [...(manifest.items || []), ...newBookmarks],
+        tags: [...(manifest.tags || []), ...prepareResult.newTags],
         collections: [...existingCollections, ...newCollections]
       }
 
@@ -168,6 +156,10 @@ export function useBookmarkImport(
       }
       if (newCollections.length > 0) {
         successMessage += `, ${newCollections.length} collection${newCollections.length !== 1 ? 's' : ''}`
+      }
+      const newTagCount = prepareResult.newTags.length
+      if (newTagCount > 0) {
+        successMessage += `, ${newTagCount} tag${newTagCount !== 1 ? 's' : ''}`
       }
       if (invalidCount > 0) {
         successMessage += `. ${invalidCount} invalid bookmark${invalidCount === 1 ? '' : 's'} left out`
