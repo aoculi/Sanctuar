@@ -7,7 +7,7 @@ Inspired by Proton’s privacy-first approach (especially Proton Pass).
 ## What you get
 
 - 🔐 End-to-end encryption with client-side key derivation (Argon2id + XChaCha20-Poly1305)
-- 🛡️ Zero-knowledge server: only ciphertext, nonces, and Argon2id password hashes live in the database
+- 🛡️ Encrypted storage: the database holds your bookmarks only as ciphertext, and your password only as an Argon2id hash. The password itself is sent to the server when you register and log in, so this is not zero-knowledge: use a server you trust
 - 🧩 Two components: browser extension UI (`packages/extension`) and local API (`packages/api`)
 - 🗄️ SQLite via Drizzle ORM with optimistic concurrency (ETags/If-Match) for manifests and items
 - ⚡ Local-only by default (`127.0.0.1:3500`), rate-limited auth, and JWT session revocation

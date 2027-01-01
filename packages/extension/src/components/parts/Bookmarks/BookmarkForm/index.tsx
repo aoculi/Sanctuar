@@ -120,11 +120,7 @@ export default function BookmarkForm({
     if ('url' in changed || 'picture' in changed) setFaviconError(false)
   }, [initialData])
 
-  // Get favicon URL from the bookmark URL
-  const faviconUrl = useMemo(
-    () => getFaviconUrl(form.url?.trim() ?? '', form.picture),
-    [form.url, form.picture]
-  )
+  const faviconUrl = getFaviconUrl(form.picture)
 
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {}

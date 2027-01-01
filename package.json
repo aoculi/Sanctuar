@@ -6,7 +6,11 @@
   "scripts": {
     "dev": "pnpm run dev:api & pnpm run dev:ext",
     "dev:api": "pnpm --filter api dev",
-    "dev:ext": "pnpm --filter Sanctuar dev:firefox"
+    "dev:ext": "pnpm --filter Sanctuar dev:firefox",
+    "test": "pnpm run test:api && pnpm run test:ext",
+    "test:api": "pnpm --filter api test",
+    "test:ext": "pnpm --filter Sanctuar test",
+    "test:auth": "pnpm --filter api test:auth && pnpm --filter Sanctuar test:auth"
   },
   "author": "",
   "license": "ISC",

@@ -1,5 +1,7 @@
 # deps
 node_modules/
 sqlite.db
+*.test.db
+sanctuar.test.db
 .env
 .env.test

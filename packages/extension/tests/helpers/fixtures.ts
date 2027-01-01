@@ -1,6 +1,8 @@
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
+import type { StoredManifestData } from '@/components/hooks/providers/useManifestProvider'
 import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
 import type { PinStoreData } from '@/lib/storage'
+import type { ManifestV1 } from '@/lib/types'
 import type { KeystoreData } from '@/lib/unlock'
 
 export const TEST_USER_ID = 'u_test_user_01'
@@ -58,6 +60,36 @@ export function makeKeystore(overrides: Partial<KeystoreData> = {}): KeystoreDat
       manifestLabel: 'manifest_v1'
     },
     ...overrides
+  }
+}
+
+/** Keystore with a real 32-byte key, for tests that encrypt and decrypt */
+export function makeRealKeystore(): KeystoreData {
+  return makeKeystore({ mak: btoa('k'.repeat(32)) })
+}
+
+export const SECRET_URL = 'https://secret.example/private'
+
+/** Decrypted manifest as stored while the vault is unlocked */
+export function makeManifestData(): StoredManifestData {
+  return {
+    manifest: {
+      version: 3,
+      items: [
+        {
+          id: 'b1',
+          url: SECRET_URL,
+          title: 'Private title',
+          tags: [],
+          created_at: 1,
+          updated_at: 1
+        } as unknown as ManifestV1['items'][number]
+      ],
+      tags: [],
+      collections: []
+    },
+    etag: 'etag-3',
+    serverVersion: 3
   }
 }
 

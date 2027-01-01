@@ -223,7 +223,8 @@ export default function Bookmark() {
         setInitialFormData((prev) => ({
           ...prev,
           title: result.title,
-          picture: result.favicon,
+          // Keep the current icon when the page declares none
+          picture: result.favicon || prev.picture,
           // Keep the current description when the page has none
           ...(result.description ? { description: result.description } : {})
         }))

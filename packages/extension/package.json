@@ -2,7 +2,7 @@
   "name": "Sanctuar",
   "description": "A secure, privacy-focused local vault for managing and organizing your browser bookmarks.",
   "private": true,
-  "version": "0.9.2",
+  "version": "0.9.3",
   "type": "module",
   "scripts": {
     "dev": "wxt",
@@ -33,7 +33,7 @@
     "hash-wasm": "^4.11.0",
     "libsodium-wrappers-sumo": "^0.7.15",
     "lucide-react": "^0.548.0",
-    "nanoid": "^5.1.6",
+    "nanoid": "^5.1.16",
     "react": "^19.1.1",
     "react-color": "^2.19.3",
     "react-dom": "^19.1.1"

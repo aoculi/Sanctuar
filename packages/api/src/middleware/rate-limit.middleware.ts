@@ -1,6 +1,9 @@
 // Rate limiting middleware - protects auth endpoints from brute force attacks
 import type { Context, Next } from 'hono'
+import { every } from 'hono/combine'
 import { config } from '../config'
+import { getClientKey } from '../libs/client-ip'
+import { limitBody } from './body-limit.middleware'
 
 /**
  * Rate limit entry tracking attempts and reset time
@@ -88,49 +91,14 @@ function checkRateLimit(
 }
 
 /**
- * Get client IP from request
- * Handles proxied requests and direct connections
- * @param c - Hono context
- * @returns IP address or 'unknown'
+ * Limit authentication requests per client IP
  */
-function getClientIp(c: Context): string {
-  // Check X-Forwarded-For header (if behind proxy)
-  const forwarded = c.req.header('x-forwarded-for')
-  if (forwarded) {
-    // Take the first IP in the chain
-    return forwarded.split(',')[0].trim()
-  }
-
-  // Check X-Real-IP header
-  const realIp = c.req.header('x-real-ip')
-  if (realIp) {
-    return realIp
-  }
-
-  // Fallback to direct connection (for local testing, this will be 127.0.0.1)
-  return c.req.header('cf-connecting-ip') || '127.0.0.1'
-}
-
-/**
- * Rate limiting middleware for authentication endpoints
- * Tracks requests by both IP address and login identifier
- * Returns 429 Too Many Requests with Retry-After header when limits exceeded
- *
- * Configuration:
- * - 5 attempts per minute per IP
- * - 5 attempts per minute per login key
- *
- * @returns Hono middleware function
- */
-export async function rateLimitAuth(c: Context, next: Next) {
+async function rateLimitByIp(c: Context, next: Next) {
   // Cleanup expired entries periodically (on each request)
   cleanupExpiredEntries()
 
-  // Get client IP
-  const clientIp = getClientIp(c)
-
   // Check IP-based rate limit
-  const ipLimit = checkRateLimit(rateLimitStore.ipLimits, clientIp)
+  const ipLimit = checkRateLimit(rateLimitStore.ipLimits, getClientKey(c))
   if (ipLimit.isLimited) {
     return c.json(
       {
@@ -146,15 +114,27 @@ export async function rateLimitAuth(c: Context, next: Next) {
     )
   }
 
-  // Check login-based rate limit (if login is provided in request body)
+  await next()
+}
+
+/**
+ * Limit authentication requests per login (if one is provided in the body)
+ */
+async function rateLimitByLogin(c: Context, next: Next) {
   // We need to clone the request to peek at the body without consuming it
   try {
     // Clone the request so we can read the body
     const clonedReq = c.req.raw.clone()
     const body = await clonedReq.json()
 
-    if (body && typeof (body as { login: string }).login === 'string') {
-      const login = (body as { login: string }).login.toLowerCase().trim()
+    // Logins that are too long are left to the validator, which rejects them,
+    // rather than kept in memory as keys
+    const rawLogin = (body as { login?: unknown } | null)?.login
+    if (
+      typeof rawLogin === 'string' &&
+      rawLogin.length <= config.validation.login.maxLength
+    ) {
+      const login = rawLogin.toLowerCase().trim()
       const loginLimit = checkRateLimit(rateLimitStore.loginLimits, login)
 
       if (loginLimit.isLimited) {
@@ -179,6 +159,21 @@ export async function rateLimitAuth(c: Context, next: Next) {
 
   await next()
 }
+
+/**
+ * Protection for the authentication endpoints, in this order: limit per IP,
+ * body size limit (so that nothing oversized is parsed), limit per login
+ * Returns 429 Too Many Requests with Retry-After header when limits exceeded
+ *
+ * Configuration:
+ * - 5 attempts per minute per IP (per /64 for IPv6)
+ * - 5 attempts per minute per login key
+ */
+export const rateLimitAuth = every(
+  rateLimitByIp,
+  limitBody(config.bodyLimit.auth),
+  rateLimitByLogin
+)
 
 /**
  * Clear all rate limit data (useful for testing)

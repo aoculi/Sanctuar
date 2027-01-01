@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
+import {
+  getJwtId,
+  registerAndLogin,
+  signExpiredAccessToken
+} from '../../helpers/auth'
 import { testUsers } from '../../helpers/fixtures'
 import { clearDatabase, createTestDatabase } from '../../helpers/setup'
 import { generateHeaders } from '../../helpers/utils'
@@ -52,11 +57,12 @@ describe('GET /auth/session', () => {
     expect(typeof data.expires_at).toBe('number')
   })
 
-  it('should return correct expires_at matching login', async () => {
+  it('should return server session expiry at or after access token expiry from login', async () => {
     const res = await client.auth.session.$get({}, generateHeaders(token))
 
     const data: any = await res.json()
-    expect(data.expires_at).toBe(expiresAt)
+    // login expires_at = access token (~1h); GET /session expires_at = DB session (~30d)
+    expect(data.expires_at).toBeGreaterThanOrEqual(expiresAt)
   })
 
   it('should return 401 without Authorization header', async () => {
@@ -87,6 +93,14 @@ describe('GET /auth/session', () => {
     expect(res.status).toBe(401)
     const data: any = await res.json()
     expect(data.error).toBeDefined()
+  })
+
+  it('should return 401 for expired access token (refresh endpoint handles renewal)', async () => {
+    const jwtId = getJwtId(token)
+    const expired = await signExpiredAccessToken(userId, jwtId)
+
+    const res = await client.auth.session.$get({}, generateHeaders(expired))
+    expect(res.status).toBe(401)
   })
 
   it('should return 401 for revoked session', async () => {
