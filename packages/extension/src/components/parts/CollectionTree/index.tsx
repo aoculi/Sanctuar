@@ -1,5 +1,4 @@
-import { ExternalLink, Folder, Inbox, Library } from 'lucide-react'
-import * as Icons from 'lucide-react'
+import { ExternalLink, Inbox, Library, type LucideIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
@@ -18,6 +17,7 @@ import { openUrlsInTabs } from '@/lib/tabs'
 import type { Bookmark } from '@/lib/types'
 
 import ActionBtn from '@/components/ui/ActionBtn'
+import { getIconByName } from '@/components/ui/IconPicker'
 import Text from '@/components/ui/Text'
 import VisuallyHidden from '@/components/ui/VisuallyHidden'
 
@@ -97,12 +97,6 @@ export default function CollectionTree({
     [nonPinnedBookmarks]
   )
 
-  const getIcon = (iconName?: string) => {
-    if (!iconName) return Folder
-    const Icon = (Icons as unknown as Record<string, typeof Folder>)[iconName]
-    return Icon || Folder
-  }
-
   const handleDrop = async (e: React.DragEvent, targetId: string) => {
     e.preventDefault()
     if (!draggedId || draggedId === targetId) {
@@ -153,7 +147,7 @@ export default function CollectionTree({
   }: {
     /** Collection id, 'uncategorized', or null for all bookmarks */
     id: string | null
-    Icon: typeof Folder
+    Icon: LucideIcon
     name: string
     count: number
     depth?: number
@@ -234,7 +228,7 @@ export default function CollectionTree({
         >
           {renderItem({
             id,
-            Icon: getIcon(icon),
+            Icon: getIconByName(icon),
             name,
             count: node.bookmarks.length,
             depth,

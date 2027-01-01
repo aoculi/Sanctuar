@@ -451,8 +451,9 @@ export const COLLECTION_ICONS: { name: string; Icon: LucideIcon }[] = [
   { name: 'Trash', Icon: Trash }
 ]
 
-// Helper to get icon component by name
-export function getIconByName(name: string): LucideIcon {
+// Helper to get icon component by name. Use this rather than
+// `import * as Icons from 'lucide-react'`, which bundles every Lucide icon.
+export function getIconByName(name: string | undefined): LucideIcon {
   const found = COLLECTION_ICONS.find((i) => i.name === name)
   return found?.Icon ?? Folder
 }

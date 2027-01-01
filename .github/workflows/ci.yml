@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its run; each branch commit keeps its own
+concurrency:
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: 24.22.1
+
+# No secrets and no .env file: tests and builds must work on a fresh clone.
+# Actions are pinned to a commit, as a tag can be moved to other code.
+jobs:
+  api:
+    name: API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Reads the pnpm version from "packageManager" in package.json
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: packages/api/.tool-versions
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm --filter api compile
+      - name: Test
+        run: pnpm test:api
+
+  extension:
+    name: Extension
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      # Also generates .wxt/tsconfig.json, which the typecheck needs
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm --filter Sanctuar compile
+      - name: Test
+        run: pnpm test:ext
+      - name: Build for Firefox
+        run: pnpm --filter Sanctuar build:firefox
+      - name: Build for Chrome
+        run: pnpm --filter Sanctuar build
