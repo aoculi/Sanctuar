@@ -152,6 +152,29 @@ describe.each(LISTS)('threeWayMerge: $key', ({ key, make, edit, otherEdit }) => 
   })
 })
 
+describe('threeWayMerge: bookmark icons', () => {
+  const before = { items: [bookmark('a', { picture: 'big' })] }
+  const converted = bookmark('a', { picture: 'small', updated_at: T0 + 1 })
+
+  it('does not let a new icon bring a deleted bookmark back', () => {
+    const changed = { items: [converted] }
+    expect(merge(before, {}, changed).items).toEqual([])
+    expect(merge(before, changed, {}).items).toEqual([])
+  })
+
+  it('keeps a new icon when the other side edited the bookmark', () => {
+    const edited = {
+      items: [bookmark('a', { picture: 'big', title: 'x', updated_at: T0 + 2 })]
+    }
+    for (const merged of [
+      merge(before, { items: [converted] }, edited),
+      merge(before, edited, { items: [converted] })
+    ]) {
+      expect(merged.items[0]).toMatchObject({ picture: 'small', title: 'x' })
+    }
+  })
+})
+
 describe('threeWayMerge: bookmark tags', () => {
   const tags = [tag('t1'), tag('t2'), tag('t3')]
 

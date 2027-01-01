@@ -18,8 +18,9 @@
  * - Deleted on one side, edited on the other: kept, with the edit. An entry too
  *   many is easy to delete again; a lost edit cannot be recovered. Adding
  *   something to a tag or collection counts as editing it. These do not count:
- *   a new `order` or `updated_at`, and a bookmark losing its tag or collection
- *   because that tag or collection was deleted.
+ *   a new `order`, `updated_at` or `picture` (the icon, which the extension sets
+ *   by itself), and a bookmark losing its tag or collection because that tag or
+ *   collection was deleted.
  *
  * Links are then repaired: bookmarks lose the tags and collections the merge
  * deleted, and a collection whose parent is gone moves to the top level.
@@ -90,11 +91,13 @@ const fieldsOf = (...entries: (Entry | undefined)[]) =>
     entries.flatMap((entry) => Object.keys(entry ?? {}))
   ) as Set<never>
 
+/** Fields that change without the user editing the entry */
+const NOT_AN_EDIT = ['order', 'updated_at', 'picture']
+
 function isEdited<T extends Entry>(before: T, after: T): boolean {
   return [...fieldsOf(before, after)].some(
     (field) =>
-      field !== 'order' &&
-      field !== 'updated_at' &&
+      !NOT_AN_EDIT.includes(field) &&
       !isSame(before[field], after[field])
   )
 }
