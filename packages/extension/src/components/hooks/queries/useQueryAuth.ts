@@ -30,7 +30,6 @@ import {
   signIn,
   switchToLoginKey,
   type Credentials,
-  type SignInInput,
   type SignInResult
 } from '@/lib/signIn'
 import { getStorageItem } from '@/lib/storage'
@@ -91,9 +90,9 @@ export const useQueryAuth = () => {
       })
 
       // Only now: opening the vault proved that this login key is right
-      const switchFailed =
-        loginKey !== null &&
-        !(await switchToLoginKey(credentials, loginData.token, loginKey))
+      if (loginKey) {
+        await switchToLoginKey(credentials, loginData.token, loginKey)
+      }
 
       // Phase 4: Decrypt the manifest, or create an empty one. Accounts can
       // lack one because their registration was interrupted. The server refuses
@@ -122,19 +121,12 @@ export const useQueryAuth = () => {
         await saveManifestData(manifestData)
         setManifestFromLogin(manifestData)
       }
-
-      // Last, as changing screen clears the messages raised before it
-      if (switchFailed) {
-        setFlash(
-          'You are signed in, but your account could not be updated. Sanctuar may ask again next time.'
-        )
-      }
     } finally {
       zeroize(uek)
     }
   }
 
-  const login = useMutation<LoginResponse, ApiError, SignInInput>({
+  const login = useMutation<LoginResponse, ApiError, Credentials>({
     mutationKey: QUERY_KEYS.login(),
     retry: false,
     onMutate: () => {

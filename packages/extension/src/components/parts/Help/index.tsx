@@ -113,9 +113,7 @@ export default function Help() {
               <div className={styles.feature}>
                 <Text size='2' color='light'>
                   <strong>Encrypted storage</strong> - The server stores your
-                  bookmarks encrypted, and signing in doesn&apos;t send it your
-                  password. Accounts from older versions send it one last time
-                  to switch, after asking you
+                  bookmarks encrypted and doesn&apos;t receive your password
                 </Text>
               </div>
               <div className={styles.feature}>

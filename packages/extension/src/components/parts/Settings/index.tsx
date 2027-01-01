@@ -497,10 +497,8 @@ export default function Settings() {
                     >
                       <TriangleAlert size={16} className={styles.testIcon} />
                       <Text size='2'>
-                        This connection is not encrypted. Anyone on the network
-                        between you and this server can take over your account,
-                        change or delete your data, and try to guess your
-                        password. Use https:// instead.
+                        This connection is not encrypted: others on the network
+                        could take over your account. Use https:// instead.
                       </Text>
                     </div>
                   )}

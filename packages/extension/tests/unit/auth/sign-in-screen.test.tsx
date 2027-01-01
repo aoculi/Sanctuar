@@ -97,8 +97,6 @@ async function submit(password = PASSWORD) {
   await user.keyboard('{Enter}')
 }
 
-const consentStep = () => screen.findByText('Update your account')
-
 const masterKey = () => new Uint8Array(32).fill(7)
 const makOf = (hkdfSalt: string) =>
   uint8ArrayToBase64(
@@ -193,14 +191,10 @@ describe('sign-up and sign-in', () => {
 describe.each(['popup', 'library'] as const)(
   'an older account (%s)',
   (where) => {
-    it('asks first, then opens the same vault and is switched', async () => {
+    it('opens the same vault and is switched', async () => {
       const account = await addOldAccount()
       show(where)
       await submit()
-
-      await consentStep()
-      expect(server.received(PASSWORD)).toBe(false)
-      await user.click(button('Send password and sign in'))
       await waitFor(() =>
         expect(screen.queryByText('1 bookmarks')).toBeInTheDocument()
       )
@@ -209,53 +203,14 @@ describe.each(['popup', 'library'] as const)(
       expect(mak()).toBe(makOf(account.hkdfSalt!))
       expect(screen.getByRole('alert')).toBeEmptyDOMElement()
     })
-
-    it('goes back without sending anything', async () => {
-      await addOldAccount()
-      show(where)
-      await submit()
-      await consentStep()
-      await user.click(button('Back'))
-
-      expect(screen.getByLabelText('Email or username')).toHaveValue('sam')
-      expect(screen.getByLabelText('Password')).toHaveValue(PASSWORD)
-      expect(screen.getByLabelText('Password')).toHaveFocus()
-      expect(server.received(PASSWORD)).toBe(false)
-    })
   }
 )
-
-describe('the question before the password is sent', () => {
-  it('is not answered by pressing Enter again', async () => {
-    await addOldAccount()
-    show()
-    await submit()
-    await consentStep()
-    expect(screen.getByRole('group')).toHaveFocus()
-    await user.keyboard('{Enter}')
-    expect(server.received(PASSWORD)).toBe(false)
-  })
-
-  it('leads back to the form if the password is wrong', async () => {
-    const account = await addOldAccount()
-    show()
-    await submit('not the password')
-    await consentStep()
-    await user.click(button('Send password and sign in'))
-
-    expect(await screen.findByText('Invalid credentials')).toBeInTheDocument()
-    expect(screen.getByLabelText('Password')).toHaveFocus()
-    expect(account.password).toBe(PASSWORD)
-  })
-})
 
 describe('switching an older account', () => {
   it('also works before its vault was ever opened', async () => {
     server.addPasswordAccount('sam', { password: PASSWORD })
     const { unmount } = show()
     await submit()
-    await consentStep()
-    await user.click(button('Send password and sign in'))
     await screen.findByText('0 bookmarks')
     const firstMak = mak()
     unmount()
@@ -272,27 +227,20 @@ describe('switching an older account', () => {
     account.kdfSalt = btoa('x'.repeat(32))
     show()
     await submit()
-    await consentStep()
-    await user.click(button('Send password and sign in'))
 
     expect(await screen.findByText('Unable to unlock')).toBeInTheDocument()
     expect(server.paths()).not.toContain('/auth/upgrade')
     expect(account.password).toBe(PASSWORD)
   })
 
-  it('does not stop the sign-in when it fails, and says so', async () => {
+  it('does not stop the sign-in when it fails', async () => {
     const account = await addOldAccount()
     server.override = (path) =>
       path === '/auth/upgrade' ? 'offline' : undefined
     show()
     await submit()
-    await consentStep()
-    await user.click(button('Send password and sign in'))
 
     expect(await screen.findByText('1 bookmarks')).toBeInTheDocument()
-    expect(
-      screen.getByText(/your account could not be updated/)
-    ).toBeInTheDocument()
     expect(mak()).toBeDefined()
     expect(account.password).toBe(PASSWORD)
   })

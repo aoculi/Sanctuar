@@ -132,7 +132,7 @@ POST /auth/password {auth_key, new_auth_key,   new password, scheme 2 only
 Rules for clients:
 
 - Before `POST /auth/upgrade`, check that the derived UEK opens `wrapped_mk`. A login key made from a wrong salt locks the user out for good.
-- Never send the password just because `prelogin` says scheme 1: a hostile server could say so. Ask the user first, and never do it for an account known to use scheme 2.
+- Never send the password just because `prelogin` says scheme 1: a hostile server could say so. Never do it for an account known to use scheme 2, nor over plain HTTP to another machine. The extension does not ask the user, so a device that has never signed in to the account can still be tricked, until password logins are removed.
 - Check that the new UEK opens the new `wrapped_mk` before `POST /auth/password`, with the same additional data as the first one (`constructAadWmk` in the extension). The server cannot check this, and accepts a key that nobody can open.
 - `hkdf_salt` stays the same when the password changes. The vault keys are derived with it.
 - After a lost answer to `POST /auth/password`, call `prelogin` again, because the salt may be the old or the new one. Then log in with the new password, and if that fails with the old one.
@@ -140,7 +140,7 @@ Rules for clients:
 
 **Updating the server:** back up the database, then run `bun run db:migrate` before starting the new version. Existing accounts stay on scheme 1 and older extensions keep working. Once an account uses scheme 2, older versions of the server and the extension cannot log in to it. Update the server before the extension: this version of the extension cannot log in to a server without `/auth/prelogin`.
 
-**Restoring a backup** made before an account was switched: the server says scheme 1 again, which looks the same as a server trying to get the password. So the extension refuses to sign in on every device that used the login key. If you restored the backup yourself, remove the extension from the browser and install it again: it then asks before sending the password, like the first time.
+**Restoring a backup** made before an account was switched: the server says scheme 1 again, which looks the same as a server trying to get the password. So the extension refuses to sign in on every device that used the login key. If you restored the backup yourself, remove the extension from the browser and install it again.
 
 After **30 days** without a successful refresh (or explicit logout), the user must log in with password again.
 
@@ -159,7 +159,7 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 ## Security
 
 - **Auth hashing**: Server-side Argon2id (128 MiB, 3 iters) for password verification; older hashes are upgraded at login. At most 256 MiB is used by concurrent hashes (one 512 MiB hash at a time for accounts not upgraded yet), then requests wait, then get a 503
-- **Login keys**: accounts on scheme 2 never send their password (see [Login keys](#login-keys)). Accounts on scheme 1 send it until the extension switches them, which it does at their next login, after asking the user
+- **Login keys**: accounts on scheme 2 never send their password (see [Login keys](#login-keys)). Accounts on scheme 1 send it until the extension switches them, which it does automatically at their next login
 - **Wrapped master key**: `POST /user/wmk` can set it once. Only a password change replaces it, together with the salt and login key it belongs to
 - **Body limits**: 16 KB on `/auth` endpoints with a body, 8 MB elsewhere, checked before parsing
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side

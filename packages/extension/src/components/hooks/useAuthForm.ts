@@ -7,14 +7,14 @@ import {
   validateRegistration,
   type RegistrationErrors
 } from '@/lib/registration'
-import { PASSWORD_CONSENT_REQUIRED, type SignInInput } from '@/lib/signIn'
+import type { Credentials } from '@/lib/signIn'
 
 export type AuthErrorType = 'general' | 'api-config' | 'network'
 
 export type UseAuthFormOptions = {
   mode: 'login' | 'register'
   onSuccess: () => void
-  mutation: UseMutationResult<LoginResponse, ApiError, SignInInput, unknown>
+  mutation: UseMutationResult<LoginResponse, ApiError, Credentials, unknown>
 }
 
 export type AuthErrorState = {
@@ -31,8 +31,6 @@ export function useAuthForm({ mode, onSuccess, mutation }: UseAuthFormOptions) {
   // Field errors appear on submit, then follow what the user types
   const [showFieldErrors, setShowFieldErrors] = useState(false)
   const [error, setError] = useState<AuthErrorState | null>(null)
-  // The account still has to send its password once: ask before doing it
-  const [needsConsent, setNeedsConsent] = useState(false)
 
   const fieldErrors: RegistrationErrors =
     mode === 'register' && showFieldErrors ? validateRegistration(formData) : {}
@@ -60,40 +58,19 @@ export function useAuthForm({ mode, onSuccess, mutation }: UseAuthFormOptions) {
       return
     }
 
-    await send()
-  }
-
-  const handleConsent = async () => {
-    if (mutation.isPending) return
-    setError(null)
-    await send({ allowPassword: true })
-  }
-
-  const cancelConsent = () => setNeedsConsent(false)
-
-  const send = async (options: Pick<SignInInput, 'allowPassword'> = {}) => {
     try {
       await mutation.mutateAsync({
         login: formData.login.trim(),
-        password: formData.password,
-        ...options
+        password: formData.password
       })
 
       onSuccess()
-      setNeedsConsent(false)
     } catch (err: unknown) {
       const apiError = err as {
         status?: number
         message?: string
         details?: Record<string, unknown>
       }
-
-      if ((apiError.details as unknown) === PASSWORD_CONSENT_REQUIRED) {
-        setNeedsConsent(true)
-        return
-      }
-      // Back to the form, which shows the error
-      setNeedsConsent(false)
 
       // The api url is not set in the settings
       if (
@@ -171,9 +148,6 @@ export function useAuthForm({ mode, onSuccess, mutation }: UseAuthFormOptions) {
     disabled,
     handleSubmit,
     handleChange,
-    needsConsent,
-    handleConsent,
-    cancelConsent,
     error
   }
 }

@@ -7,7 +7,7 @@ Inspired by Proton’s privacy-first approach (especially Proton Pass).
 ## What you get
 
 - 🔐 Encryption on your device with client-side key derivation (Argon2id + XChaCha20-Poly1305)
-- 🛡️ Encrypted storage: the database holds your bookmarks only as ciphertext. Your password stays on your device: the server gets a login key derived from it. Accounts made with an older version send the password one last time to switch, after asking you. The server can still try to guess a weak password, so pick a strong one
+- 🛡️ Encrypted storage: the database holds your bookmarks only as ciphertext. Your password stays on your device: the server gets a login key derived from it. Accounts made with an older version send the password at their next login, and are then switched. The server can still try to guess a weak password, so pick a strong one
 - 🧩 Two components: browser extension UI (`packages/extension`) and local API (`packages/api`)
 - 🗄️ SQLite via Drizzle ORM with optimistic concurrency (ETags/If-Match) for manifests and items
 - ⚡ Local-only by default (`127.0.0.1:3500`), rate-limited auth, and JWT session revocation

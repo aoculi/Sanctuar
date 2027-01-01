@@ -5,11 +5,11 @@
  * key derived from the UEK is what the server gets. Protocol and rules:
  * packages/api/README.md, "Login keys".
  *
- * Accounts made before login keys still have to send their password once, to
- * be switched. The server says which accounts these are, and a dishonest one
- * could say so for any account. So the password is only sent after the user
- * agreed, never over an unencrypted connection, and never for an account known
- * to use a login key.
+ * Accounts made before login keys send their password at their next sign-in, and
+ * are switched right after. The server says which accounts these are, and a
+ * dishonest one could say so for any account. So the password is never sent
+ * over an unencrypted connection, nor for an account that this device knows to
+ * use a login key.
  */
 
 import {
@@ -41,11 +41,6 @@ export type Credentials = {
   password: string
 }
 
-export type SignInInput = Credentials & {
-  /** The user agreed to send the password one last time */
-  allowPassword?: boolean
-}
-
 export type SignInResult = {
   loginData: LoginResponse
   /** Opens the vault. The caller wipes it */
@@ -54,22 +49,17 @@ export type SignInResult = {
   needsSwitch: boolean
 }
 
-/** `details` of the error that asks the user before sending the password */
-export const PASSWORD_CONSENT_REQUIRED = 'PASSWORD_CONSENT_REQUIRED'
-
 /** Errors made here, not by the server */
 const LOCAL_ERROR = -1
 
 export const SIGN_IN_ERRORS = {
-  serverTooOld:
-    'This server does not support this version of Sanctuar. Update the server, or check its address in the settings.',
-  invalidAnswer: 'The server sent an invalid answer. Nothing was changed.',
+  serverTooOld: 'This server needs an update to work with this version.',
+  invalidAnswer: 'The server sent an invalid answer.',
   passwordRequested:
-    'This server asks for your password, but this account signs in without sending it. Nothing was sent. The server may have been restored from an old backup, or someone may be after your password.',
+    'Sign-in stopped: the server asked for your password, which this account no longer sends.',
   insecureConnection:
-    'This account has to send its password one last time, but the connection to your server is not encrypted. Nothing was sent. Use an https:// address in the settings.',
-  loginTaken:
-    'This email or username is already registered. If you just created this account, sign in instead.'
+    'This account needs an https:// server address to sign in.',
+  loginTaken: 'Already registered. If this is you, sign in instead.'
 }
 
 const localError = (message: string) => createApiError(LOCAL_ERROR, message)
@@ -118,8 +108,8 @@ async function signInWithLoginKey(
   }
 }
 
-export async function signIn(input: SignInInput): Promise<SignInResult> {
-  const { login, password, allowPassword } = input
+export async function signIn(input: Credentials): Promise<SignInResult> {
+  const { login, password } = input
 
   const account = await lookUpLogin(login)
   if (account) return signInWithLoginKey(input, account.salt)
@@ -129,13 +119,6 @@ export async function signIn(input: SignInInput): Promise<SignInResult> {
   }
   if (isInsecureApiUrl(await getApiUrl())) {
     throw localError(SIGN_IN_ERRORS.insecureConnection)
-  }
-  if (!allowPassword) {
-    throw createApiError(
-      LOCAL_ERROR,
-      'Your password has to be sent one last time',
-      PASSWORD_CONSENT_REQUIRED
-    )
   }
 
   let loginData: LoginResponse
@@ -158,21 +141,20 @@ export async function signIn(input: SignInInput): Promise<SignInResult> {
  * Switch an account from password to login key. Only call it with a login key
  * from the UEK that opened the vault: with any other, the user could never log
  * in again.
- * @returns false if it failed. The account still works as before, or the
- *   answer got lost: the next sign-in finds out either way.
+ *
+ * A failure is not reported: the account still works, and the next sign-in
+ * tries again, or finds out that only the answer got lost.
  */
 export async function switchToLoginKey(
   { login, password }: Credentials,
   token: string,
   loginKey: string
-): Promise<boolean> {
+): Promise<void> {
   try {
     await fetchUpgrade(token, { password, auth_key: loginKey })
     await rememberLoginKeyAccount(login)
-    return true
   } catch (error) {
     console.warn('Failed to switch the account to a login key:', error)
-    return false
   }
 }
 

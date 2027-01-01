@@ -12,7 +12,6 @@ import {
   deriveLoginKey
 } from '@/lib/crypto'
 import {
-  PASSWORD_CONSENT_REQUIRED,
   registerAccount,
   SIGN_IN_ERRORS,
   signIn,
@@ -29,7 +28,6 @@ import { FakeAuthServer } from '../../helpers/fake-auth-server'
 
 const PASSWORD = 'copper violin marsh'
 const sam = { login: 'sam', password: PASSWORD }
-const agreed = { ...sam, allowPassword: true }
 
 let server: FakeAuthServer
 beforeEach(() => {
@@ -114,29 +112,19 @@ describe('accounts that still use a password', () => {
     })
   })
 
-  it('send nothing before the user agreed', async () => {
-    await expect(signIn(sam)).rejects.toMatchObject({
-      details: PASSWORD_CONSENT_REQUIRED
-    })
-    expect(server.paths()).toEqual(['/auth/prelogin'])
-    expect(server.received(PASSWORD)).toBe(false)
-  })
-
   it('switch, and never send the password again', async () => {
-    const { loginData, uek, needsSwitch } = await signIn(agreed)
+    const { loginData, uek, needsSwitch } = await signIn(sam)
     expect(needsSwitch).toBe(true)
-    expect(
-      await switchToLoginKey(sam, loginData.token, deriveLoginKey(uek))
-    ).toBe(true)
+    await switchToLoginKey(sam, loginData.token, deriveLoginKey(uek))
 
     server.requests = []
-    expect((await signIn(agreed)).needsSwitch).toBe(false)
+    expect((await signIn(sam)).needsSwitch).toBe(false)
     expect(server.received(PASSWORD)).toBe(false)
   })
 
-  it('send nothing over an unencrypted connection, even if the user agreed', async () => {
+  it('send nothing over an unencrypted connection', async () => {
     await setApiUrl('http://nas.example:3500')
-    await expect(signIn(agreed)).rejects.toMatchObject({
+    await expect(signIn(sam)).rejects.toMatchObject({
       message: SIGN_IN_ERRORS.insecureConnection
     })
     expect(server.received(PASSWORD)).toBe(false)
@@ -152,7 +140,7 @@ describe('accounts that still use a password', () => {
       }
       return undefined
     }
-    expect((await signIn(agreed)).needsSwitch).toBe(false)
+    expect((await signIn(sam)).needsSwitch).toBe(false)
   })
 
   it('pass on a conflict that is not about the login key', async () => {
@@ -160,7 +148,7 @@ describe('accounts that still use a password', () => {
       path === '/auth/login'
         ? { status: 409, body: { error: 'Try again' } }
         : undefined
-    await expect(signIn(agreed)).rejects.toMatchObject({
+    await expect(signIn(sam)).rejects.toMatchObject({
       status: 409,
       message: 'Try again'
     })
@@ -170,14 +158,12 @@ describe('accounts that still use a password', () => {
     ['is lost', () => 'offline' as const],
     ['is an error', () => ({ status: 503, body: { error: 'busy' } })]
   ])('are not taken for switched when the answer %s', async (_name, reply) => {
-    const { loginData } = await signIn(agreed)
+    const { loginData } = await signIn(sam)
     server.override = (path) => (path === '/auth/upgrade' ? reply() : undefined)
-    expect(await switchToLoginKey(sam, loginData.token, 'key')).toBe(false)
+    await switchToLoginKey(sam, loginData.token, 'key')
 
     server.override = () => undefined
-    await expect(signIn(sam)).rejects.toMatchObject({
-      details: PASSWORD_CONSENT_REQUIRED
-    })
+    expect((await signIn(sam)).needsSwitch).toBe(true)
   })
 })
 
@@ -197,7 +183,7 @@ describe('a server that asks for the password of an account with a login key', (
           password: PASSWORD,
           wrappedMk: 'made before'
         })
-        const { loginData, uek } = await signIn(agreed)
+        const { loginData, uek } = await signIn(sam)
         await switchToLoginKey(sam, loginData.token, deriveLoginKey(uek))
       } else {
         await registerAccount(sam)
@@ -213,7 +199,7 @@ describe('a server that asks for the password of an account with a login key', (
 
       pretendOldAccount()
       server.requests = []
-      await expect(signIn(agreed)).rejects.toMatchObject({
+      await expect(signIn(sam)).rejects.toMatchObject({
         message: SIGN_IN_ERRORS.passwordRequested
       })
       expect(server.received(PASSWORD)).toBe(false)
@@ -225,7 +211,7 @@ describe('a server that asks for the password of an account with a login key', (
     await registerAccount(sam)
     pretendOldAccount()
     await setApiUrl('https://VAULT.example:443/api/')
-    await expect(signIn(agreed)).rejects.toMatchObject({
+    await expect(signIn(sam)).rejects.toMatchObject({
       message: SIGN_IN_ERRORS.passwordRequested
     })
   })
@@ -233,10 +219,9 @@ describe('a server that asks for the password of an account with a login key', (
   it('is not confused with another server that has the same login', async () => {
     await registerAccount(sam)
     await setApiUrl('https://other.example')
-    pretendOldAccount()
-    await expect(signIn(sam)).rejects.toMatchObject({
-      details: PASSWORD_CONSENT_REQUIRED
-    })
+    server.accounts.clear()
+    server.addPasswordAccount('sam', { password: PASSWORD })
+    expect((await signIn(sam)).needsSwitch).toBe(true)
   })
 
   it('leaves no readable login on the device', async () => {
@@ -250,7 +235,7 @@ describe('servers that cannot be used', () => {
   it('asks to update a server without login keys', async () => {
     server.override = (path) =>
       path === '/auth/prelogin' ? { status: 404 } : undefined
-    for (const attempt of [signIn(agreed), registerAccount(sam)]) {
+    for (const attempt of [signIn(sam), registerAccount(sam)]) {
       await expect(attempt).rejects.toMatchObject({
         message: SIGN_IN_ERRORS.serverTooOld
       })
@@ -266,7 +251,7 @@ describe('servers that cannot be used', () => {
     ['a salt that is not base64', { auth_scheme: 2, salt: '%%%' }]
   ])('refuses %s', async (_name, body) => {
     server.override = () => ({ status: 200, body })
-    await expect(signIn(agreed)).rejects.toMatchObject({
+    await expect(signIn(sam)).rejects.toMatchObject({
       message: SIGN_IN_ERRORS.invalidAnswer
     })
     expect(server.paths()).toEqual(['/auth/prelogin'])

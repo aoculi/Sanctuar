@@ -52,7 +52,7 @@ export const fetchRegister = (input: RegisterInput) =>
 
 export type LoginInput = { login: string } & (
   | { auth_key: string }
-  /** Only for accounts not switched yet, after asking the user */
+  /** Only for accounts not switched yet */
   | { password: string }
 )
 
