@@ -1,0 +1,111 @@
+# Proposal: stop bookmark icons from filling the vault
+
+_Date: 2027-01-01. Status: waiting for approval. No code changed._
+
+## Recommendation
+
+**Shrink every stored icon to a 32×32 WebP, still inside `Bookmark.picture`.** Icons already in a vault are converted during normal saves.
+
+- An average icon goes from about 3,250 to 760 bytes, so a vault holds about 3,800 bookmarks instead of 1,300.
+- The vault format and the API do not change, so older versions keep working.
+- One merge rule must change first (step 1 of the migration). Without it, deleted bookmarks can come back.
+
+If vaults later get close to 3,800 bookmarks, move the icons to a separate encrypted blob. The shrinking is still needed then, so none of this work is lost.
+
+## What Firefox really returns
+
+Tested in Firefox 162 on Linux, headless with an empty profile. A small test extension made the same `tabs.query` call as `pageCapture.ts`.
+
+- **`tab.favIconUrl` is always a `data:` URI when the page has an icon**, including when the page only has a `/favicon.ico`. All 106 public sites tested gave one.
+- **Firefox does not resize icons and sets no limit.** A 7.8 MB PNG came back as 10.5 million characters, twice the whole vault. A page with such an icon cannot be saved at all.
+- Firefox converts JPEG and WebP icons to PNG, which makes them bigger. PNG, ICO and SVG keep their format.
+
+| Length of `picture`, 106 sites | Characters |
+|---|---|
+| Median | 1,709 |
+| Mean | 3,252 |
+| 90% are below | 5,758 |
+| Largest (airbnb.com) | 46,726 |
+
+The 23 icons above 4,000 characters make up 62% of the total. At 2× screen scale the mean is almost the same (3,318).
+
+Where `picture` is set today:
+
+| Source | Value |
+|---|---|
+| Popup, and "save all tabs" | `tab.favIconUrl`, at any size |
+| "Refresh" in the popup form | The icon URL found in the HTML, or a `data:` URI of any size if the page declares one inline |
+| Import | Always empty |
+| Editing a bookmark | Keeps the existing value |
+
+## Options compared
+
+"Fits" is the estimated number of bookmarks in 5,000,000 bytes. It assumes 550 bytes per bookmark without its icon (derived from the data-loss branch's estimates) and the icon sizes measured above. With no icons at all, about 9,100 would fit.
+
+| | Fits | Existing vaults | Devices on an older version | What the server could learn |
+|---|---|---|---|---|
+| **Today** | 1,300 | – | – | The exact vault size at each save. A new bookmark adds its icon's size, which can hint at the site. |
+| **A. Drop icons over 4,000 characters** | 2,800 | 22% of icons lost | Work. Dropped icons show as missing. | Less: large, recognisable sizes disappear. |
+| **B. Shrink to 32×32 WebP** (recommended) | **3,800** | Converted, originals not kept | Work, and display the small icons | Less: added icon sizes vary from 0.2 to 1.4 KB instead of 0.2 to 47 KB. |
+| **C. Store each distinct icon once in the manifest** | 1,800 to 3,000 | Needs a format change | **Lose every shared icon** (see below) | A little more: growth shows whether a bookmark's icon is new to the vault. |
+| **B + C** | 4,600 to 6,000 | As C | As C | As C, with smaller sizes |
+| **D. Separate encrypted icon blob** | 8,700 | Needs a format change, a new endpoint and a new table | Keep the references, but show no icon for moved ones | More: the number, time and size of icon saves, so when an icon new to the vault is added. |
+
+The ranges for C assume 1.5 to 3 bookmarks per distinct icon. That ratio is a guess: no real vault was opened.
+
+No option changes who can decrypt the vault. In all of them, icons stay encrypted with the same key as the bookmarks.
+
+### Why not C
+
+`normalizeManifest()` in `lib/manifest.ts` keeps only the five top-level fields it knows. An older version therefore drops an `icons` table when it loads the vault, and its next save deletes the table for every device. The new merge code also keeps only the server's copy of an unknown top-level field, so it would need its own merge rule.
+
+### Why not D yet
+
+It has the most room, but the icons and the bookmarks would be saved in two requests, and one can succeed without the other. It also needs clean-up of unused icons. If it is built, use **one** blob per vault. One blob per icon would show the server how many distinct icons there are and when each is added.
+
+### Also considered
+
+Compressing the manifest before encrypting it would help the text too, but older versions could not open the vault at all.
+
+## How shrinking would work
+
+- Leave `http(s)` URLs, and `data:` icons of up to 1,000 characters, as they are.
+- Draw any other icon at 32×32 and store it as WebP, or as PNG if the browser cannot write WebP. Keep the original if it is smaller.
+- If an icon cannot be decoded, store no icon. This happened for none of the 106 sites.
+
+32 pixels is enough: the list shows icons at 16 pixels and the form at 20.
+
+Tested on the same 106 icons in Firefox:
+
+- 74 were converted. The largest result is 1,383 characters, and random noise, the worst case, gives about 2,500.
+- All 48 of the largest icons were checked by eye and remain recognisable.
+- 1,060 conversions took 1.8 seconds.
+- Firefox's anti-fingerprinting settings did not alter the result.
+- SVG icons without a width and height come out squashed unless a size is set first. 24 of the 106 sites use SVG.
+
+## Migration path
+
+1. **Merge rule first.** In `conflictResolution.ts`, `isEdited()` must ignore `picture`, as it already ignores `order`. I ran the merge code of `claude/data-loss-fixes-d4109b`: when one device converts an icon and another deletes that bookmark, the bookmark comes back. With `picture` ignored, it stays deleted. This change should ship in the same release as that branch, or earlier than the conversion.
+2. **Shrink new icons** when they are captured or refreshed.
+3. **Convert existing icons in `ManifestProvider.save()`**, the 200 largest at each save (about 0.3 s), or all of them if the vault is over the limit. A full vault can then be saved again. `updated_at` stays unchanged, so a conversion never wins over a real edit.
+4. **Nothing to do on the server.** No database migration and no API release.
+
+**Mixed versions.** A device on an older version keeps adding full-size icons, and can put one back when it edits a bookmark. The next save from an updated device shrinks it again. No bookmark data is lost.
+
+Version 0.9.2 (`origin/main`) does not use `picture` in its list at all: it asks Google's favicon service for the icon of every bookmarked hostname. `develop` no longer does this, which is a reason of its own to update every device.
+
+**Going back.** An older version can read the converted vault, but the original icons are gone. To get one back, the bookmark has to be deleted and saved again from its page.
+
+**Tests to write.** The size rule, an SVG without dimensions, an icon that cannot be decoded, a full vault that becomes savable, and a deletion that meets a conversion.
+
+## Limits of this study
+
+- The 106 sites are well-known ones that I chose, not the user's bookmarks. Real vaults may differ.
+- Not tested: Firefox with a visible window, Firefox on other systems, and Chrome.
+- Icons stored as `http(s)` URLs by "Refresh" are still loaded from the site each time they are shown. This proposal does not change that.
+
+## To approve
+
+1. Option B, with a 32×32 WebP and the 1,000-character threshold.
+2. Converting existing icons without keeping the originals.
+3. Adding the merge rule to the data-loss branch before it is released.
