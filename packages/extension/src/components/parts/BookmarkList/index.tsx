@@ -5,6 +5,7 @@ import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useDragReorder, type SimpleDropZone } from '@/components/hooks/useDragReorder'
 import { useTags } from '@/components/hooks/useTags'
+import { compareManualOrder } from '@/lib/bookmarkUtils'
 import type { Bookmark } from '@/lib/types'
 import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
@@ -58,12 +59,7 @@ export default function BookmarkList({
       showHidden: settings.showHiddenBookmarks
     }).filter((bookmark) => !bookmark.pinned)
 
-    return filtered.sort((a: Bookmark, b: Bookmark) => {
-      const orderA = a.order ?? Number.MAX_SAFE_INTEGER
-      const orderB = b.order ?? Number.MAX_SAFE_INTEGER
-      if (orderA !== orderB) return orderA - orderB
-      return b.updated_at - a.updated_at
-    })
+    return filtered.sort(compareManualOrder)
   }, [
     bookmarks,
     tags,
