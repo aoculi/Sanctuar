@@ -2,7 +2,7 @@
  * Unlock utilities for vault decryption
  *
  * This module handles the unlock flow:
- * - Derives keys from password using KDF
+ * - Opens the master key with the key derived from the password (UEK)
  * - Stores MAK and aadContext in chrome.storage for manifest decryption
  * - Provides zeroize functionality to clear sensitive data
  */
@@ -15,7 +15,6 @@ import {
   base64ToUint8Array,
   zeroize as cryptoZeroize,
   decryptAEAD,
-  deriveKeyFromPassword,
   deriveSubKeys,
   encryptAEAD,
   uint8ArrayToBase64
@@ -61,7 +60,8 @@ export type KeystoreData = {
  * Input for unlock operation
  */
 export type UnlockInput = {
-  password: string
+  /** Derived from the password with kdf.salt. Wiped by unlock() */
+  uek: Uint8Array
   userId: string
   vaultId: string
   kdf: KdfParams
@@ -78,25 +78,20 @@ export type UnlockResult = {
 
 /**
  * Performs the unlock flow:
- * 1. Derives UEK from password using KDF
- * 2. Unwraps or generates MK (Master Key)
- * 3. Derives operational keys (KEK, MAK)
- * 4. Stores MAK and aadContext in chrome.storage
- * 5. Zeroizes all intermediate keys
+ * 1. Unwraps or generates MK (Master Key) with the UEK
+ * 2. Derives operational keys (KEK, MAK)
+ * 3. Stores MAK and aadContext in chrome.storage
+ * 4. Zeroizes all intermediate keys
  *
- * @param input - Unlock parameters (password, userId, vaultId, kdf, wrappedMk)
+ * @param input - Unlock parameters (uek, userId, vaultId, kdf, wrappedMk)
  * @returns UnlockResult with success status and isFirstUnlock flag
  * @throws Error if unlock fails
  */
 export async function unlock(input: UnlockInput): Promise<UnlockResult> {
-  const { password, userId, vaultId, kdf, wrappedMk } = input
+  const { uek, userId, vaultId, kdf, wrappedMk } = input
 
   // Precondition: sodium ready
   await whenCryptoReady()
-
-  // Derive UEK (User Encryption Key) from password
-  const kdfSalt = base64ToUint8Array(kdf.salt)
-  const uek = await deriveKeyFromPassword(password, kdfSalt)
 
   let mk: Uint8Array
   let isFirstUnlock = false
@@ -163,7 +158,7 @@ export async function unlock(input: UnlockInput): Promise<UnlockResult> {
     }
 
     // Derive operational keys using HKDF
-    const hkdfSalt = kdf.hkdf_salt ? base64ToUint8Array(kdf.hkdf_salt) : kdfSalt // Fallback for backwards compatibility
+    const hkdfSalt = base64ToUint8Array(kdf.hkdf_salt || kdf.salt) // Fallback for backwards compatibility
     const { kek, mak } = deriveSubKeys(mk, hkdfSalt)
 
     // Build AAD context

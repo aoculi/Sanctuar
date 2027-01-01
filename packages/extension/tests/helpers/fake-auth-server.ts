@@ -1,0 +1,161 @@
+import { vi } from 'vitest'
+
+type Account = {
+  userId: string
+  kdfSalt: string
+  hkdfSalt: string | null
+  wrappedMk: string | null
+  password?: string
+  authKey?: string
+}
+
+type Manifest = { version: number; nonce: string; ciphertext: string }
+
+type Reply = { status: number; body?: unknown }
+type Body = Record<string, string>
+
+const error = (status: number, message: string): Reply => ({
+  status,
+  body: { error: message }
+})
+
+const randomSalt = (length: number) =>
+  btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(length))))
+
+/**
+ * The API as seen by the extension, behind a stubbed `fetch`. It follows
+ * packages/api/README.md, "Login keys", and records every request.
+ */
+export class FakeAuthServer {
+  accounts = new Map<string, Account>()
+  manifests = new Map<string, Manifest>()
+  requests: { path: string; body: string }[] = []
+  /** Answer a path differently: return undefined to go on as usual */
+  override: (path: string, body: Body) => Reply | 'offline' | undefined = () =>
+    undefined
+
+  install() {
+    vi.stubGlobal('fetch', this.fetch)
+    return this
+  }
+
+  /** An account as older versions made them */
+  addPasswordAccount(login: string, account: Partial<Account> = {}): Account {
+    const created: Account = {
+      userId: `u_${login}`,
+      kdfSalt: randomSalt(32),
+      hkdfSalt: randomSalt(16),
+      wrappedMk: null,
+      ...account
+    }
+    this.accounts.set(login, created)
+    return created
+  }
+
+  paths = () => this.requests.map((request) => request.path)
+  received = (text: string) =>
+    this.requests.some((request) => request.body.includes(text))
+
+  fetch = async (input: string, init: RequestInit = {}) => {
+    const path = new URL(input).pathname.replace(/^\/api\/*/, '/')
+    const text = (init.body as string | undefined) ?? ''
+    const body = (text ? JSON.parse(text) : {}) as Body
+    this.requests.push({ path, body: text })
+
+    const token = (init.headers as Body).Authorization?.replace('Bearer ', '')
+    const reply =
+      this.override(path, body) ??
+      this.answer(`${init.method ?? 'GET'} ${path}`, body, token)
+    if (reply === 'offline') throw new TypeError('Failed to fetch')
+    return new Response(
+      reply.body === undefined ? null : JSON.stringify(reply.body),
+      { status: reply.status }
+    )
+  }
+
+  private answer(route: string, body: Body, token?: string): Reply {
+    const byLogin = this.accounts.get(body.login)
+    const user = [...this.accounts.values()].find((a) => a.userId === token)
+
+    switch (route) {
+      case 'POST /auth/prelogin':
+        return {
+          status: 200,
+          body: byLogin?.password
+            ? { auth_scheme: 1, salt: null }
+            : { auth_scheme: 2, salt: byLogin?.kdfSalt ?? btoa('f'.repeat(32)) }
+        }
+
+      case 'POST /auth/register':
+        if (byLogin) return error(409, 'Login already exists')
+        this.accounts.set(body.login, {
+          userId: `u_${body.login}`,
+          kdfSalt: body.kdf_salt,
+          hkdfSalt: body.hkdf_salt,
+          authKey: body.auth_key,
+          wrappedMk: null
+        })
+        return { status: 201, body: { user_id: `u_${body.login}` } }
+
+      case 'POST /auth/login':
+        if (!byLogin) return error(401, 'Invalid credentials')
+        if (body.password !== undefined && !byLogin.password) {
+          return error(409, 'This account uses a newer login.')
+        }
+        if (
+          body.password !== undefined
+            ? body.password !== byLogin.password
+            : !byLogin.authKey || body.auth_key !== byLogin.authKey
+        ) {
+          return error(401, 'Invalid credentials')
+        }
+        return {
+          status: 200,
+          body: {
+            user_id: byLogin.userId,
+            token: byLogin.userId,
+            expires_at: Date.now() + 3_600_000,
+            created_at: Date.now(),
+            kdf: {
+              algo: 'argon2id',
+              salt: byLogin.kdfSalt,
+              hkdf_salt: byLogin.hkdfSalt
+            },
+            wrapped_mk: byLogin.wrappedMk
+          }
+        }
+    }
+
+    if (!user) return error(401, 'Invalid session')
+    const manifest = this.manifests.get(user.userId)
+    switch (route) {
+      case 'POST /auth/upgrade':
+        if (body.password !== user.password) {
+          return error(403, 'Invalid credentials')
+        }
+        if (!user.wrappedMk) return error(409, 'Unlock the vault once')
+        user.authKey = body.auth_key
+        delete user.password
+        return { status: 200, body: { ok: true } }
+
+      case 'POST /user/wmk':
+        if (user.wrappedMk) return error(409, 'Already set')
+        user.wrappedMk = body.wrapped_mk
+        return { status: 200, body: { ok: true } }
+
+      case 'GET /vault':
+        return { status: 200, body: { vault_id: user.userId } }
+
+      case 'GET /vault/manifest':
+        return manifest
+          ? { status: 200, body: { ...manifest, etag: 'etag' } }
+          : error(404, 'No manifest')
+
+      case 'PUT /vault/manifest':
+        if (manifest) return error(409, 'If-Match header required')
+        this.manifests.set(user.userId, body as unknown as Manifest)
+        return { status: 200, body: { etag: 'etag', version: 1 } }
+    }
+    return error(404, 'Not found')
+  }
+}

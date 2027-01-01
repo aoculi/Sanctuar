@@ -12,9 +12,9 @@ import Text from '@/components/ui/Text'
 
 import type { AuthPhase } from '@/components/hooks/queries/useQueryAuth'
 import type { UseMutationResult } from '@tanstack/react-query'
-import type { LoginResponse, RegisterResponse } from '@/api/auth-api'
+import type { LoginResponse } from '@/api/auth-api'
 import type { ApiError } from '@/lib/api'
-import type { AuthFormData } from '@/components/hooks/useAuthForm'
+import type { Credentials } from '@/lib/signIn'
 
 import styles from './AuthForm.module.css'
 
@@ -26,7 +26,7 @@ type AuthFormProps = {
   linkText: string
   onLinkClick: () => void
   onSuccess: () => void
-  mutation: UseMutationResult<LoginResponse | RegisterResponse, ApiError, AuthFormData, unknown>
+  mutation: UseMutationResult<LoginResponse, ApiError, Credentials, unknown>
   phase: AuthPhase
 }
 

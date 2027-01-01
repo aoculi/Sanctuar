@@ -12,6 +12,25 @@ export type KdfParams = {
   hkdf_salt?: string | null
 }
 
+/** How an account logs in. 1: it sends its password, 2: a login key */
+export const AUTH_SCHEME = {
+  PASSWORD: 1,
+  LOGIN_KEY: 2
+} as const
+
+export type PreloginResponse = {
+  auth_scheme: number
+  /** KDF salt, base64. null with auth_scheme 1 */
+  salt: string | null
+}
+
+/** How the account logs in. A server could lie: see lib/signIn */
+export const fetchPrelogin = (login: string) =>
+  apiClient<PreloginResponse>('/auth/prelogin', {
+    method: 'POST',
+    body: { login }
+  }).then((r) => r.data)
+
 export type RegisterResponse = {
   user_id: string
   kdf: KdfParams
@@ -19,7 +38,10 @@ export type RegisterResponse = {
 
 export type RegisterInput = {
   login: string
-  password: string
+  /** Login key, base64. New accounts never send a password */
+  auth_key: string
+  kdf_salt: string
+  hkdf_salt: string
 }
 
 export const fetchRegister = (input: RegisterInput) =>
@@ -28,10 +50,11 @@ export const fetchRegister = (input: RegisterInput) =>
     body: input
   }).then((r) => r.data)
 
-export type LoginInput = {
-  login: string
-  password: string
-}
+export type LoginInput = { login: string } & (
+  | { auth_key: string }
+  /** Only for accounts not switched yet */
+  | { password: string }
+)
 
 export type LoginResponse = {
   user_id: string
@@ -45,6 +68,19 @@ export type LoginResponse = {
 export const fetchLogin = (input: LoginInput) =>
   apiClient<LoginResponse>('/auth/login', {
     method: 'POST',
+    body: input
+  }).then((r) => r.data)
+
+export type UpgradeInput = {
+  password: string
+  auth_key: string
+}
+
+/** Switches the account from password to login key */
+export const fetchUpgrade = (token: string, input: UpgradeInput) =>
+  apiClient<{ ok: boolean }>('/auth/upgrade', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
     body: input
   }).then((r) => r.data)
 

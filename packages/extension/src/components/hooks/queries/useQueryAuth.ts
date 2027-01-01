@@ -1,15 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import {
-  fetchLogin,
-  fetchLogout,
-  fetchRegister,
-  RegisterInput,
-  RegisterResponse,
-  type LoginInput,
-  type LoginResponse
-} from '@/api/auth-api'
+import { fetchLogout, type LoginResponse } from '@/api/auth-api'
 import {
   fetchVault,
   fetchVaultManifest,
@@ -21,16 +13,25 @@ import {
 } from '@/components/hooks/providers/useAuthSessionProvider'
 import {
   saveManifestData,
-  useManifest
+  useManifest,
+  type StoredManifestData
 } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { ApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
+import { deriveLoginKey, zeroize } from '@/lib/crypto'
 import {
   createEmptyManifest,
   decryptManifest,
   encryptManifest
 } from '@/lib/manifest'
+import {
+  registerAccount,
+  signIn,
+  switchToLoginKey,
+  type Credentials,
+  type SignInResult
+} from '@/lib/signIn'
 import { getStorageItem } from '@/lib/storage'
 import { unlock } from '@/lib/unlock'
 
@@ -54,17 +55,12 @@ export const useQueryAuth = () => {
   const queryClient = useQueryClient()
   const [phase, setPhase] = useState<AuthPhase>('idle')
 
-  const login = useMutation<LoginResponse, ApiError, LoginInput>({
-    mutationKey: QUERY_KEYS.login(),
-    retry: false,
-    onMutate: () => {
-      setFlash(null)
-    },
-    mutationFn: async (variables) => {
-      // Phase 1: Authenticate
-      setPhase('authenticating')
-      const loginData = await fetchLogin(variables)
-
+  /** Load and open the vault of the account that just signed in */
+  const openVault = async (
+    credentials: Credentials,
+    { loginData, uek, needsSwitch }: SignInResult
+  ) => {
+    try {
       // Set session immediately after login
       await setSession(loginData)
 
@@ -73,107 +69,91 @@ export const useQueryAuth = () => {
       let encryptedManifest = await fetchVaultManifest().catch(() => null)
 
       // If no manifest exists, create vault and try again
+      let hasNoManifest = false
       if (!encryptedManifest) {
         await fetchVault()
-        encryptedManifest = await fetchVaultManifest().catch(() => null)
+        encryptedManifest = await fetchVaultManifest().catch((error) => {
+          hasNoManifest = (error as ApiError)?.status === 404
+          return null
+        })
       }
 
-      // Phase 3: Unlock vault (derive keys)
+      // Phase 3: Unlock vault
       setPhase('unlocking')
+      const loginKey = needsSwitch ? deriveLoginKey(uek) : null
       await unlock({
-        password: variables.password,
+        uek,
         userId: loginData.user_id,
         vaultId: loginData.user_id,
         kdf: loginData.kdf,
         wrappedMk: loginData.wrapped_mk
       })
 
-      // Phase 4: Decrypt manifest (if it exists)
+      // Only now: opening the vault proved that this login key is right
+      if (loginKey) {
+        await switchToLoginKey(credentials, loginData.token, loginKey)
+      }
+
+      // Phase 4: Decrypt the manifest, or create an empty one. Accounts can
+      // lack one because their registration was interrupted. The server refuses
+      // this first version if it has a manifest after all.
+      setPhase('decrypting')
+      let manifestData: StoredManifestData | null = null
       if (encryptedManifest) {
-        setPhase('decrypting')
-        const manifest = await decryptManifest(encryptedManifest)
-        const manifestData = {
-          manifest,
+        manifestData = {
+          manifest: await decryptManifest(encryptedManifest),
           etag: encryptedManifest.etag,
           serverVersion: encryptedManifest.version
         }
+      } else if (hasNoManifest) {
+        const manifest = createEmptyManifest(1)
+        const result = await putVaultManifest({
+          body: await encryptManifest(manifest, 1),
+          headers: {} // No If-Match header needed for first write (version 1)
+        })
+        manifestData = {
+          manifest,
+          etag: result.etag,
+          serverVersion: result.version
+        }
+      }
+      if (manifestData) {
         await saveManifestData(manifestData)
         setManifestFromLogin(manifestData)
       }
+    } finally {
+      zeroize(uek)
+    }
+  }
 
-      return loginData
+  const login = useMutation<LoginResponse, ApiError, Credentials>({
+    mutationKey: QUERY_KEYS.login(),
+    retry: false,
+    onMutate: () => {
+      setFlash(null)
+    },
+    mutationFn: async (variables) => {
+      setPhase('authenticating')
+      const result = await signIn(variables)
+      await openVault(variables, result)
+      return result.loginData
     },
     onSettled: () => {
       setPhase('idle')
     }
   })
 
-  const register = useMutation<RegisterResponse, ApiError, RegisterInput>({
+  const register = useMutation<LoginResponse, ApiError, Credentials>({
     mutationKey: QUERY_KEYS.register(),
     retry: false,
     onMutate: () => {
       setFlash(null)
     },
     mutationFn: async (variables) => {
-      // Phase 1: Register
       setPhase('authenticating')
-      const registerData = await fetchRegister(variables)
-
-      // After registration, perform login flow
-      const loginData = await fetchLogin(variables)
-      await setSession(loginData)
-
-      // Phase 2: Fetch manifest
-      setPhase('fetching')
-      let encryptedManifest = await fetchVaultManifest().catch(() => null)
-      if (!encryptedManifest) {
-        await fetchVault()
-        encryptedManifest = await fetchVaultManifest().catch(() => null)
-      }
-
-      // Phase 3: Unlock vault
-      setPhase('unlocking')
-      await unlock({
-        password: variables.password,
-        userId: loginData.user_id,
-        vaultId: loginData.user_id,
-        kdf: loginData.kdf,
-        wrappedMk: loginData.wrapped_mk
-      })
-
-      // Phase 4: Create or decrypt manifest
-      if (encryptedManifest) {
-        // Manifest exists, decrypt it
-        setPhase('decrypting')
-        const manifest = await decryptManifest(encryptedManifest)
-        const manifestData = {
-          manifest,
-          etag: encryptedManifest.etag,
-          serverVersion: encryptedManifest.version
-        }
-        await saveManifestData(manifestData)
-        setManifestFromLogin(manifestData)
-      } else {
-        // No manifest exists, create an empty one for new accounts
-        setPhase('decrypting')
-        const emptyManifest = createEmptyManifest(1)
-        const encrypted = await encryptManifest(emptyManifest, 1)
-
-        const result = await putVaultManifest({
-          body: encrypted,
-          headers: {} // No If-Match header needed for first write (version 1)
-        })
-
-        const manifestData = {
-          manifest: emptyManifest,
-          etag: result.etag,
-          serverVersion: result.version
-        }
-        await saveManifestData(manifestData)
-        setManifestFromLogin(manifestData)
-      }
-
-      return registerData
+      const result = await registerAccount(variables)
+      await openVault(variables, result)
+      return result.loginData
     },
     onSettled: () => {
       setPhase('idle')

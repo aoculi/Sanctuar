@@ -1,29 +1,20 @@
 import type { UseMutationResult } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import type { LoginResponse, RegisterResponse } from '@/api/auth-api'
+import type { LoginResponse } from '@/api/auth-api'
 import type { ApiError } from '@/lib/api'
 import {
   validateRegistration,
   type RegistrationErrors
 } from '@/lib/registration'
+import type { Credentials } from '@/lib/signIn'
 
 export type AuthErrorType = 'general' | 'api-config' | 'network'
-
-export type AuthFormData = {
-  login: string
-  password: string
-}
 
 export type UseAuthFormOptions = {
   mode: 'login' | 'register'
   onSuccess: () => void
-  mutation: UseMutationResult<
-    LoginResponse | RegisterResponse,
-    ApiError,
-    AuthFormData,
-    unknown
-  >
+  mutation: UseMutationResult<LoginResponse, ApiError, Credentials, unknown>
 }
 
 export type AuthErrorState = {

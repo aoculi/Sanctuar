@@ -113,8 +113,7 @@ export default function Help() {
               <div className={styles.feature}>
                 <Text size='2' color='light'>
                   <strong>Encrypted storage</strong> - The server stores your
-                  bookmarks encrypted and your password as a hash. It receives
-                  your password when you log in, so use a server you trust
+                  bookmarks encrypted and doesn&apos;t receive your password
                 </Text>
               </div>
               <div className={styles.feature}>
