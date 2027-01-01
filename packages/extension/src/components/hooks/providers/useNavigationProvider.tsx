@@ -18,7 +18,13 @@ export type Route =
   | '/tags'
   | '/help'
 
-export type SettingsTab = 'api' | 'security' | 'popup' | 'import' | 'export'
+export type SettingsTab =
+  | 'api'
+  | 'security'
+  | 'popup'
+  | 'history'
+  | 'import'
+  | 'export'
 
 type NavigationOptions = {
   bookmark?: string | null

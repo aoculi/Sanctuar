@@ -31,11 +31,16 @@ import BookmarksView from '@/components/parts/BookmarksView'
 import Help from '@/components/parts/Help'
 import HiddenToggle from '@/components/parts/HiddenToggle'
 import LockMessage from '@/components/parts/LockMessage'
-import { UnknownSessionNotice, VaultSizeNotice } from '@/components/parts/Notices'
+import {
+  UnknownSessionNotice,
+  UnreadableVaultNotice,
+  VaultSizeNotice
+} from '@/components/parts/Notices'
 import Settings from '@/components/parts/Settings'
 import SmartHeader from '@/components/parts/SmartHeader'
 import Tags from '@/components/parts/Tags'
 import ThemeToggle from '@/components/parts/ThemeToggle'
+import { VaultHistory } from '@/components/parts/VaultHistory'
 import Text from '@/components/ui/Text'
 import Toaster from '@/components/ui/Toaster'
 
@@ -70,7 +75,11 @@ function isUnlockMutation(mutation: { options: { mutationKey?: unknown } }) {
 function AppContent() {
   const { isLoading: authLoading, isAuthenticated } = useAuthSession()
   const { isLocked, isLoading: unlockLoading } = useUnlockState()
-  const { manifest, isLoading: manifestLoading } = useManifest()
+  const {
+    manifest,
+    isLoading: manifestLoading,
+    isServerUnreadable
+  } = useManifest()
   const { route, selectedTag, navigate } = useNavigation()
   const { settings } = useSettings()
 
@@ -101,7 +110,8 @@ function AppContent() {
   const wasLocked = useRef(false)
   const isUnlocking = useIsMutating({ predicate: isUnlockMutation }) > 0
   const showLockScreen =
-    needsUnlock || (wasLocked.current && (isUnlocking || !manifest))
+    needsUnlock ||
+    (wasLocked.current && (isUnlocking || (!manifest && !isServerUnreadable)))
   useEffect(() => {
     wasLocked.current = showLockScreen
   }, [showLockScreen])
@@ -163,12 +173,19 @@ function AppContent() {
     return <LockMessage onUnlocked={handleUnlocked} />
   }
 
-  const isBookmarksRoute = !PAGES.includes(route)
+  // Nothing to show until an earlier version is restored
+  const needsRepair = !manifest && isServerUnreadable
+  const isBookmarksRoute = !PAGES.includes(route) && !needsRepair
 
   const renderContent = () => {
+    if (needsRepair && route !== '/settings' && route !== '/help') {
+      return <VaultHistory />
+    }
     switch (route) {
       case '/tags':
-        return <Tags searchQuery={searchQuery} onSearchChange={setSearchQuery} />
+        return (
+          <Tags searchQuery={searchQuery} onSearchChange={setSearchQuery} />
+        )
       case '/settings':
         return <Settings />
       case '/help':
@@ -190,6 +207,7 @@ function AppContent() {
           </div>
         </div>
         <UnknownSessionNotice where='library' />
+        <UnreadableVaultNotice />
         <VaultSizeNotice />
         <div className={styles.content}>
           <div className={styles.container}>
@@ -210,7 +228,11 @@ function AppContent() {
   )
 }
 
-export default function App({ initialRoute = '/app' }: { initialRoute?: Route }) {
+export default function App({
+  initialRoute = '/app'
+}: {
+  initialRoute?: Route
+}) {
   return (
     <AuthSessionProvider>
       <SettingsProvider>

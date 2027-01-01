@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const setManifestFromLogin = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/auth-api', () => ({ fetchRefreshToken: vi.fn() }))
-vi.mock('@/api/vault-api', () => ({
+vi.mock('@/api/vault-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/vault-api')>()),
   fetchVault: vi.fn(),
   fetchVaultManifest: vi.fn(),
   putVaultManifest: vi.fn()
@@ -84,7 +85,9 @@ describe('PIN unlock while offline', () => {
       await result.current.unlockWithPin.mutateAsync('123456')
     })
 
-    expect(setManifestFromLogin).toHaveBeenCalledWith(data)
+    expect(setManifestFromLogin).toHaveBeenCalledWith(data, {
+      isServerUnreadable: false
+    })
     expect(JSON.stringify(getDiskSnapshot())).not.toContain(SECRET_URL)
   })
 

@@ -4,6 +4,11 @@
  */
 
 import type { LoginResponse } from '@/api/auth-api'
+import {
+  fetchVaultManifest,
+  fetchVersionEtag,
+  putVaultManifest
+} from '@/api/vault-api'
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import type {
   StoredEncryptedManifest,
@@ -18,10 +23,17 @@ import {
   zeroize
 } from '@/lib/crypto'
 import { whenCryptoReady } from '@/lib/cryptoEnv'
-import { decryptManifest, type EncryptedManifest } from '@/lib/manifest'
+import { includesRevision } from '@/lib/lineage'
+import {
+  decryptManifest,
+  isUnreadable,
+  saveManifest,
+  type EncryptedManifest
+} from '@/lib/manifest'
 import { askAboutSession } from '@/lib/sessionCheck'
 import { getSessionEnd, markSessionUnknown } from '@/lib/sessionEnd'
 import { getStorageItem } from '@/lib/storage'
+import type { ManifestV1 } from '@/lib/types'
 import { resetLockTimer, unlock, unwrapMasterKey } from '@/lib/unlock'
 import { lockVault } from '@/lib/vaultLock'
 
@@ -108,23 +120,102 @@ function hasCopy(
   )
 }
 
-/**
- * Open the copy if the server has fallen behind it, as after restoring a backup.
- * Go on with it then, and do not store the server's: the next save merges them.
- * Call with the vault unlocked.
- * @returns null if the server has all of it, or if it does not open
- */
-export async function openNewerCopy(
-  server: EncryptedManifest | null
+async function openCopy(
+  copy: StoredEncryptedManifest | null
 ): Promise<StoredManifestData | null> {
-  const copy = await getCopy()
-  if (!copy || hasCopy(server, copy)) return null
+  if (!copy) return null
   try {
     const manifest = await decryptManifest(copy)
     return { manifest, etag: copy.etag, serverVersion: copy.version }
   } catch (error) {
     console.warn('Failed to open the local manifest:', error)
     return null
+  }
+}
+
+export type OpenedVault = {
+  /** null if neither the server's vault nor a copy on this device opens */
+  data: StoredManifestData | null
+  /** Already on this device. Do not store it again: a failed write would delete it */
+  isStored: boolean
+  isServerUnreadable: boolean
+}
+
+/**
+ * Open the vault of the server, or the copy on this device if the server does not
+ * have all of it, or has something that does not open.
+ *
+ * The server has fallen behind after restoring a backup. Go on with the copy then:
+ * the next save merges them. If other devices have got the server past the version
+ * of this one again, merge now, or their changes would not show until then.
+ *
+ * Call with the vault unlocked.
+ * @param server - null if the server has no vault, or cannot be reached
+ */
+export async function openVaultData(
+  server: EncryptedManifest | null
+): Promise<OpenedVault> {
+  const copy = await getCopy()
+  const fromCopy = async (
+    isServerUnreadable = false
+  ): Promise<OpenedVault> => ({
+    data: await openCopy(copy),
+    isStored: true,
+    isServerUnreadable
+  })
+  if (!server) return fromCopy()
+  if (copy && !hasCopy(server, copy)) {
+    const opened = await fromCopy()
+    if (opened.data) return opened
+  }
+
+  let manifest: ManifestV1
+  try {
+    manifest = await decryptManifest(server)
+  } catch (error) {
+    if (!isUnreadable(error)) throw error
+    return fromCopy(true)
+  }
+  const fromServer: OpenedVault = {
+    data: { manifest, etag: server.etag, serverVersion: server.version },
+    isStored: false,
+    isServerUnreadable: false
+  }
+  if (!copy) return fromServer
+
+  const isIncluded = await includesRevision(
+    { ...server, manifest },
+    copy,
+    fetchVersionEtag
+  ).catch((error) => {
+    console.warn('Could not compare the local manifest:', error)
+    return false
+  })
+  if (isIncluded) return fromServer
+
+  const local = await openCopy(copy)
+  if (!local) return fromServer
+  try {
+    const merged = await saveManifest(
+      { ...local, baseSnapshot: local.manifest },
+      {
+        save: putVaultManifest,
+        fetch: () => fetchVaultManifest(),
+        fetchVersionEtag
+      }
+    )
+    return {
+      data: {
+        manifest: merged.manifest,
+        etag: merged.etag,
+        serverVersion: merged.version
+      },
+      isStored: false,
+      isServerUnreadable: false
+    }
+  } catch (error) {
+    console.warn('Could not merge the local manifest, continuing:', error)
+    return { data: local, isStored: true, isServerUnreadable: false }
   }
 }
 
@@ -165,7 +256,7 @@ function opensCopy(
  * Call before a sign-in replaces what is stored, and before creating an account.
  * Passes if there is no copy here, if the server has what is in it, or if it knows
  * the session the copy belongs to. That is so when someone changes accounts, or
- * when the server only fell behind: then openNewerCopy() goes on with the copy.
+ * when the server only fell behind: then openVaultData() goes on with the copy.
  * @throws LocalCopyKeptError, or the error if the server did not say
  */
 export async function protectLocalCopy(signIn?: NewSignIn): Promise<void> {

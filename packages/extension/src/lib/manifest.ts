@@ -14,6 +14,7 @@ import {
   zeroize
 } from '@/lib/crypto'
 import { whenCryptoReady } from '@/lib/cryptoEnv'
+import { includesRevision, type FetchVersionEtag } from '@/lib/lineage'
 import { getStorageItem } from '@/lib/storage'
 import type { ManifestV1 } from '@/lib/types'
 import type { KeystoreData } from '@/lib/unlock'
@@ -49,6 +50,28 @@ export class KeysNotAvailableError extends ManifestDecryptionError {
   constructor() {
     super('Keys not available for decryption. Vault may be locked.')
     this.name = 'KeysNotAvailableError'
+  }
+}
+
+/**
+ * Is this the vault itself that does not open, and not just a locked one? This
+ * device has the right key, so someone else wrote it: see lib/vaultHistory.
+ */
+export function isUnreadable(error: unknown): boolean {
+  return (
+    error instanceof ManifestDecryptionError &&
+    !(error instanceof KeysNotAvailableError)
+  )
+}
+
+/** Another device, or someone with a stolen session, saved what nobody can open */
+export class UnreadableVaultError extends Error {
+  constructor() {
+    super(
+      'The vault on the server cannot be opened, so this change was not saved. ' +
+        'Repair it first, with the button at the top.'
+    )
+    this.name = 'UnreadableVaultError'
   }
 }
 
@@ -89,7 +112,8 @@ function normalizeManifest(data: unknown, version: number): ManifestV1 {
     collections: Array.isArray(manifest.collections)
       ? manifest.collections
       : [],
-    chain_head: manifest.chain_head
+    chain_head: manifest.chain_head,
+    ...(manifest.recovered ? { recovered: manifest.recovered } : {})
   }
 }
 
@@ -270,6 +294,8 @@ export type SaveManifestApi = {
   }>
   /** Fetch latest manifest (for conflict resolution) */
   fetch: () => Promise<EncryptedManifest>
+  /** To recognize a server that was restored from a backup */
+  fetchVersionEtag?: FetchVersionEtag
 }
 
 /** The server refuses the manifest because it is over its size limit */
@@ -299,9 +325,13 @@ const MAX_MERGE_ATTEMPTS = 3
  * 2. Performs 3-way merge (base, local, remote)
  * 3. Retries save with merged result, up to MAX_MERGE_ATTEMPTS times
  *
+ * If the server was restored from a backup since `baseSnapshot`, what it lost is
+ * put back instead of being taken for deleted (see lib/lineage).
+ *
  * @param input - The manifest data and version info
  * @param api - API functions for save and fetch
  * @returns The save result with updated etag and version
+ * @throws UnreadableVaultError if there is nothing readable to merge with
  */
 export async function saveManifest(
   input: SaveManifestInput,
@@ -346,11 +376,14 @@ export async function saveManifest(
   for (let attempt = 0; attempt < MAX_MERGE_ATTEMPTS; attempt++) {
     // Fetch latest from server
     const serverData = await api.fetch()
-    const remoteManifest = await decryptManifest(serverData)
-
-    // Another device's save always has a higher version than ours. A restored
-    // backup that has since caught up with our version cannot be recognized.
-    wasRolledBack ||= serverData.version <= serverVersion
+    const remoteManifest = await decryptManifest(serverData).catch((error) => {
+      throw isUnreadable(error) ? new UnreadableVaultError() : error
+    })
+    wasRolledBack ||= !(await includesRevision(
+      { ...serverData, manifest: remoteManifest },
+      { version: serverVersion, etag },
+      api.fetchVersionEtag
+    ))
 
     // The merge gets our icons as they were: shrinking them is not a change
     // the user made, and must not win over a new icon from another device
@@ -383,7 +416,7 @@ export async function saveManifest(
 /**
  * Check the HTTP status of an API error
  */
-function hasStatus(error: unknown, status: number): boolean {
+export function hasStatus(error: unknown, status: number): boolean {
   return (
     typeof error === 'object' &&
     error !== null &&

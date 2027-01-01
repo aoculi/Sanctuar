@@ -1,4 +1,4 @@
-import { apiClient } from '@/lib/api'
+import { apiClient, type ApiError } from '@/lib/api'
 
 /** With the token of a sign-in that is not stored yet, or of the stored session */
 const withToken = (token?: string) =>
@@ -54,3 +54,40 @@ export const putVaultManifest = ({ body, headers }: VaultManifestUpdateInput) =>
     body,
     headers
   }).then((r) => r.data)
+
+/** An earlier version of the vault that the server still has */
+export type VaultHistoryEntry = {
+  version: number
+  etag: string
+  size: number
+  created_at: number
+  replaced_at: number
+}
+
+/** Servers of earlier versions do not have this route */
+const nullIfNotFound = (error: ApiError) => {
+  if (error.status === 404) return null
+  throw error
+}
+
+/** @returns Newest first, or null if the server does not keep a history */
+export const fetchVaultHistory = () =>
+  apiClient<{ versions: VaultHistoryEntry[] }>('/vault/history').then(
+    (r) => r.data.versions,
+    nullIfNotFound
+  )
+
+export const fetchVaultVersion = (version: number) =>
+  apiClient<VaultManifestResponse>(`/vault/history/${version}`).then(
+    (r) => r.data
+  )
+
+/**
+ * The ETag that a version has or had on this server, also once its content is gone
+ * @returns null if the server has no record of it, or does not keep any
+ */
+export const fetchVersionEtag = (version: number) =>
+  apiClient<{ etag: string | null }>(`/vault/lineage/${version}`).then(
+    (r) => r.data.etag,
+    nullIfNotFound
+  )
