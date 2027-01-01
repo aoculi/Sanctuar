@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState } from 'react'
-import { vi } from 'vitest'
+import { beforeAll, vi } from 'vitest'
 
 import { ConfirmProvider } from '@/components/hooks/providers/useConfirmProvider'
 import { NavigationProvider } from '@/components/hooks/providers/useNavigationProvider'
@@ -20,6 +20,15 @@ import type { ManifestV1 } from '@/lib/types'
  */
 let current: ManifestV1 | null = null
 const listeners = new Set<() => void>()
+
+// Loaded late: it uses the module that this file stands in for, which would
+// wait for this file, and this file for it
+let DeleteWithUndoProvider: typeof import('@/components/hooks/providers/useDeleteWithUndoProvider').DeleteWithUndoProvider
+beforeAll(async () => {
+  ;({ DeleteWithUndoProvider } = await import(
+    '@/components/hooks/providers/useDeleteWithUndoProvider'
+  ))
+})
 
 /** Called with each manifest the app tries to save; make it reject to fail */
 export const save = vi.fn(async (_next: ManifestV1) => {})
@@ -87,7 +96,9 @@ export function TestProviders({
     >
       <ToastProvider>
         <NavigationProvider initialRoute='/app'>
-          <ConfirmProvider>{children}</ConfirmProvider>
+          <ConfirmProvider>
+            <DeleteWithUndoProvider>{children}</DeleteWithUndoProvider>
+          </ConfirmProvider>
         </NavigationProvider>
         <Toaster />
       </ToastProvider>

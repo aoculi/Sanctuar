@@ -40,6 +40,24 @@
   white-space: pre-line;
 }
 
+.action {
+  flex-shrink: 0;
+  height: 24px;
+  margin: -1px 0 0;
+  padding: 0 8px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--border-radius);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.action:hover {
+  border-color: var(--text-light);
+}
+
 .dismiss {
   display: flex;
   align-items: center;

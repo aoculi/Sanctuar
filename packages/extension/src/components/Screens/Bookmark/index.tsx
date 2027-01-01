@@ -74,7 +74,9 @@ export default function Bookmark() {
     addBookmark,
     updateBookmark,
     deleteBookmark,
-    restoreBookmark,
+    discardBookmark,
+    undeleteBookmarks,
+    revertBookmark,
     bookmarks
   } = useBookmarks()
   const { collections } = useCollections()
@@ -328,15 +330,15 @@ export default function Bookmark() {
     setIsWorking(true)
     try {
       if (outcome.kind === 'created') {
-        await deleteBookmark(outcome.bookmark.id)
+        await discardBookmark(outcome.bookmark.id)
         setExistingBookmarkId(null)
         setIsEditingSaved(false)
         setInitialFormData(toFormData(outcome.bookmark))
       } else if (outcome.kind === 'updated') {
-        await restoreBookmark(outcome.previous)
+        await revertBookmark(outcome.previous)
         setInitialFormData(toFormData(outcome.previous))
       } else {
-        await restoreBookmark(outcome.bookmark)
+        await undeleteBookmarks([outcome.bookmark])
         if (outcome.bookmark.id !== selectedBookmark) {
           setExistingBookmarkId(outcome.bookmark.id)
         }
