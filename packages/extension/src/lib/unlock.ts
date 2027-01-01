@@ -28,10 +28,10 @@ import {
 } from '@/lib/lockState'
 import { decryptMakWithPin, verifyPin } from '@/lib/pin'
 import {
-  clearStorageItem,
   getPinStore,
   getStorageItem,
   setStorageItem,
+  setStorageItems,
   type AadContext,
   type PinStoreData
 } from '@/lib/storage'
@@ -174,15 +174,17 @@ export async function unlock(input: UnlockInput): Promise<UnlockResult> {
       manifestLabel: AAD_LABELS.manifest
     }
 
-    // Store MAK and aadContext in chrome.storage
+    // Store MAK and aadContext, clearing the lock flag in the same atomic write.
+    // This prevents the route guard from briefly seeing a 'locked' state
+    // (keystore set but IS_SOFT_LOCKED still true) that would flash the PIN screen.
     const keystoreData: KeystoreData = {
       mak: uint8ArrayToBase64(mak),
       aadContext
     }
-    await setStorageItem(STORAGE_KEYS.KEYSTORE, keystoreData)
-
-    // Clear the explicit locked flag (in case user was locked and unlocking with password)
-    await clearStorageItem(STORAGE_KEYS.IS_SOFT_LOCKED).catch(() => {})
+    await setStorageItems({
+      [STORAGE_KEYS.KEYSTORE]: keystoreData,
+      [STORAGE_KEYS.IS_SOFT_LOCKED]: false
+    })
 
     // Reset lock state on successful unlock (clears failed PIN attempts)
     await resetLockState(userId)
@@ -238,26 +240,24 @@ export async function unlockWithPin(pin: string): Promise<UnlockResult> {
 
   const mak = await decryptMakWithPin(pin, pinStore)
 
-  // Update session's createdAt timestamp BEFORE setting keystore.
-  // This prevents a race where checkAndApplyAutoLock sees a fresh keystore
-  // but a stale createdAt and immediately re-locks the vault.
-  if (session) {
-    const updatedSession = {
-      ...session,
-      createdAt: Date.now()
-    }
-    await setStorageItem(STORAGE_KEYS.SESSION, updatedSession)
-  }
-
-  // Restore keystore
   const keystoreData: KeystoreData = {
     mak: uint8ArrayToBase64(mak),
     aadContext: pinStore.aadContext
   }
-  await setStorageItem(STORAGE_KEYS.KEYSTORE, keystoreData)
 
-  // Clear the explicit locked flag
-  await clearStorageItem(STORAGE_KEYS.IS_SOFT_LOCKED)
+  // Atomically restore keystore, clear the lock flag, and refresh the timer so
+  // observers never see keystore without a cleared is_locked (PIN screen flash).
+  const items: Record<string, unknown> = {
+    [STORAGE_KEYS.KEYSTORE]: keystoreData,
+    [STORAGE_KEYS.IS_SOFT_LOCKED]: false
+  }
+  if (session) {
+    items[STORAGE_KEYS.SESSION] = {
+      ...session,
+      createdAt: Date.now()
+    }
+  }
+  await setStorageItems(items)
 
   // Reset lock state on successful unlock
   await resetLockState(pinStore.userId)

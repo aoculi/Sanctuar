@@ -144,27 +144,74 @@ export function setStorageItem(key: string, value: unknown): Promise<void> {
 }
 
 /**
+ * Set multiple values in chrome.storage.local atomically.
+ * All changes fire as a single storage onChanged event, preventing race
+ * conditions where observers see a partial update.
+ */
+export function setStorageItems(items: Record<string, unknown>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (!isStorageAvailable()) {
+      reject(
+        new StorageError(
+          'chrome.storage.local is not available',
+          'set',
+          Object.keys(items).join(',')
+        )
+      )
+      return
+    }
+
+    chrome.storage.local.set(items, () => {
+      if (chrome.runtime.lastError) {
+        reject(
+          new StorageError(
+            `Failed to set storage items: ${chrome.runtime.lastError.message}`,
+            'set',
+            Object.keys(items).join(','),
+            chrome.runtime.lastError
+          )
+        )
+        return
+      }
+      resolve()
+    })
+  })
+}
+
+/**
  * Remove value from chrome.storage.local
  * @param key - Storage key
  * @returns Promise resolving to void on success
  * @throws StorageError if storage operation fails
  */
 export function clearStorageItem(key: string): Promise<void> {
+  return clearStorageItems([key])
+}
+
+/**
+ * Remove multiple values from chrome.storage.local atomically.
+ * All removals fire as a single storage onChanged event.
+ */
+export function clearStorageItems(keys: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     if (!isStorageAvailable()) {
       reject(
-        new StorageError('chrome.storage.local is not available', 'remove', key)
+        new StorageError(
+          'chrome.storage.local is not available',
+          'remove',
+          keys.join(',')
+        )
       )
       return
     }
 
-    chrome.storage.local.remove(key, () => {
+    chrome.storage.local.remove(keys, () => {
       if (chrome.runtime.lastError) {
         reject(
           new StorageError(
             `Failed to remove storage item: ${chrome.runtime.lastError.message}`,
             'remove',
-            key,
+            keys.join(','),
             chrome.runtime.lastError
           )
         )

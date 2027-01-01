@@ -48,7 +48,13 @@ export const fetchLogin = (input: LoginInput) =>
     body: input
   }).then((r) => r.data)
 
-export const fetchLogout = () => apiClient('/auth/logout', { method: 'POST' })
+/** Takes the token because the stored session is already gone by then */
+export const fetchLogout = (token: string) =>
+  apiClient('/auth/logout', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    keepalive: true
+  })
 
 export type SessionResponse = {
   user_id: string

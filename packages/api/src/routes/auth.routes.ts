@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { config } from '../config'
 import { ERROR_MESSAGES, ERROR_NAMES, logError } from '../libs/errors'
 import { createValidationErrorHandler } from '../libs/validation'
-import { requireAuth } from '../middleware/auth.middleware'
+import { requireAuth, requireAuthForRefresh } from '../middleware/auth.middleware'
 import {
   rateLimitAuth,
   rateLimitRefresh
@@ -166,7 +166,8 @@ auth.post(
  * POST /auth/logout
  *
  * Invalidate current session (server-side revocation)
- * - Verifies Bearer token
+ * - Verifies Bearer token; an expired access token is accepted while the
+ *   server session is valid, otherwise that session could still be refreshed
  * - Marks session as revoked in database
  * - Returns success confirmation
  *
@@ -178,10 +179,10 @@ auth.post(
  *   }
  *
  * Errors:
- *   - 401: Missing, invalid, or expired token
+ *   - 401: Missing or invalid token, or session already expired/revoked
  *   - 500: Server error
  */
-auth.post('/logout', requireAuth, async (c) => {
+auth.post('/logout', requireAuthForRefresh, async (c) => {
   try {
     // Get JWT ID from authenticated context (attached by middleware)
     const jwtId = (c.req.raw as any).jwtId as string
@@ -274,7 +275,7 @@ auth.get('/session', requireAuth, async (c) => {
  *   - 429: Too many refresh requests
  *   - 500: Server error
  */
-auth.post('/refresh', requireAuth, rateLimitRefresh, async (c) => {
+auth.post('/refresh', requireAuthForRefresh, rateLimitRefresh, async (c) => {
   try {
     // Get user info from authenticated context
     const userId = (c.req.raw as any).userId as string

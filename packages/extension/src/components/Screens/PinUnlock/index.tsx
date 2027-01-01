@@ -1,9 +1,9 @@
 import { Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
+import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import { useQueryPin } from '@/components/hooks/queries/useQueryPin'
 import usePopupSize from '@/components/hooks/usePopupSize'
 import { PIN_FAILED_ATTEMPTS_THRESHOLD } from '@/lib/pin'
@@ -32,7 +32,7 @@ function getButtonLabel(
 export default function PinUnlock() {
   usePopupSize('compact')
   const { navigate } = useNavigation()
-  const { clearSession } = useAuthSession()
+  const { logout } = useQueryAuth()
   const { isUnlocked } = useUnlockState()
   const [pin, setPin] = useState('')
   const { unlockWithPin, phase, lockState } = useQueryPin()
@@ -59,7 +59,7 @@ export default function PinUnlock() {
   }
 
   const handleLogout = async () => {
-    await clearSession('hard')
+    await logout.mutateAsync().catch(() => {})
     navigate('/login')
   }
 
@@ -84,7 +84,11 @@ export default function PinUnlock() {
             <Text size='2' align='center'>
               Too many failed attempts. Please logout and try again.
             </Text>
-            <Button onClick={handleLogout} className={styles.button}>
+            <Button
+              onClick={handleLogout}
+              disabled={logout.isPending}
+              className={styles.button}
+            >
               Logout
             </Button>
           </div>
@@ -126,7 +130,7 @@ export default function PinUnlock() {
               <Button
                 variant='ghost'
                 onClick={handleLogout}
-                disabled={unlockWithPin.isPending}
+                disabled={unlockWithPin.isPending || logout.isPending}
                 color='light'
               >
                 Logout

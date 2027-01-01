@@ -8,7 +8,8 @@ import {
   isSavedUrlsMessage,
   type SavedUrlsMessage
 } from '@/lib/savedBadge'
-import { getSettings, getStorageItem, setStorageItem } from '@/lib/storage'
+import { storeRefreshedToken } from '@/lib/sessionBootstrap'
+import { getSettings, getStorageItem } from '@/lib/storage'
 
 declare const browser: typeof chrome | undefined
 
@@ -193,20 +194,17 @@ async function checkAuthState(): Promise<boolean> {
 
     const result = await storageApi.local.get([
       STORAGE_KEYS.SESSION,
-      STORAGE_KEYS.KEYSTORE,
-      STORAGE_KEYS.IS_SOFT_LOCKED
+      STORAGE_KEYS.KEYSTORE
     ])
     const authSession = result[STORAGE_KEYS.SESSION] as AuthSession | undefined
     const keystore = result[STORAGE_KEYS.KEYSTORE]
-    const isLocked = result[STORAGE_KEYS.IS_SOFT_LOCKED] as boolean | undefined
 
     return !!(
       authSession &&
       authSession.token &&
       authSession.expiresAt &&
       authSession.expiresAt > Date.now() &&
-      keystore &&
-      !isLocked
+      keystore
     )
   } catch (error) {
     console.error('Failed to check auth state:', error)
@@ -237,12 +235,7 @@ async function proactiveTokenRefresh(): Promise<void> {
       console.log('[Background] Proactively refreshing token...')
       try {
         const refreshResponse = await fetchRefreshToken()
-        const updatedSession: AuthSession = {
-          ...session,
-          token: refreshResponse.token,
-          expiresAt: refreshResponse.expires_at
-        }
-        await setStorageItem(STORAGE_KEYS.SESSION, updatedSession)
+        await storeRefreshedToken(session.token, refreshResponse)
         console.log('[Background] Token refreshed successfully')
       } catch (error) {
         // Silent fail - will retry on next interval or when popup opens
