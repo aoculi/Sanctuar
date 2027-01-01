@@ -123,6 +123,7 @@ export default function PinInput({
             inputRefs.current[index] = el
           }}
           type='password'
+          aria-label={`PIN digit ${index + 1} of ${length}`}
           inputMode='numeric'
           pattern='[0-9]'
           maxLength={1}

@@ -6,6 +6,10 @@
   width: 100%;
 }
 
+.field {
+  position: relative;
+}
+
 .input {
   width: 100%;
   background-color: var(--input-background);

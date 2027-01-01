@@ -1,5 +1,4 @@
 import { Moon, Sun } from 'lucide-react'
-import { useEffect } from 'react'
 
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 
@@ -7,10 +6,6 @@ import styles from './styles.module.css'
 
 export default function ThemeToggle() {
   const { settings, updateSettings } = useSettings()
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', settings.theme)
-  }, [settings.theme])
 
   const handleToggle = () => {
     const newTheme = settings.theme === 'dark' ? 'light' : 'dark'

@@ -1,29 +1,121 @@
-import { Lock } from 'lucide-react'
+import { useIsMutating } from '@tanstack/react-query'
+import { Lock, Settings2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 
+import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
+import { useManifest } from '@/components/hooks/providers/useManifestProvider'
+import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
+import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
+
+import AuthForm from '@/components/AuthForm'
+import PinUnlockForm from '@/components/parts/pin/PinUnlockForm'
+import Button from '@/components/ui/Button'
+import ErrorMessage from '@/components/ui/ErrorMessage'
 import Text from '@/components/ui/Text'
 
 import styles from './styles.module.css'
 
+type Mode = 'login' | 'register' | 'pin'
+
+/**
+ * Replaces the library while the vault is locked or the user is signed out,
+ * and lets them unlock or sign in right there.
+ */
 export default function LockMessage({
-  canUnlockWithPin
+  onUnlocked
 }: {
-  canUnlockWithPin: boolean
+  onUnlocked: () => void
 }) {
+  const { isAuthenticated } = useAuthSession()
+  const { isLocked, canUnlockWithPin } = useUnlockState()
+  const { login, register, phase } = useQueryAuth()
+  const { navigate } = useNavigation()
+  const { manifest } = useManifest()
+  const isBusy = useIsMutating() > 0
+
+  const wantsPin = isAuthenticated && isLocked && canUnlockWithPin
+  const [mode, setMode] = useState<Mode>(wantsPin ? 'pin' : 'login')
+
+  // Signing in passes through "authenticated but still locked", and a PIN
+  // unlock through "unlocked but nothing loaded yet". Keep the same form during
+  // these steps, and after a failure, so its progress and errors stay visible.
+  const holdForm = isBusy || login.isError || register.isError
+  const needsPassword = !isAuthenticated || (isLocked && !canUnlockWithPin)
+  useEffect(() => {
+    if (holdForm) return
+    if (wantsPin) setMode('pin')
+    else if (needsPassword) {
+      setMode((current) => (current === 'pin' ? 'login' : current))
+    }
+  }, [holdForm, wantsPin, needsPassword])
+
   return (
-    <div className={styles.component}>
-      <div className={styles.lockScreen}>
-        <div className={styles.lockContent}>
+    <main className={styles.component}>
+      <div className={styles.content}>
+        <div className={styles.intro}>
           <Lock size={32} strokeWidth={1.5} />
-          <Text size='4' weight='medium'>
-            Your Sanctuar session is locked.
+          <Text size='4' weight='medium' align='center'>
+            {/* The session already exists while a sign-in is still running */}
+            {mode === 'pin' || (isAuthenticated && !isBusy)
+              ? 'Your Sanctuar session is locked.'
+              : 'You are signed out of Sanctuar.'}
           </Text>
-          <Text size='2' color='light'>
-            {canUnlockWithPin
+          <Text size='2' color='light' align='center'>
+            {mode === 'pin'
               ? 'Unlock with your PIN to access your bookmarks.'
-              : 'Please log in to access your bookmarks.'}
+              : mode === 'register'
+                ? 'Create an account to start saving bookmarks.'
+                : 'Please log in to access your bookmarks.'}
           </Text>
         </div>
+
+        {!isBusy && login.isSuccess && !manifest && (
+          <ErrorMessage message='You are signed in, but your bookmarks could not be loaded. Please try again.' />
+        )}
+
+        <div className={styles.form}>
+          {mode === 'pin' ? (
+            <PinUnlockForm
+              onUnlocked={onUnlocked}
+              onLoggedOut={() => setMode('login')}
+            />
+          ) : (
+            <AuthForm
+              key={mode}
+              mode={mode}
+              title={mode === 'login' ? 'Sign In' : 'Create Account'}
+              defaultButtonLabel={
+                mode === 'login' ? 'Unlock Vault' : 'Create Account'
+              }
+              linkText={
+                mode === 'login'
+                  ? 'Not registered? Create an account'
+                  : 'Already have an account? Sign in'
+              }
+              onLinkClick={() => {
+                login.reset()
+                register.reset()
+                setMode(mode === 'login' ? 'register' : 'login')
+              }}
+              onSuccess={onUnlocked}
+              mutation={mode === 'login' ? login : register}
+              phase={phase}
+            />
+          )}
+        </div>
+
+        <Button
+          type='button'
+          variant='ghost'
+          color='light'
+          onClick={() => navigate('/settings')}
+          disabled={isBusy}
+        >
+          <Settings2 strokeWidth={1} size={16} />
+          Settings
+        </Button>
       </div>
-    </div>
+    </main>
   )
 }
