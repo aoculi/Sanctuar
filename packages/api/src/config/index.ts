@@ -24,8 +24,10 @@ export const config = {
       }
       return secret
     })(),
-    // Access tokens expire after 1 hour; refresh creates a new token
-    expiresIn: '1h'
+    // Short-lived access token (JWT exp); client refreshes regularly while active
+    expiresIn: '1h',
+    // Long-lived server session; PIN unlock after days offline uses POST /auth/refresh
+    sessionExpiresIn: '30d'
   },
 
   // Rate limiting configuration

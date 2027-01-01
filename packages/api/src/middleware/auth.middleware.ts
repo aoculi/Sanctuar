@@ -1,7 +1,7 @@
 // Authentication middleware - verifies JWT tokens and attaches user info to context
 import { Context, Next } from 'hono'
 import { ERROR_MESSAGES, logError } from '../libs/errors'
-import { verifyToken } from '../libs/jwt'
+import { verifyToken, verifyTokenForRefresh } from '../libs/jwt'
 import * as sessionRepository from '../repositories/session.repository'
 
 /**
@@ -55,6 +55,45 @@ export async function requireAuth(c: Context, next: Next) {
     await next()
   } catch (error) {
     logError('Token verification failed', error)
+    return c.json({ error: ERROR_MESSAGES.INVALID_TOKEN }, 401)
+  }
+}
+
+/**
+ * Auth for POST /auth/refresh — accepts expired access tokens while the DB
+ * session is still valid (long offline + PIN unlock scenario).
+ */
+export async function requireAuthForRefresh(c: Context, next: Next) {
+  const authHeader = c.req.header('Authorization')
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return c.json({ error: ERROR_MESSAGES.MISSING_AUTH_HEADER }, 401)
+  }
+
+  const token = authHeader.substring(7)
+
+  try {
+    const payload = await verifyTokenForRefresh(token)
+
+    const session = await sessionRepository.findSessionByJwtId(payload.jti)
+
+    if (!session) {
+      return c.json({ error: ERROR_MESSAGES.INVALID_SESSION }, 401)
+    }
+
+    if (session.revokedAt !== null) {
+      return c.json({ error: ERROR_MESSAGES.SESSION_REVOKED }, 401)
+    }
+
+    if (session.expiresAt < Date.now()) {
+      return c.json({ error: ERROR_MESSAGES.SESSION_EXPIRED }, 401)
+    }
+
+    ;(c.req.raw as any).jwtId = payload.jti
+    ;(c.req.raw as any).userId = payload.sub
+
+    await next()
+  } catch (error) {
+    logError('Refresh token verification failed', error)
     return c.json({ error: ERROR_MESSAGES.INVALID_TOKEN }, 401)
   }
 }

@@ -12,8 +12,10 @@
     "dev": "bun run --hot src/index.ts",
     "generate:secret": "bun run scripts/generate-jwt-secret.ts",
     "format": "bunx prettier --write \"{scripts,src,tests}/**/*.{ts,tsx,js,jsx,json}\"",
-    "test": "bun test",
-    "test:watch": "bun test --watch"
+    "test": "bun test --env-file=.env.test",
+    "test:watch": "bun test --watch --env-file=.env.test",
+    "test:auth": "bun test tests/routes/auth tests/libs/jwt.test.ts",
+    "test:unit": "bun test tests/libs"
   },
   "dependencies": {
     "@hono/zod-validator": "^0.7.4",

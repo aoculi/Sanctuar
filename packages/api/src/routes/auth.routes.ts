@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { config } from '../config'
 import { ERROR_MESSAGES, ERROR_NAMES, logError } from '../libs/errors'
 import { createValidationErrorHandler } from '../libs/validation'
-import { requireAuth } from '../middleware/auth.middleware'
+import { requireAuth, requireAuthForRefresh } from '../middleware/auth.middleware'
 import {
   rateLimitAuth,
   rateLimitRefresh
@@ -274,7 +274,7 @@ auth.get('/session', requireAuth, async (c) => {
  *   - 429: Too many refresh requests
  *   - 500: Server error
  */
-auth.post('/refresh', requireAuth, rateLimitRefresh, async (c) => {
+auth.post('/refresh', requireAuthForRefresh, rateLimitRefresh, async (c) => {
   try {
     // Get user info from authenticated context
     const userId = (c.req.raw as any).userId as string

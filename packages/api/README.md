@@ -5,8 +5,9 @@ Local-only, encrypted bookmarks backend. Stores only ciphertext in SQLite via Dr
 ## Features
 
 - **Local-only**: Binds to `127.0.0.1:3500` by default
-- **JWT sessions**: 1h expiry with revocation support
-- **Rate limiting**: 5 auth attempts/min per IP and per login
+- **Dual session model**: Short-lived access tokens (JWT) + long-lived server sessions (PIN unlock after offline)
+- **JWT sessions**: Revocation support; refresh extends server session
+- **Rate limiting**: 5 auth attempts/min per IP and per login; refresh limited per user
 - **Optimistic concurrency**: ETags/If-Match on manifests and items
 - **Zero-knowledge**: Only encrypted data, wrapped master key, and Argon2id hashes stored
 
@@ -46,6 +47,13 @@ HOST=127.0.0.1                           # optional
 PORT=3500                                # optional
 ```
 
+Session timing is defined in `src/config/index.ts` (not env vars today):
+
+| Setting | Default | Purpose |
+|---------|---------|---------|
+| `jwt.expiresIn` | `1h` | Access token (JWT) lifetime returned as `expires_at` on login/refresh |
+| `jwt.sessionExpiresIn` | `30d` | Server session in DB; gates `POST /auth/refresh` after long offline |
+
 ## Scripts
 
 ```bash
@@ -58,15 +66,41 @@ bun run db:generate:run   # generate and immediately apply
 
 # Dev and tests
 bun run dev               # start API with hot reload
-bun test                  # run test suite
+bun test                  # run full test suite
+bun run test:watch        # watch mode
+bun run test:auth         # auth routes + JWT unit tests only
+bun run test:unit         # libs unit tests only
 ```
+
+## Authentication model
+
+The extension uses two related expirations:
+
+1. **Access token** (JWT, ~1 hour) — sent as `Authorization: Bearer`. Required for vault/bookmark routes. Expires quickly; client refreshes while active.
+2. **Server session** (~30 days in DB) — keyed by JWT `jti`. Survives access token expiry so `POST /auth/refresh` still works after the browser was closed for hours/days (PIN unlock flow).
+
+```text
+Login / refresh
+  → returns token + expires_at (access token expiry, ~1h)
+  → DB row expires_at (server session, ~30d)
+
+Protected API calls (vault, bookmarks, …)
+  → requireAuth: valid, non-expired JWT + non-revoked DB session
+
+POST /auth/refresh
+  → requireAuthForRefresh: expired JWT allowed if signature valid
+  → DB session must exist, not revoked, expires_at > now
+  → new access token + extended DB session
+```
+
+After **30 days** without a successful refresh (or explicit logout), the user must log in with password again.
 
 ## Storage model
 
 | Table | Data |
 |-------|------|
 | `users` | Argon2id hash, KDF/HKDF salts, wrapped master key |
-| `sessions` | JWT jti with expiry/revocation |
+| `sessions` | JWT `jti`, access/session expiry, revocation timestamp |
 | `vaults` + `manifests` | Encrypted manifest blob with ETag + version |
 | `bookmarks`, `tags`, `bookmark_tags` | Encrypted items, per-item DEK wrapped and versioned |
 
@@ -77,8 +111,8 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 - **Auth hashing**: Server-side Argon2id for password verification
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side
 - **Transport**: Loopback by default; adjust `HOST`/`PORT` to expose
-- **Rate limiting**: Per IP and per login on auth; refresh limited per user
-- **JWT**: HS256, 1h default, requires non-revoked session
+- **Rate limiting**: Per IP and per login on register/login; per user on refresh
+- **JWT**: HS256; access tokens verified strictly; refresh allows expired access tokens within server session window
 
 ## Example usage (manual)
 
@@ -88,10 +122,17 @@ curl -X POST http://127.0.0.1:3500/auth/register \
   -H "content-type: application/json" \
   -d '{"login":"alice","password":"correct horse battery staple"}'
 
-# Login (returns token, kdf params, wrapped_mk)
+# Login (access token ~1h, server session ~30d)
 curl -X POST http://127.0.0.1:3500/auth/login \
   -H "content-type: application/json" \
   -d '{"login":"alice","password":"correct horse battery staple"}'
+
+# Refresh (works with expired access token while server session is valid)
+curl -X POST http://127.0.0.1:3500/auth/refresh \
+  -H "authorization: Bearer <token>"
+
+# Session info (requires non-expired access token)
+curl -H "authorization: Bearer <token>" http://127.0.0.1:3500/auth/session
 
 # Get vault metadata
 curl -H "authorization: Bearer <token>" http://127.0.0.1:3500/vault
@@ -105,8 +146,9 @@ Base URL: `http://127.0.0.1:3500`
 # Auth
 POST   /auth/register
 POST   /auth/login
-POST   /auth/logout            (requires Bearer token)
-GET    /auth/session           (requires Bearer token)
+POST   /auth/logout            (requires Bearer token, non-expired)
+POST   /auth/refresh           (Bearer token; expired access token OK if server session valid)
+GET    /auth/session           (requires Bearer token, non-expired)
 
 # User
 POST   /user/wmk               (requires Bearer token)
@@ -135,6 +177,34 @@ PUT    /tags/:id               (requires Bearer token; If-Match header)
 POST   /bookmark-tags          (requires Bearer token)
 DELETE /bookmark-tags          (requires Bearer token)
 ```
+
+## Tests
+
+Tests **never use `sqlite.db` or production data**:
+
+- `bunfig.toml` preloads `tests/preload.ts` (sets `DATABASE_URL=:memory:` and test `JWT_SECRET`)
+- Each route test file calls `createTestDatabase()` and `mock.module('…/database/db')` for an isolated in-memory DB
+- `src/database/db.ts` refuses non-test URLs when `BUN_TEST=1` (e.g. `sqlite.db` from a stray `.env`)
+
+Use `.env.test` via `bun run test` (`--env-file=.env.test`). Do not point tests at `.env` / `.env.production`.
+
+```bash
+bun test                  # full suite (from packages/api)
+bun run test:auth         # auth routes + JWT helpers
+bun run test:watch        # watch mode
+
+# From repo root
+pnpm test                 # API + extension
+pnpm test:api             # API only
+pnpm test:ext             # extension only
+pnpm test:auth            # auth-related tests in both packages
+```
+
+Notable coverage:
+
+- `tests/libs/jwt.test.ts` — access vs session TTL, `verifyToken` vs `verifyTokenForRefresh`
+- `tests/routes/auth/refresh.test.ts` — refresh with expired JWT, DB session extension, revocation
+- `tests/helpers/auth.ts` — shared login helpers and expired-token fixtures
 
 ## License
 
