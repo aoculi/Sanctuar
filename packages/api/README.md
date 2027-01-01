@@ -108,7 +108,7 @@ A 401 about the token or session has a `code` that says what the device should d
 | `session_revoked` | Signed out from another device, or the password changed | Erases its copy of the vault, including the PIN, and shows the sign-in form |
 | `session_expired` | Not used for 30 days | Same, but the PIN works again after signing in |
 | `account_deleted` | The account was deleted | Erases everything about the account |
-| none | The session is unknown, for example after restoring an older backup | Does not erase an open vault |
+| none | The session is unknown, for example after restoring an older backup | Keeps what is open, so it can still be exported. A page opened after that signs out: see below |
 
 ### Active sessions
 
@@ -120,7 +120,7 @@ A 401 about the token or session has a `code` that says what the device should d
 
 `POST /auth/delete {auth_key}` needs the login key again, like a password change (scheme 2 only, and the same rate limit). It deletes the user, sessions, vaults, manifests and all items in one transaction.
 
-- **What stays:** the random user ID and the date, in `deleted_accounts`. It is how the other devices learn that they have to erase their copy. An account that is merely missing does not have that effect, so starting the server with an empty or older database does not make devices erase the last copy of a vault.
+- **What stays:** the random user ID and the date, in `deleted_accounts`. It is how the other devices learn that they have to erase their copy. An account that is merely missing does not have that effect, for example after the server was started with an empty or older database. Pages that are open then keep the vault, so it can still be exported. Do that first: a page opened afterwards signs out and clears the local copy, at once on a device without a PIN, otherwise at the next unlock with the PIN. Each device also keeps a hash of the login, which protects the password at a later sign-in (`login_key_account` in the extension).
 - **Backups** made before the deletion still contain the account. SQLite also leaves the (encrypted) bytes of deleted rows in the file until they are overwritten; `VACUUM` removes them.
 - **Foreign keys are not enforced:** SQLite ignores them unless a connection asks for it, and this API does not, so no `ON DELETE CASCADE` in the schema has any effect. A new table with user data must be added to `deleteUserAccount()`. The test in `tests/routes/auth/account.test.ts` fails if it is forgotten. (Turning enforcement on breaks deleting tags: `bookmark_tags` references `tags.tag_id`, which is not unique on its own.)
 

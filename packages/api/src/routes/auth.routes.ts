@@ -688,7 +688,9 @@ auth.post('/refresh', requireAuthForRefresh, rateLimitRefresh, async (c) => {
   } catch (error) {
     // Handle known errors
     if (error instanceof Error && error.name === ERROR_NAMES.UNAUTHORIZED) {
-      return c.json({ error: ERROR_MESSAGES.INVALID_SESSION }, 401)
+      // It ended since the check above: check again, for an answer with the code
+      const refusal = await requireAuthForRefresh(c, async () => {})
+      return refusal ?? c.json({ error: ERROR_MESSAGES.INVALID_SESSION }, 401)
     }
 
     logError('Token refresh error', error)
