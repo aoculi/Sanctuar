@@ -84,6 +84,20 @@ export const fetchUpgrade = (token: string, input: UpgradeInput) =>
     body: input
   }).then((r) => r.data)
 
+export type ChangePasswordInput = {
+  auth_key: string
+  new_auth_key: string
+  new_kdf_salt: string
+  wrapped_mk: string
+}
+
+/** Ends all sessions. The answer holds a new one, like a login */
+export const fetchChangePassword = (input: ChangePasswordInput) =>
+  apiClient<LoginResponse>('/auth/password', {
+    method: 'POST',
+    body: input
+  }).then((r) => r.data)
+
 /** Takes the token because the stored session is already gone by then */
 export const fetchLogout = (token: string) =>
   apiClient('/auth/logout', {

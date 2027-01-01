@@ -10,7 +10,7 @@
 import type { KdfParams } from '@/api/auth-api'
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { apiClient, createApiError, type ApiError } from '@/lib/api'
-import { AAD_LABELS, constructAadWmk, STORAGE_KEYS } from '@/lib/constants'
+import { AAD_LABELS, AEAD, constructAadWmk, STORAGE_KEYS } from '@/lib/constants'
 import {
   base64ToUint8Array,
   zeroize as cryptoZeroize,
@@ -74,6 +74,41 @@ export type UnlockInput = {
 export type UnlockResult = {
   success: boolean
   isFirstUnlock: boolean
+  /** The wrapped master key made by a first unlock */
+  newWrappedMk?: string
+}
+
+const wmkAad = (userId: string, vaultId: string) =>
+  new TextEncoder().encode(constructAadWmk(userId, vaultId))
+
+/** @returns base64 of nonce (24B) || ciphertext, see lib/constants */
+export function wrapMasterKey(
+  mk: Uint8Array,
+  uek: Uint8Array,
+  userId: string,
+  vaultId: string
+): string {
+  const { nonce, ciphertext } = encryptAEAD(mk, uek, wmkAad(userId, vaultId))
+  const wmk = new Uint8Array(nonce.length + ciphertext.length)
+  wmk.set(nonce, 0)
+  wmk.set(ciphertext, nonce.length)
+  return uint8ArrayToBase64(wmk)
+}
+
+/** @throws if the key is not the one it was wrapped with */
+export function unwrapMasterKey(
+  wrappedMk: string,
+  uek: Uint8Array,
+  userId: string,
+  vaultId: string
+): Uint8Array {
+  const wmk = base64ToUint8Array(wrappedMk)
+  return decryptAEAD(
+    wmk.subarray(AEAD.nonceLen),
+    wmk.subarray(0, AEAD.nonceLen),
+    uek,
+    wmkAad(userId, vaultId)
+  )
 }
 
 /**
@@ -95,25 +130,17 @@ export async function unlock(input: UnlockInput): Promise<UnlockResult> {
 
   let mk: Uint8Array
   let isFirstUnlock = false
+  let newWrappedMk: string | undefined
 
   try {
     if (wrappedMk) {
       // Case 1: wrapped_mk is present - decrypt MK
       try {
-        const wmkData = base64ToUint8Array(wrappedMk)
-        const nonce = wmkData.subarray(0, 24)
-        const ciphertext = wmkData.subarray(24)
-
-        const aadWmk = new TextEncoder().encode(
-          constructAadWmk(userId, vaultId)
-        )
-        mk = decryptAEAD(ciphertext, nonce, uek, aadWmk)
-
-        // Zeroize UEK immediately after decrypting MK
-        cryptoZeroize(uek)
+        mk = unwrapMasterKey(wrappedMk, uek, userId, vaultId)
       } catch {
-        cryptoZeroize(uek)
         throw new Error('Unable to unlock')
+      } finally {
+        cryptoZeroize(uek)
       }
     } else {
       // Case 2: wrapped_mk is null (first unlock ever)
@@ -125,17 +152,11 @@ export async function unlock(input: UnlockInput): Promise<UnlockResult> {
       mk = sodium.randombytes_buf(32)
 
       // Wrap it: WMK = AEAD_UEK_ENC(MK, AAD_WMK, nonce=RNG(24B))
-      const aadWmk = new TextEncoder().encode(constructAadWmk(userId, vaultId))
-      const { nonce, ciphertext } = encryptAEAD(mk, uek, aadWmk)
+      const wmkBase64 = wrapMasterKey(mk, uek, userId, vaultId)
+      newWrappedMk = wmkBase64
 
       // Zeroize UEK immediately after creating MK
       cryptoZeroize(uek)
-
-      // Create WMK format: nonce(24B) || ciphertext
-      const wmk = new Uint8Array(24 + ciphertext.length)
-      wmk.set(nonce, 0)
-      wmk.set(ciphertext, 24)
-      const wmkBase64 = uint8ArrayToBase64(wmk)
 
       // POST /user/wmk with the chosen WMK format
       try {
@@ -189,7 +210,8 @@ export async function unlock(input: UnlockInput): Promise<UnlockResult> {
 
     return {
       success: true,
-      isFirstUnlock
+      isFirstUnlock,
+      newWrappedMk
     }
   } catch (error) {
     cryptoZeroize(uek)

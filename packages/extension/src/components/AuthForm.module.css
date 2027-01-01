@@ -44,31 +44,6 @@
   color: var(--secondary);
 }
 
-.strength {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--text-light);
-}
-
-.strengthBar {
-  display: flex;
-  flex: 1;
-  gap: 4px;
-}
-
-.strengthStep {
-  flex: 1;
-  height: 3px;
-  border-radius: var(--border-radius);
-  background-color: var(--border);
-}
-
-.strengthStepOn {
-  background-color: var(--primary);
-}
-
 .authLink {
   text-align: center;
 }

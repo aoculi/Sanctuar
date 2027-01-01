@@ -1,0 +1,24 @@
+.component {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-light);
+}
+
+.bar {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+}
+
+.step {
+  flex: 1;
+  height: 3px;
+  border-radius: var(--border-radius);
+  background-color: var(--border);
+}
+
+.stepOn {
+  background-color: var(--primary);
+}

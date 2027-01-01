@@ -26,6 +26,7 @@ pnpm test:auth            # API + extension auth-related tests
 | `unit/auth/auth-session-provider.test.tsx` | Provider integration with storage + refresh |
 | `unit/auth/sign-in.test.ts` | What is sent to the server on sign-in, sign-up and the switch to login keys |
 | `unit/auth/sign-in-screen.test.tsx` | Same through the real sign-in and registration screens |
+| `unit/auth/change-password.test.tsx` | Password change through the dialog: same vault, lost answers, stale sessions |
 | `unit/auth/pin-screen-logout.test.tsx` | PIN screen logout: server revocation, offline |
 | `unit/unlock/pin-unlock-offline.test.tsx` | Offline PIN unlock from the encrypted manifest |
 | `unit/manifest/manifest-at-rest.test.tsx` | What stays on disk and in memory after a lock |

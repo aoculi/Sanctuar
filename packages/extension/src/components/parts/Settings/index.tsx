@@ -21,6 +21,7 @@ import {
 import type { KeystoreData } from '@/lib/unlock'
 import { isInsecureApiUrl } from '@/lib/validation'
 
+import { ChangePasswordModal } from '@/components/parts/ChangePasswordModal'
 import { PinSetupModal } from '@/components/parts/pin/PinSetupModal'
 import { PinVerifyModal } from '@/components/parts/pin/PinVerifyModal'
 import Button from '@/components/ui/Button'
@@ -81,6 +82,7 @@ export default function Settings() {
   } | null>(null)
 
   const [showPinSetupModal, setShowPinSetupModal] = useState(false)
+  const [showChangePassword, setShowChangePassword] = useState(false)
   const [showPinVerifyModal, setShowPinVerifyModal] = useState(false)
   const [isSavingSecurity, setIsSavingSecurity] = useState(false)
 
@@ -573,6 +575,15 @@ export default function Settings() {
                     </Text>
                   </div>
                 )}
+
+                <div className={styles.actions}>
+                  <Button
+                    type='button'
+                    onClick={() => setShowChangePassword(true)}
+                  >
+                    Change password
+                  </Button>
+                </div>
               </div>
             </Tabs.Content>
 
@@ -761,6 +772,11 @@ export default function Settings() {
           </Tabs.Root>
         </div>
       </div>
+
+      <ChangePasswordModal
+        open={showChangePassword}
+        onClose={() => setShowChangePassword(false)}
+      />
 
       <PinSetupModal
         open={showPinSetupModal}

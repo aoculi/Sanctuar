@@ -25,6 +25,7 @@ import {
   decryptManifest,
   encryptManifest
 } from '@/lib/manifest'
+import { storeWrappedMk } from '@/lib/sessionBootstrap'
 import {
   registerAccount,
   signIn,
@@ -81,13 +82,14 @@ export const useQueryAuth = () => {
       // Phase 3: Unlock vault
       setPhase('unlocking')
       const loginKey = needsSwitch ? deriveLoginKey(uek) : null
-      await unlock({
+      const { newWrappedMk } = await unlock({
         uek,
         userId: loginData.user_id,
         vaultId: loginData.user_id,
         kdf: loginData.kdf,
         wrappedMk: loginData.wrapped_mk
       })
+      if (newWrappedMk) await storeWrappedMk(newWrappedMk)
 
       // Only now: opening the vault proved that this login key is right
       if (loginKey) {

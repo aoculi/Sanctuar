@@ -31,6 +31,14 @@ export function validateRegistration(
     errors.login = `Use at most ${LOGIN_MAX_LENGTH} characters`
   }
 
+  return { ...errors, ...validateNewPassword(input) }
+}
+
+export function validateNewPassword(
+  input: Pick<RegistrationInput, 'password' | 'confirmPassword'>
+): Pick<RegistrationErrors, 'password' | 'confirmPassword'> {
+  const errors: RegistrationErrors = {}
+
   if (!input.password.trim()) {
     errors.password = 'Enter a password'
   } else if (input.password.length < PASSWORD_MIN_LENGTH) {

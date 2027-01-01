@@ -76,7 +76,11 @@ describe('first unlock', () => {
 
     const { result, path, options, wrappedMk, mak } = await firstUnlock()
 
-    expect(result).toEqual({ success: true, isFirstUnlock: true })
+    expect(result).toEqual({
+      success: true,
+      isFirstUnlock: true,
+      newWrappedMk: wrappedMk
+    })
     expect([path, options?.method]).toEqual(['/user/wmk', 'POST'])
     // nonce (24) + master key (32) + authentication tag (16)
     expect(base64ToUint8Array(wrappedMk)).toHaveLength(72)
