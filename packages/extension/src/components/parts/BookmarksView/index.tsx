@@ -1,8 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
+import { useManifest } from '@/components/hooks/providers/useManifestProvider'
+import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useBookmarkSelection } from '@/components/hooks/useBookmarkSelection'
 import { useTagManageModal } from '@/components/hooks/useTagManageModal'
 import type { Bookmark } from '@/lib/types'
+import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
 import BookmarkEditModal from '@/components/parts/Bookmarks/BookmarkEditModal'
 import BulkActionBar from '@/components/parts/Bookmarks/BulkActionBar'
@@ -31,15 +34,42 @@ export default function BookmarksView({
   onSelectedTagsChange
 }: BookmarksViewProps) {
   const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null)
+  const [pinnedOpen, setPinnedOpen] = useState(true)
   const [editingBookmark, setEditingBookmark] = useState<Bookmark | null>(null)
+
+  const { manifest } = useManifest()
+  const { settings } = useSettings()
+  const visibleBookmarks = useMemo(
+    () =>
+      filterVisibleBookmarks(manifest?.items ?? [], {
+        tags: manifest?.tags ?? [],
+        searchQuery,
+        selectedTags,
+        collectionId: selectedCollectionId,
+        showHidden: settings.showHiddenBookmarks
+      }),
+    [
+      manifest,
+      searchQuery,
+      selectedTags,
+      selectedCollectionId,
+      settings.showHiddenBookmarks
+    ]
+  )
+
+  // Rows in the collapsed "Pinned" section cannot be seen either
+  const selectableBookmarks = useMemo(
+    () =>
+      pinnedOpen ? visibleBookmarks : visibleBookmarks.filter((b) => !b.pinned),
+    [visibleBookmarks, pinnedOpen]
+  )
 
   const {
     selectedIds,
-    filteredBookmarks,
     handleToggleSelect,
     handleSelectAll,
     handleClearSelection
-  } = useBookmarkSelection(selectedCollectionId)
+  } = useBookmarkSelection(selectableBookmarks)
 
   const tagModal = useTagManageModal()
 
@@ -83,7 +113,7 @@ export default function BookmarksView({
             onCollectionDeleted={() => setSelectedCollectionId(null)}
           />
           <BulkActionBar
-            totalCount={filteredBookmarks.length}
+            totalCount={selectableBookmarks.length}
             selectedIds={selectedIds}
             onSelectAll={handleSelectAll}
             onClearSelection={handleClearSelection}
@@ -92,6 +122,8 @@ export default function BookmarksView({
             searchQuery={searchQuery}
             selectedTags={selectedTags}
             selectedCollectionId={selectedCollectionId}
+            open={pinnedOpen}
+            onOpenChange={setPinnedOpen}
             onEdit={setEditingBookmark}
             onAddTags={tagModal.openForBookmark}
             selectedIds={selectedIds}

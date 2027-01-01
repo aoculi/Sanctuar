@@ -26,7 +26,9 @@ export default function BulkActionBar({
 }: BulkActionBarProps) {
   const { bookmarks, deleteBookmarks, updateBookmarks } = useBookmarks()
   const { setFlash } = useNavigation()
-  const [showTagModal, setShowTagModal] = useState(false)
+  // The bookmarks to tag, fixed when the dialog opens: tagging can make them
+  // leave the current filter, and so the selection, while it is still open
+  const [idsToTag, setIdsToTag] = useState<string[] | null>(null)
 
   const selectedCount = selectedIds.size
   const allSelected = selectedCount > 0 && selectedCount === totalCount
@@ -55,7 +57,7 @@ export default function BulkActionBar({
   }
 
   const handleBulkAddTags = () => {
-    setShowTagModal(true)
+    setIdsToTag(Array.from(selectedIds))
   }
 
   const handleToggleHidden = async () => {
@@ -117,10 +119,10 @@ export default function BulkActionBar({
       </div>
 
       <TagManageModal
-        open={showTagModal}
-        onClose={() => setShowTagModal(false)}
+        open={idsToTag !== null}
+        onClose={() => setIdsToTag(null)}
         bookmark={null}
-        bookmarkIds={Array.from(selectedIds)}
+        bookmarkIds={idsToTag ?? []}
       />
     </>
   )

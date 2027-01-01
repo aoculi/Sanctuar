@@ -113,6 +113,7 @@ export default function Header({
       // Save all bookmarks with the date tag
       let successCount = 0
       let errorCount = 0
+      let reason = ''
 
       for (const tabBookmark of tabBookmarks) {
         try {
@@ -124,6 +125,7 @@ export default function Header({
         } catch (error) {
           console.error('Error saving bookmark:', error)
           errorCount++
+          reason = (error as Error).message
         }
       }
 
@@ -133,15 +135,15 @@ export default function Header({
         )
       } else if (successCount > 0 && errorCount > 0) {
         setFlash(
-          `Saved ${successCount} tab${successCount !== 1 ? 's' : ''}, ${errorCount} failed`
+          `Saved ${successCount} tab${successCount !== 1 ? 's' : ''}, ${errorCount} failed: ${reason}`
         )
       } else {
-        setFlash('Failed to save tabs')
+        setFlash(`Failed to save tabs: ${reason}`)
       }
       setTimeout(() => setFlash(null), 5000)
     } catch (error) {
       console.error('Error saving all tabs:', error)
-      setFlash('Failed to save tabs')
+      setFlash(`Failed to save tabs: ${(error as Error).message}`)
     } finally {
       setIsSavingTabs(false)
       setPendingTabs(null)
