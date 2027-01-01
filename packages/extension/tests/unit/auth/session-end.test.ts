@@ -239,11 +239,21 @@ describe('the check in the background', () => {
     expect(notice().reason).toBe('session_revoked')
   })
 
-  it('only looks while the token is fresh', async () => {
+  it('only looks while the token is fresh, and not at every start', async () => {
     const before = getChromeStorageSnapshot()
     await checkSession()
+    await checkSession()
     expect(server.paths()).toEqual(['/auth/session'])
-    expect(getChromeStorageSnapshot()).toEqual(before)
+    const { [STORAGE_KEYS.LAST_SESSION_CHECK]: lastCheck, ...rest } =
+      getChromeStorageSnapshot()
+    expect(rest).toEqual(before)
+
+    await setStorageItem(
+      STORAGE_KEYS.LAST_SESSION_CHECK,
+      (lastCheck as number) - 299_000
+    )
+    await checkSession()
+    expect(server.paths()).toHaveLength(2)
   })
 
   it('renews a token that expires soon', async () => {
@@ -258,6 +268,6 @@ describe('the check in the background', () => {
     const before = getChromeStorageSnapshot()
     server.override = () => 'offline'
     await checkSession()
-    expect(getChromeStorageSnapshot()).toEqual(before)
+    expect(getChromeStorageSnapshot()).toMatchObject(before)
   })
 })

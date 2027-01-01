@@ -111,6 +111,7 @@ export const STORAGE_KEYS = {
   IS_SOFT_LOCKED: 'is_locked', // Soft lock flag - vault locked but can unlock with PIN (vs hard lock requiring password)
   API_URL: 'api_url', // Global API URL setting (not user-specific)
   SIGN_OUT_NOTICE: 'sign_out_notice', // Why the server ended the session (see lib/sessionEnd), until the next sign-in
+  LAST_SESSION_CHECK: 'last_session_check', // When the background last asked the server about the session
   LAST_COLLECTION: 'last_collection', // Collection id picked on the last save from the popup (an opaque id, no names)
   LIBRARY_SORT: 'library_sort' // How the library lists are sorted (see lib/bookmarkSort)
 } as const

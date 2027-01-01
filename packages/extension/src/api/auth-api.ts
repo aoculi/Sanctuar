@@ -161,7 +161,9 @@ export type RefreshTokenResponse = {
 }
 
 export const fetchSession = () =>
-  apiClient<SessionResponse>('/auth/session').then((r) => r.data)
+  apiClient<SessionResponse>('/auth/session', {
+    signal: AbortSignal.timeout(10_000)
+  }).then((r) => r.data)
 
 export const fetchRefreshToken = () =>
   apiClient<RefreshTokenResponse>('/auth/refresh', {
