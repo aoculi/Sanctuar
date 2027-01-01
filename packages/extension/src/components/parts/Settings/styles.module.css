@@ -122,3 +122,7 @@
   flex-shrink: 0;
   color: var(--secondary);
 }
+
+.actions button.danger {
+  color: rgb(239, 68, 68);
+}

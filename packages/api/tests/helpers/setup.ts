@@ -42,6 +42,7 @@ export function clearDatabase(sqlite: Database) {
   sqlite.run('DELETE FROM device_pins')
   sqlite.run('DELETE FROM sessions')
   sqlite.run('DELETE FROM users')
+  sqlite.run('DELETE FROM deleted_accounts')
 }
 
 /**

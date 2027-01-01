@@ -1,6 +1,7 @@
 // Authentication service - handles user registration and login
 import { nanoid } from 'nanoid'
 import type { UserRow } from '../database/schema'
+import type { Device } from '../libs/device'
 import { formatKdfParams, formatWrappedMk } from '../libs/auth-helpers'
 import {
   generateKdfParams,
@@ -82,6 +83,15 @@ export interface LoginUserOutput {
     p: number
   }
   wrapped_mk: string | null
+}
+
+export interface SessionOutput {
+  id: string
+  current: boolean
+  browser: string | null
+  os: string | null
+  created_at: number
+  last_used_at: number | null
 }
 
 export interface RefreshSessionOutput {
@@ -237,8 +247,9 @@ async function checkCredentials(
 }
 
 /** Make a session and its access token, without storing the session */
-async function prepareSession(userId: string) {
+async function prepareSession(userId: string, device: Device) {
   const jwtId = `jti_${nanoid(21)}`
+  const now = Date.now()
   const expiresAt = getAccessTokenExpirationTimestamp()
   const token = await generateToken(userId, jwtId)
   const session = {
@@ -246,7 +257,10 @@ async function prepareSession(userId: string) {
     userId,
     jwtId,
     expiresAt: getSessionExpirationTimestamp(),
-    createdAt: Date.now()
+    createdAt: now,
+    lastUsedAt: now,
+    browser: device.browser,
+    os: device.os
   }
   return { session, token, expiresAt }
 }
@@ -275,7 +289,8 @@ function formatLogin(
  * @throws ConflictError if a password is sent for an account with a login key
  */
 export const loginUser = async (
-  input: LoginUserInput
+  input: LoginUserInput,
+  device: Device
 ): Promise<LoginUserOutput> => {
   // The stored hash can change while the password is being checked, for example
   // because another login moved it to new cost parameters. Check again then.
@@ -292,7 +307,7 @@ export const loginUser = async (
       throw createUnauthorizedError()
     }
 
-    const prepared = await prepareSession(user.userId)
+    const prepared = await prepareSession(user.userId, device)
     if (sessionRepository.createSession(prepared.session, authHash)) {
       console.log(`User logged in successfully: ${user.userId}`)
       return formatLogin(user, prepared)
@@ -361,7 +376,8 @@ export const upgradeToLoginKey = async (
  *   wrapped master key is still the old one
  */
 export const changePassword = async (
-  input: ChangePasswordInput
+  input: ChangePasswordInput,
+  device: Device
 ): Promise<LoginUserOutput> => {
   const { userId, loginKey, newLoginKey, newKdfSalt, wrappedMk } = input
 
@@ -380,7 +396,7 @@ export const changePassword = async (
     throw createConflictError(ERROR_MESSAGES.WMK_NOT_REWRAPPED)
   }
 
-  const prepared = await prepareSession(userId)
+  const prepared = await prepareSession(userId, device)
   const updated = userRepository.replaceUserCredentials(
     userId,
     user.authHash,
@@ -396,6 +412,68 @@ export const changePassword = async (
 
   console.log(`Password changed for user: ${userId}`)
   return formatLogin(updated, prepared)
+}
+
+/**
+ * Delete an account with a login key, and everything stored for it. Devices that
+ * are still signed in to it learn about it at their next request.
+ * @throws ForbiddenError if the login key is wrong
+ * @throws ConflictError if the account still uses a password, or its login
+ *   changed at the same time
+ */
+export const deleteAccount = async (
+  userId: string,
+  loginKey: string
+): Promise<void> => {
+  const user = await userRepository.findUserById(userId)
+  if (!user) throw createForbiddenError()
+  if (user.authScheme !== AUTH_SCHEME.LOGIN_KEY) {
+    throw createConflictError(ERROR_MESSAGES.UPGRADE_REQUIRED)
+  }
+  if (!verifyLoginKey(user.authHash, loginKey)) throw createForbiddenError()
+
+  if (!userRepository.deleteUserAccount(userId, user.authHash)) {
+    throw createConflictError(ERROR_MESSAGES.CREDENTIALS_CHANGED)
+  }
+  console.log(`Account deleted: ${userId}`)
+}
+
+/**
+ * List the sessions a user can still use
+ * @param userId - User ID from the verified token
+ * @param currentJwtId - JWT ID from the verified token
+ */
+export const listSessions = async (
+  userId: string,
+  currentJwtId: string
+): Promise<SessionOutput[]> => {
+  const sessions = await sessionRepository.findActiveSessionsByUserId(userId)
+  // The JWT ID stays on the server: it is what a token is made of
+  return sessions.map(({ jwtId, ...session }) => ({
+    id: session.sessionId,
+    current: jwtId === currentJwtId,
+    browser: session.browser,
+    os: session.os,
+    created_at: session.createdAt,
+    last_used_at: session.lastUsedAt
+  }))
+}
+
+/**
+ * End one of the user's other sessions
+ * @throws ConflictError for the current session, which logs out instead
+ * @returns False if the user has no such active session
+ */
+export const endSession = async (
+  userId: string,
+  currentJwtId: string,
+  sessionId: string
+): Promise<boolean> => {
+  const current = await sessionRepository.findSessionByJwtId(currentJwtId)
+  if (current?.sessionId === sessionId) {
+    throw createConflictError(ERROR_MESSAGES.USE_LOGOUT)
+  }
+  return sessionRepository.revokeUserSession(userId, sessionId)
 }
 
 /**
@@ -424,7 +502,8 @@ export const logoutUser = async (jwtId: string): Promise<void> => {
  * @throws Error if session is invalid or refresh fails
  */
 export const refreshSession = async (
-  jwtId: string
+  jwtId: string,
+  device: Device
 ): Promise<RefreshSessionOutput> => {
   // Get current session
   const session = await sessionRepository.findSessionByJwtId(jwtId)
@@ -450,7 +529,11 @@ export const refreshSession = async (
   const token = await generateToken(session.userId, jwtId)
 
   try {
-    await sessionRepository.updateSessionExpiration(jwtId, newSessionExpiresAt)
+    await sessionRepository.updateRefreshedSession(jwtId, {
+      expiresAt: newSessionExpiresAt,
+      lastUsedAt: createdAt,
+      ...device
+    })
 
     console.log(`Session refreshed: ${jwtId}`)
 

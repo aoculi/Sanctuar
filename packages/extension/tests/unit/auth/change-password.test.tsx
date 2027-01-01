@@ -28,6 +28,7 @@ import Toaster from '@/components/ui/Toaster'
 import { CHANGE_PASSWORD_ERRORS } from '@/lib/changePassword'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { setupPin } from '@/lib/pin'
+import { endSession } from '@/lib/sessionEnd'
 import { unlockWithPin, type KeystoreData } from '@/lib/unlock'
 import { clearVaultStorage, lockVault } from '@/lib/vaultLock'
 
@@ -187,11 +188,11 @@ describe('when the server does not change it', () => {
     await screen.findByText(CHANGE_PASSWORD_ERRORS.unknownOutcome)
     unmount()
 
-    // This device still holds the old keys
+    // This device still has the old session, and finds out that it is over
     await change(NEW, 'a third password')
-    await screen.findByText(CHANGE_PASSWORD_ERRORS.wrongPassword)
+    await screen.findByText(CHANGE_PASSWORD_ERRORS.signInAgain)
+    expect(session()).toBeUndefined()
 
-    await clearVaultStorage()
     await authenticate('login', NEW)
     expect(mak()).toBe(sameMak)
   })
@@ -262,4 +263,28 @@ it('does not sign in again after a logout during the change', async () => {
   await change(OLD)
   await waitFor(() => expect(server.paths()).toContain('/auth/logout'))
   expect(session()).toBeUndefined()
+})
+
+it('survives another page that is refused during the change', async () => {
+  const { token } = session()
+  const sameMak = mak()
+  let otherPage: Promise<void> | undefined
+  server.override = (path) => {
+    if (path === '/auth/password') {
+      otherPage = endSession(token!, 'session_revoked')
+    }
+    return undefined
+  }
+  await change(OLD)
+  await screen.findByText(/Password changed/)
+  await otherPage
+  expect(session().token).toBe(server.sessions[0].token)
+  expect(mak()).toBe(sameMak)
+})
+
+it('works with an access token that has expired', async () => {
+  server.sessions[0].tokenExpired = true
+  await change(OLD)
+  await screen.findByText(/Password changed/)
+  expect(server.paths()).toContain('/auth/refresh')
 })

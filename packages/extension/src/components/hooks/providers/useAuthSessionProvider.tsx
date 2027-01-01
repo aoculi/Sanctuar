@@ -15,7 +15,9 @@ import {
   loginResponseToSession,
   storeRefreshedToken
 } from '@/lib/sessionBootstrap'
+import { withSessionLock } from '@/lib/sessionLock'
 import {
+  clearStorageItem,
   getPinStore,
   getStorageItem,
   ownChanges,
@@ -94,6 +96,8 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
       setSessionState(defaultSession)
       setIsAuthenticated(false)
 
+      // Without the lock: a logout must never wait for a request of another page,
+      // as the popup can close at any moment
       await clearVaultStorage().catch(() => {})
     },
     [session.userId]
@@ -110,20 +114,21 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
       })
 
       if (result.kind === 'none') {
-        // Another page may have logged in while the server was answering
-        const current = await getStorageItem<AuthSession>(
-          STORAGE_KEYS.SESSION
-        ).catch(() => null)
-        if (current?.token && current.token !== storedSession?.token) {
-          setSessionState(current)
-          setIsAuthenticated(true)
-          setIsLoading(false)
-          return
-        }
-        setSessionState(result.session)
-        setIsAuthenticated(false)
-        // Signed out: the key and the manifest must not outlive the session
-        await clearVaultStorage().catch(() => {})
+        const newSession = await withSessionLock(async () => {
+          // Another page may have logged in, or changed the password, while the
+          // server was answering
+          const current = await getStorageItem<AuthSession>(
+            STORAGE_KEYS.SESSION
+          ).catch(() => null)
+          if (current?.token && current.token !== storedSession?.token) {
+            return current
+          }
+          // Signed out: the key and the manifest must not outlive the session
+          await clearVaultStorage().catch(() => {})
+          return null
+        })
+        setSessionState(newSession ?? result.session)
+        setIsAuthenticated(newSession !== null)
         setIsLoading(false)
         return
       }
@@ -187,9 +192,10 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
 
     setSessionState(data)
     setIsAuthenticated(true)
+    clearStorageItem(STORAGE_KEYS.SIGN_OUT_NOTICE).catch(() => {})
 
     try {
-      await setStorageItem(STORAGE_KEYS.SESSION, data)
+      await withSessionLock(() => setStorageItem(STORAGE_KEYS.SESSION, data))
 
       // Verify it was saved - retry a few times in case of timing issues
       let verifySession: AuthSession | null = null

@@ -17,6 +17,7 @@
  */
 
 import { deletePinShare, fetchPinShare, putPinShare } from '@/api/pin-api'
+import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import type { ApiError } from '@/lib/api'
 import { AEAD, KEY_DERIVATION, STORAGE_KEYS } from '@/lib/constants'
 import {
@@ -28,6 +29,7 @@ import {
   zeroize
 } from '@/lib/crypto'
 import { getCryptoEnv, whenCryptoReady } from '@/lib/cryptoEnv'
+import { withSessionLock } from '@/lib/sessionLock'
 import {
   clearPinStore,
   clearStorageItem,
@@ -57,7 +59,8 @@ export const PIN_FAILED_ATTEMPTS_THRESHOLD = 3
 export const PIN_ERRORS = {
   wrongPin: 'Invalid PIN',
   needsPassword: 'Too many failed attempts. Please login with password.',
-  offline: 'No connection to the server.'
+  offline: 'No connection to the server.',
+  signedOut: 'You were signed out. Please sign in again.'
 }
 
 /** A wrong PIN. `attemptsLeft` is missing if the server did not count it */
@@ -161,10 +164,16 @@ async function storePin(
   zeroize(makKey, sealKey)
 
   await putPinShare(pinId, { proof: deriveProof(pinKey), share })
-  await setPinStore(pinStore, store.userId)
-  await holdShare({ pinId, share })
-  await clearUserLockState(store.userId)
-  // Logged out meanwhile
+  await withSessionLock(async () => {
+    // If this device was signed out meanwhile, and the account maybe deleted,
+    // nothing about it may be written
+    const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    if (session?.userId !== store.userId) throw new Error(PIN_ERRORS.signedOut)
+    await setPinStore(pinStore, store.userId)
+    await holdShare({ pinId, share })
+    await clearUserLockState(store.userId)
+  })
+  // A logout does not wait for the lock
   if (!(await getStorageItem(STORAGE_KEYS.SESSION))) await forgetShare()
 
   if (previous?.version === 2) deletePinShare(previous.pinId).catch(() => {})

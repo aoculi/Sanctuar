@@ -2,6 +2,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '../database/db'
 import { NewTag, tags } from '../database/schema'
+import { writeToVault } from './vault.repository'
 
 /**
  * Check if a tag exists for a given vault
@@ -148,7 +149,9 @@ export async function listTagsPaginated(
  * Create a new tag
  */
 export async function createTag(tagData: NewTag) {
-  await db.insert(tags).values(tagData)
+  writeToVault(tagData.vaultId, (tx) => {
+    tx.insert(tags).values(tagData).run()
+  })
 
   // Return created row
   const result = await db

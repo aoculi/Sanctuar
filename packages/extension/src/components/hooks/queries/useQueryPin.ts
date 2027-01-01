@@ -22,6 +22,7 @@ import { STORAGE_KEYS } from '@/lib/constants'
 import { getLockState } from '@/lib/lockState'
 import { decryptManifest } from '@/lib/manifest'
 import { storeRefreshedToken } from '@/lib/sessionBootstrap'
+import { getSessionEnd } from '@/lib/sessionEnd'
 import { getStorageItem, type LockState } from '@/lib/storage'
 import { unlockWithPin } from '@/lib/unlock'
 import { lockVault } from '@/lib/vaultLock'
@@ -119,8 +120,12 @@ export const useQueryPin = () => {
 
       // If the session expired, clear it and redirect to login
       if ((error as ApiError & Error).status === 401) {
-        await clearSession('hard')
-        setFlash('Your session has expired. Please login again.')
+        // If the session is over, the API client has already signed this device
+        // out, and the sign-in form says why
+        if (!getSessionEnd(error)) {
+          await clearSession('hard')
+          setFlash('Your session has expired. Please login again.')
+        }
         navigate('/login')
       }
     },

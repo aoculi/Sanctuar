@@ -60,7 +60,7 @@ describe('vaults created by earlier versions stay readable', () => {
     seedChromeStorage({
       [STORAGE_KEYS.SESSION]: makeSession({
         userId: GOLDEN.userId,
-        token: `${GOLDEN.userId}.0`
+        token: server.addSession(GOLDEN.userId).token
       })
     })
   })

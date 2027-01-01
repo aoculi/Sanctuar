@@ -112,6 +112,8 @@ export const STORAGE_KEYS = {
   PIN_SHARE: 'pin_share', // The server's half of the PIN unlock, for auto-locks while offline (see lib/pin)
   ENCRYPTED_MANIFEST: 'encrypted_manifest', // The only local copy of the manifest
   API_URL: 'api_url', // Global API URL setting (not user-specific)
+  SIGN_OUT_NOTICE: 'sign_out_notice', // Why the server ended the session (see lib/sessionEnd), until the next sign-in
+  LAST_SESSION_CHECK: 'last_session_check', // When the background last asked the server about the session
   LAST_COLLECTION: 'last_collection', // Collection id picked on the last save from the popup (an opaque id, no names)
   LIBRARY_SORT: 'library_sort' // How the library lists are sorted (see lib/bookmarkSort)
 } as const
@@ -135,6 +137,10 @@ export const LEGACY_LOCAL_KEYS = [
   'manifest_meta',
   'is_locked'
 ]
+
+export function getSettingsKey(userId: string): string {
+  return `${STORAGE_KEYS.SETTINGS}:${userId}`
+}
 
 export function getPinStoreKey(userId: string): string {
   return `pin_store:${userId}`

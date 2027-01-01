@@ -20,7 +20,9 @@ import {
 import type { KeystoreData } from '@/lib/unlock'
 import { isInsecureApiUrl } from '@/lib/validation'
 
+import { ActiveSessions } from '@/components/parts/ActiveSessions'
 import { ChangePasswordModal } from '@/components/parts/ChangePasswordModal'
+import { DeleteAccountModal } from '@/components/parts/DeleteAccountModal'
 import { PinSetupModal } from '@/components/parts/pin/PinSetupModal'
 import { PinVerifyModal } from '@/components/parts/pin/PinVerifyModal'
 import Button from '@/components/ui/Button'
@@ -82,6 +84,7 @@ export default function Settings() {
 
   const [showPinSetupModal, setShowPinSetupModal] = useState(false)
   const [showChangePassword, setShowChangePassword] = useState(false)
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false)
   const [showPinVerifyModal, setShowPinVerifyModal] = useState(false)
   const [isSavingSecurity, setIsSavingSecurity] = useState(false)
 
@@ -574,12 +577,22 @@ export default function Settings() {
                   </div>
                 )}
 
+                <ActiveSessions />
+
                 <div className={styles.actions}>
                   <Button
                     type='button'
                     onClick={() => setShowChangePassword(true)}
                   >
                     Change password
+                  </Button>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    className={styles.danger}
+                    onClick={() => setShowDeleteAccount(true)}
+                  >
+                    Delete account
                   </Button>
                 </div>
               </div>
@@ -774,6 +787,11 @@ export default function Settings() {
       <ChangePasswordModal
         open={showChangePassword}
         onClose={() => setShowChangePassword(false)}
+      />
+
+      <DeleteAccountModal
+        open={showDeleteAccount}
+        onClose={() => setShowDeleteAccount(false)}
       />
 
       <PinSetupModal

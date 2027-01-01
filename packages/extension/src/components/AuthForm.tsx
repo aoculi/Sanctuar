@@ -3,6 +3,7 @@ import { useEffect, useId, useRef } from 'react'
 
 import { useAuthForm } from '@/components/hooks/useAuthForm'
 
+import SignOutNotice from '@/components/parts/SignOutNotice'
 import Button from '@/components/ui/Button'
 import ErrorMessage from '@/components/ui/ErrorMessage'
 import Input from '@/components/ui/Input'
@@ -80,6 +81,7 @@ export default function AuthForm({
         {title}
       </Text>
 
+      {!isRegister && <SignOutNotice />}
       {error && <ErrorMessage message={error.message} type={error.type} />}
 
       {/* noValidate: the messages come from the form itself */}

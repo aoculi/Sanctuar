@@ -2,7 +2,7 @@
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import { config } from '../config'
 import { db } from '../database/db'
-import { devicePins, type NewDevicePin } from '../database/schema'
+import { devicePins, type NewDevicePin, users } from '../database/schema'
 import { hashLoginKey, verifyLoginKey } from '../libs/login-key'
 
 const isPin = (userId: string, pinId: string) =>
@@ -11,6 +11,7 @@ const isPin = (userId: string, pinId: string) =>
 /**
  * Store or replace the half of a device, with a fresh attempt counter
  * @param proof - Key derived from the PIN, base64
+ * @throws if the account was deleted since the request was authenticated
  */
 export function setDevicePin(
   pin: Pick<NewDevicePin, 'userId' | 'pinId' | 'share'> & { proof: string }
@@ -24,6 +25,13 @@ export function setDevicePin(
   }
   db.transaction(
     (tx) => {
+      const user = tx
+        .select({ userId: users.userId })
+        .from(users)
+        .where(eq(users.userId, userId))
+        .get()
+      if (!user) throw new Error('Account not found')
+
       tx.insert(devicePins)
         .values({ userId, pinId, ...values })
         .onConflictDoUpdate({

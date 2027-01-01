@@ -1,7 +1,19 @@
 // User repository - handles all database operations for users
-import { and, eq, isNotNull, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull } from 'drizzle-orm'
 import { db } from '../database/db'
-import { NewSession, NewUser, sessions, users } from '../database/schema'
+import {
+  bookmarks,
+  bookmarkTags,
+  deletedAccounts,
+  devicePins,
+  manifests,
+  type NewSession,
+  type NewUser,
+  sessions,
+  tags,
+  users,
+  vaults
+} from '../database/schema'
 import { AUTH_SCHEME } from '../libs/login-key'
 
 /**
@@ -192,4 +204,61 @@ export function replaceUserCredentials(
     },
     { behavior: 'immediate' }
   )
+}
+
+/**
+ * Delete an account and everything stored for it. Either all of it happens or
+ * nothing does.
+ *
+ * Every table is named here because SQLite does not enforce foreign keys unless
+ * asked to (PRAGMA foreign_keys), and this API does not ask: no ON DELETE CASCADE
+ * in the schema has any effect. A new table with user data must be added.
+ * @param userId - The user ID to delete
+ * @param currentHash - The login key hash that is expected to be stored
+ * @returns False if the stored hash had changed: nothing was deleted
+ */
+export function deleteUserAccount(
+  userId: string,
+  currentHash: string
+): boolean {
+  // Transactions are synchronous in bun:sqlite: nothing in here may be async
+  return db.transaction(
+    (tx) => {
+      const deleted = tx
+        .delete(users)
+        .where(and(eq(users.userId, userId), eq(users.authHash, currentHash)))
+        .returning({ userId: users.userId })
+        .get()
+      if (!deleted) return false
+
+      const vaultIds = tx
+        .select({ vaultId: vaults.vaultId })
+        .from(vaults)
+        .where(eq(vaults.userId, userId))
+      for (const table of [bookmarkTags, bookmarks, tags, manifests]) {
+        tx.delete(table).where(inArray(table.vaultId, vaultIds)).run()
+      }
+      tx.delete(vaults).where(eq(vaults.userId, userId)).run()
+      tx.delete(sessions).where(eq(sessions.userId, userId)).run()
+      tx.delete(devicePins).where(eq(devicePins.userId, userId)).run()
+
+      tx.insert(deletedAccounts).values({ userId, deletedAt: Date.now() }).run()
+      return true
+    },
+    { behavior: 'immediate' }
+  )
+}
+
+/**
+ * Whether an account existed and was deleted, as opposed to never seen
+ * @param userId - The user ID of a token that this server signed
+ */
+export async function wasAccountDeleted(userId: string): Promise<boolean> {
+  const result = await db
+    .select({ userId: deletedAccounts.userId })
+    .from(deletedAccounts)
+    .where(eq(deletedAccounts.userId, userId))
+    .limit(1)
+
+  return result.length > 0
 }

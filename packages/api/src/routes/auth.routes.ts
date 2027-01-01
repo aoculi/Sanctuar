@@ -3,6 +3,7 @@ import { zValidator } from '@hono/zod-validator'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { config } from '../config'
+import { describeDevice } from '../libs/device'
 import { ERROR_MESSAGES, ERROR_NAMES, logError } from '../libs/errors'
 import { base64Bytes, createValidationErrorHandler } from '../libs/validation'
 import {
@@ -18,6 +19,9 @@ import {
 import * as sessionRepository from '../repositories/session.repository'
 import {
   changePassword,
+  deleteAccount,
+  endSession,
+  listSessions,
   loginUser,
   logoutUser,
   prelogin,
@@ -145,6 +149,8 @@ const changePasswordSchema = z
     path: ['new_auth_key'],
     message: 'Must be derived with the new salt'
   })
+
+const deleteAccountSchema = z.object({ auth_key: loginKeyField })
 
 /**
  * Answer for errors that the auth service throws on purpose, 500 for others
@@ -307,7 +313,10 @@ auth.post(
   async (c) => {
     try {
       // Return session info and user data
-      return c.json(await loginUser(c.req.valid('json')), 200)
+      return c.json(
+        await loginUser(c.req.valid('json'), describeDevice(c)),
+        200
+      )
     } catch (error) {
       return authErrorResponse(c, 'Login error', error)
     }
@@ -398,19 +407,152 @@ auth.post(
   async (c) => {
     try {
       const body = c.req.valid('json')
-      const result = await changePassword({
-        userId: (c.req.raw as any).userId as string,
-        loginKey: body.auth_key,
-        newLoginKey: body.new_auth_key,
-        newKdfSalt: Buffer.from(body.new_kdf_salt, 'base64'),
-        wrappedMk: Buffer.from(body.wrapped_mk, 'base64')
-      })
+      const result = await changePassword(
+        {
+          userId: (c.req.raw as any).userId as string,
+          loginKey: body.auth_key,
+          newLoginKey: body.new_auth_key,
+          newKdfSalt: Buffer.from(body.new_kdf_salt, 'base64'),
+          wrappedMk: Buffer.from(body.wrapped_mk, 'base64')
+        },
+        describeDevice(c)
+      )
       return c.json(result, 200)
     } catch (error) {
       return authErrorResponse(c, 'Password change error', error)
     }
   }
 )
+
+/**
+ * POST /auth/delete
+ *
+ * Delete the account of a user with a login key: login, sessions, vault and all
+ * items, at once. Only the random user ID is kept, so that devices still signed
+ * in to the account can be told (401 with code "account_deleted").
+ * - If the answer gets lost, sending it again gets that 401 if it had worked
+ * - Rate limited: 5 attempts per minute per user, shared with password changes
+ *
+ * Auth: Authorization: Bearer <token>
+ *
+ * Request body:
+ *   - auth_key: base64, 32 bytes, current login key
+ *
+ * Response 200:
+ *   { "ok": true }
+ *
+ * Errors:
+ *   - 400: Invalid input
+ *   - 401: Invalid, expired, or revoked token, or account already deleted
+ *   - 403: Wrong login key
+ *   - 409: Account still uses a password, or its login changed at the same time
+ *   - 413: Request body too large
+ *   - 429: Too many requests (rate limited)
+ *   - 500: Server error, nothing was deleted
+ */
+auth.post(
+  '/delete',
+  requireAuthForCredentials,
+  zValidator('json', deleteAccountSchema, createValidationErrorHandler()),
+  async (c) => {
+    try {
+      const userId = (c.req.raw as any).userId as string
+      await deleteAccount(userId, c.req.valid('json').auth_key)
+      return c.json({ ok: true }, 200)
+    } catch (error) {
+      return authErrorResponse(c, 'Account deletion error', error)
+    }
+  }
+)
+
+/**
+ * GET /auth/sessions
+ *
+ * List the user's sessions that are neither ended nor expired, last used first
+ * - browser and os are names such as "Firefox" and "Linux", or null
+ * - last_used_at is the last login or refresh, so up to an hour old for a device
+ *   in use. null for sessions from before it was recorded
+ *
+ * Auth: Authorization: Bearer <token>
+ *
+ * Response 200:
+ *   {
+ *     "sessions": [
+ *       {
+ *         "id": "s_xxxxx",
+ *         "current": true,
+ *         "browser": "Firefox",
+ *         "os": "Linux",
+ *         "created_at": 1730000000000,
+ *         "last_used_at": 1730000000000
+ *       }
+ *     ]
+ *   }
+ *
+ * Errors:
+ *   - 401: Invalid, expired, or revoked token
+ *   - 500: Server error
+ */
+auth.get('/sessions', requireAuth, async (c) => {
+  try {
+    const { userId, jwtId } = c.req.raw as any
+    return c.json({ sessions: await listSessions(userId, jwtId) }, 200)
+  } catch (error) {
+    return authErrorResponse(c, 'Session list error', error)
+  }
+})
+
+/**
+ * DELETE /auth/sessions
+ *
+ * End all sessions of the user except the current one
+ *
+ * Auth: Authorization: Bearer <token>
+ *
+ * Response 200:
+ *   { "ended": 2 }
+ *
+ * Errors:
+ *   - 401: Invalid, expired, or revoked token
+ *   - 500: Server error
+ */
+auth.delete('/sessions', requireAuth, async (c) => {
+  try {
+    const { userId, jwtId } = c.req.raw as any
+    const ended = await sessionRepository.revokeOtherUserSessions(userId, jwtId)
+    return c.json({ ended }, 200)
+  } catch (error) {
+    return authErrorResponse(c, 'Session revocation error', error)
+  }
+})
+
+/**
+ * DELETE /auth/sessions/:id
+ *
+ * End another session of the user
+ *
+ * Auth: Authorization: Bearer <token>
+ *
+ * Response 200:
+ *   { "ok": true }
+ *
+ * Errors:
+ *   - 401: Invalid, expired, or revoked token
+ *   - 404: The user has no such active session. Same answer for the sessions of
+ *          other users
+ *   - 409: This is the current session: use POST /auth/logout
+ *   - 500: Server error
+ */
+auth.delete('/sessions/:id', requireAuth, async (c) => {
+  try {
+    const { userId, jwtId } = c.req.raw as any
+    return (await endSession(userId, jwtId, c.req.param('id') as string))
+      ? c.json({ ok: true }, 200)
+      : c.json({ error: ERROR_MESSAGES.SESSION_NOT_FOUND }, 404)
+  } catch (error) {
+    return authErrorResponse(c, 'Session revocation error', error)
+  }
+})
 
 /**
  * POST /auth/logout
@@ -532,7 +674,7 @@ auth.post('/refresh', requireAuthForRefresh, rateLimitRefresh, async (c) => {
     const jwtId = (c.req.raw as any).jwtId as string
 
     // Refresh session through auth service
-    const result = await refreshSession(jwtId)
+    const result = await refreshSession(jwtId, describeDevice(c))
 
     // Return new token and expiration
     return c.json(
@@ -546,7 +688,9 @@ auth.post('/refresh', requireAuthForRefresh, rateLimitRefresh, async (c) => {
   } catch (error) {
     // Handle known errors
     if (error instanceof Error && error.name === ERROR_NAMES.UNAUTHORIZED) {
-      return c.json({ error: ERROR_MESSAGES.INVALID_SESSION }, 401)
+      // It ended since the check above: check again, for an answer with the code
+      const refusal = await requireAuthForRefresh(c, async () => {})
+      return refusal ?? c.json({ error: ERROR_MESSAGES.INVALID_SESSION }, 401)
     }
 
     logError('Token refresh error', error)

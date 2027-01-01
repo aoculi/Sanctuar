@@ -2,6 +2,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { db } from '../database/db'
 import { bookmarks, NewBookmark } from '../database/schema'
+import { writeToVault } from './vault.repository'
 
 /**
  * Find a bookmark by item ID and vault ID
@@ -44,7 +45,9 @@ export async function bookmarkExists(
  * @returns The created bookmark record
  */
 export async function createBookmark(bookmarkData: NewBookmark) {
-  await db.insert(bookmarks).values(bookmarkData)
+  writeToVault(bookmarkData.vaultId, (tx) => {
+    tx.insert(bookmarks).values(bookmarkData).run()
+  })
 
   // Fetch and return the created bookmark
   return findBookmarkById(bookmarkData.itemId, bookmarkData.vaultId)

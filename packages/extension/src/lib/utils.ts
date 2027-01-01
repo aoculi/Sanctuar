@@ -73,7 +73,8 @@ export function normalizeUrl(url: string): string {
  */
 export function formatRelativeTime(timestamp: number, now = Date.now()): string {
   const seconds = Math.round((timestamp - now) / 1000)
-  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+  // English like the text around it, whatever the language of the browser
+  const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
   const units: [Intl.RelativeTimeFormatUnit, number][] = [
     ['year', 60 * 60 * 24 * 365],
     ['month', 60 * 60 * 24 * 30],

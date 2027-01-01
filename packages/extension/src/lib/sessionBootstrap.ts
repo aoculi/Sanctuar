@@ -2,6 +2,8 @@ import type { LoginResponse } from '@/api/auth-api'
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import type { ApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
+import { getSessionEnd } from '@/lib/sessionEnd'
+import { withSessionLock } from '@/lib/sessionLock'
 import {
   getStorageItem,
   setStorageItem,
@@ -79,6 +81,15 @@ export async function bootstrapAuthSession(
       persistSession: updatedSession
     }
   } catch (error) {
+    // The session is over: the API client has signed this device out, so there is
+    // nothing left that a PIN could open
+    if (getSessionEnd(error)) {
+      return {
+        kind: 'none',
+        isAuthenticated: false,
+        session: defaultSession
+      }
+    }
     const apiError = error as ApiError
     if (apiError?.status === 401) {
       const pinStore = session.userId
@@ -98,31 +109,35 @@ export async function bootstrapAuthSession(
  * a logout in another page must not be undone, nor a new login overwritten.
  * @returns the session now in storage, or null after a logout
  */
-export async function storeRefreshedToken(
+export function storeRefreshedToken(
   refreshedFrom: string | null,
   refreshed: RefreshTokenResult
 ): Promise<AuthSession | null> {
-  const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-  if (!current?.token) return null
-  if (current.token !== refreshedFrom) return current
+  return withSessionLock(async () => {
+    const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    if (!current?.token) return null
+    if (current.token !== refreshedFrom) return current
 
-  const updated: AuthSession = {
-    ...current,
-    token: refreshed.token,
-    expiresAt: refreshed.expires_at
-  }
-  await setStorageItem(STORAGE_KEYS.SESSION, updated)
-  return updated
+    const updated: AuthSession = {
+      ...current,
+      token: refreshed.token,
+      expiresAt: refreshed.expires_at
+    }
+    await setStorageItem(STORAGE_KEYS.SESSION, updated)
+    return updated
+  })
 }
 
 /**
  * A first unlock makes the wrapped master key after the login answer: keep it,
  * as changing the password needs it
  */
-export async function storeWrappedMk(wrappedMk: string): Promise<void> {
-  const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-  if (!current?.token) return
-  await setStorageItem(STORAGE_KEYS.SESSION, { ...current, wrappedMk })
+export function storeWrappedMk(wrappedMk: string): Promise<void> {
+  return withSessionLock(async () => {
+    const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    if (!current?.token) return
+    await setStorageItem(STORAGE_KEYS.SESSION, { ...current, wrappedMk })
+  })
 }
 
 export function loginResponseToSession(response: LoginResponse): AuthSession {

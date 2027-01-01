@@ -61,7 +61,10 @@ beforeEach(() => {
   server.addPasswordAccount('sam', { userId: TEST_USER_ID })
   seedChromeStorage(
     unlockedVaultStorage(
-      makeSession({ createdAt: 1, token: `${TEST_USER_ID}.0` }),
+      makeSession({
+        createdAt: 1,
+        token: server.addSession(TEST_USER_ID).token
+      }),
       makeKeystore()
     )
   )

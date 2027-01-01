@@ -69,7 +69,13 @@ export const sessions = sqliteTable(
     jwtId: text('jwt_id').notNull(), // jti
     expiresAt: integer('expires_at').notNull(),
     createdAt: integer('created_at').notNull(),
-    revokedAt: integer('revoked_at') // nullable
+    revokedAt: integer('revoked_at'), // nullable
+
+    // For the list of active sessions. NULL for sessions from before these
+    // columns, until their next refresh
+    browser: text('browser'), // a name from libs/device.ts, not the User-Agent
+    os: text('os'), // same
+    lastUsedAt: integer('last_used_at') // last login or refresh
   },
   (table) => [
     uniqueIndex('sessions_jwt_id_unique').on(table.jwtId),
@@ -77,6 +83,16 @@ export const sessions = sqliteTable(
     index('sessions_expires_at_idx').on(table.expiresAt)
   ]
 )
+
+// DELETED ACCOUNTS
+// All that is left of a deleted account: its random ID. Devices that are still
+// signed in to it erase their copy when they see that it is listed here. An
+// account that is merely missing, as in an empty or restored database, must not
+// have that effect.
+export const deletedAccounts = sqliteTable('deleted_accounts', {
+  userId: text('user_id').primaryKey(),
+  deletedAt: integer('deleted_at').notNull()
+})
 
 // DEVICE PINS
 // The server's half of a PIN unlock. Without it, a copy of a browser profile

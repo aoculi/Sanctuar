@@ -2,6 +2,7 @@
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '../database/db'
 import { bookmarkTags, NewBookmarkTag, tags } from '../database/schema'
+import { writeToVault } from './vault.repository'
 
 /**
  * Check if a bookmark-tag link exists
@@ -36,7 +37,9 @@ export async function bookmarkTagLinkExists(
  * @returns The created bookmark-tag link record
  */
 export async function createBookmarkTagLink(linkData: NewBookmarkTag) {
-  await db.insert(bookmarkTags).values(linkData)
+  writeToVault(linkData.vaultId, (tx) => {
+    tx.insert(bookmarkTags).values(linkData).run()
+  })
 
   // Fetch and return the created link
   const result = await db

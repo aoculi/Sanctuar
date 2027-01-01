@@ -123,6 +123,16 @@ function AppContent() {
     }
   }, [selectedTag])
 
+  // Signed out while Settings was open, such as by deleting the account: show
+  // the sign-in form. Someone who was signed out may still open Settings.
+  const wasAuthenticated = useRef(false)
+  useEffect(() => {
+    if (wasAuthenticated.current && !isAuthenticated && route === '/settings') {
+      navigate('/app')
+    }
+    wasAuthenticated.current = isAuthenticated
+  }, [isAuthenticated, route, navigate])
+
   // The form that had the focus is gone once the library shows
   const isLockScreenShown =
     !isAppLoading && showLockScreen && route !== '/settings'

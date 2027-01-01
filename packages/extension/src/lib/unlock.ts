@@ -33,6 +33,7 @@ import {
   setupPin,
   WrongPinError
 } from '@/lib/pin'
+import { withSessionLock } from '@/lib/sessionLock'
 import {
   getPinStore,
   getStorageItem,
@@ -43,14 +44,16 @@ import {
 /**
  * Reset the auto-lock timer by updating session.createdAt to current time
  */
-export async function resetLockTimer(): Promise<void> {
-  const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-  if (session?.userId && session?.token) {
-    await setStorageItem(STORAGE_KEYS.SESSION, {
-      ...session,
-      createdAt: Date.now()
-    })
-  }
+export function resetLockTimer(): Promise<void> {
+  return withSessionLock(async () => {
+    const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    if (session?.userId && session?.token) {
+      await setStorageItem(STORAGE_KEYS.SESSION, {
+        ...session,
+        createdAt: Date.now()
+      })
+    }
+  })
 }
 
 /**
@@ -270,17 +273,21 @@ export async function unlockWithPin(pin: string): Promise<UnlockResult> {
     aadContext: pinStore.aadContext
   }
 
-  // Logged out in another page meanwhile: the key must not come back
-  const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-  if (current?.userId !== session.userId) {
-    await forgetShare()
-    cryptoZeroize(mak)
-    throw new Error('No session found')
-  }
-
-  // The idle timer first, or the next check could lock the vault right away
-  await resetLockTimer()
-  await setStorageItem(STORAGE_KEYS.KEYSTORE, keystoreData)
+  await withSessionLock(async () => {
+    // Logged out in another page meanwhile: the key must not come back
+    const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+    if (current?.userId !== session.userId) {
+      await forgetShare()
+      cryptoZeroize(mak)
+      throw new Error('No session found')
+    }
+    // The idle timer first, or the next check could lock the vault right away
+    await setStorageItem(STORAGE_KEYS.SESSION, {
+      ...current,
+      createdAt: Date.now()
+    })
+    await setStorageItem(STORAGE_KEYS.KEYSTORE, keystoreData)
+  })
   await resetLockState(session.userId)
 
   // Set up by an earlier version: replace it, or try again at the next unlock

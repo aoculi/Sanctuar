@@ -4,7 +4,7 @@
  * "Login keys".
  */
 
-import { fetchChangePassword, fetchLogout } from '@/api/auth-api'
+import { fetchChangePassword, fetchLogout, fetchSession } from '@/api/auth-api'
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import type { ApiError } from '@/lib/api'
 import { KDF, STORAGE_KEYS } from '@/lib/constants'
@@ -17,6 +17,8 @@ import {
 } from '@/lib/crypto'
 import { whenCryptoReady } from '@/lib/cryptoEnv'
 import { loginResponseToSession } from '@/lib/sessionBootstrap'
+import { endSession, getSessionEnd } from '@/lib/sessionEnd'
+import { withSessionLock } from '@/lib/sessionLock'
 import { getStorageItem, setStorageItem } from '@/lib/storage'
 import { unwrapMasterKey, wrapMasterKey } from '@/lib/unlock'
 
@@ -49,6 +51,9 @@ export async function changePassword(
   newPassword: string
 ): Promise<void> {
   await whenCryptoReady()
+
+  // Renews the access token if it has expired, which the request below cannot
+  await fetchSession().catch(() => {})
 
   const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
   if (!session?.userId || !session.kdf || !session.wrappedMk) {
@@ -86,35 +91,46 @@ export async function changePassword(
     }
 
     const newKdfSalt = uint8ArrayToBase64(newSalt)
-    const response = await fetchChangePassword({
-      auth_key: deriveLoginKey(uek),
-      new_auth_key: deriveLoginKey(newUek),
-      new_kdf_salt: newKdfSalt,
-      wrapped_mk: newWrappedMk
-    }).catch((error) => {
-      throw toError(error)
+    // The change ends the session this browser is using. With the lock, another
+    // page that notices does not sign out before the new session is stored.
+    await withSessionLock(async () => {
+      const { token } =
+        (await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)) ?? {}
+      if (!token) throw new Error(CHANGE_PASSWORD_ERRORS.signInAgain)
+
+      const response = await fetchChangePassword(token, {
+        auth_key: deriveLoginKey(uek),
+        new_auth_key: deriveLoginKey(newUek),
+        new_kdf_salt: newKdfSalt,
+        wrapped_mk: newWrappedMk
+      }).catch((error) => {
+        const reason = getSessionEnd(error)
+        // Waits for the lock, so it must not be awaited
+        if (reason) endSession(token, reason).catch(() => {})
+        throw toError(error)
+      })
+
+      // Not an answer of the API, such as the page of a proxy: keep the session
+      if (
+        !response?.token ||
+        response.user_id !== userId ||
+        response.kdf?.salt !== newKdfSalt ||
+        response.wrapped_mk !== newWrappedMk
+      ) {
+        throw new Error(CHANGE_PASSWORD_ERRORS.unknownOutcome)
+      }
+
+      const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+      if (current?.token && current.userId === userId) {
+        await setStorageItem(
+          STORAGE_KEYS.SESSION,
+          loginResponseToSession(response)
+        )
+      } else {
+        // Logged out meanwhile: do not sign in again
+        fetchLogout(response.token).catch(() => {})
+      }
     })
-
-    // Not an answer of the API, such as the page of a proxy: keep the session
-    if (
-      !response?.token ||
-      response.user_id !== userId ||
-      response.kdf?.salt !== newKdfSalt ||
-      response.wrapped_mk !== newWrappedMk
-    ) {
-      throw new Error(CHANGE_PASSWORD_ERRORS.unknownOutcome)
-    }
-
-    const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-    if (current?.token && current.userId === userId) {
-      await setStorageItem(
-        STORAGE_KEYS.SESSION,
-        loginResponseToSession(response)
-      )
-    } else {
-      // Logged out meanwhile: do not sign in again
-      fetchLogout(response.token).catch(() => {})
-    }
   } finally {
     zeroize(...secrets)
   }

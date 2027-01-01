@@ -1,20 +1,20 @@
-// The login key migration, on a database with accounts from before it
+// Migrations, on a database with rows from before them
 import { Database } from 'bun:sqlite'
 import { describe, expect, it } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 
-describe('0005_login_key migration', () => {
-  const files = readdirSync('./drizzle')
-    .filter((file) => file.endsWith('.sql'))
-    .sort()
-  const apply = (sqlite: Database, file: string) => {
-    for (const statement of readFileSync(`./drizzle/${file}`, 'utf8').split(
-      '--> statement-breakpoint'
-    )) {
-      sqlite.run(statement)
-    }
+const files = readdirSync('./drizzle')
+  .filter((file) => file.endsWith('.sql'))
+  .sort()
+const apply = (sqlite: Database, file: string) => {
+  for (const statement of readFileSync(`./drizzle/${file}`, 'utf8').split(
+    '--> statement-breakpoint'
+  )) {
+    sqlite.run(statement)
   }
+}
 
+describe('0005_login_key migration', () => {
   it('keeps existing accounts and stores the HKDF salt they already use', () => {
     const sqlite = new Database(':memory:')
     files.filter((f) => f < '0005').forEach((f) => apply(sqlite, f))
@@ -47,5 +47,38 @@ describe('0005_login_key migration', () => {
       },
       { ...(before[1] as object), auth_scheme: 1 }
     ])
+  })
+})
+
+describe('0007_active_sessions migration', () => {
+  it('keeps existing sessions, without claiming to know their device', () => {
+    const sqlite = new Database(':memory:')
+    files.filter((f) => f < '0007').forEach((f) => apply(sqlite, f))
+    sqlite.run(
+      `INSERT INTO users (user_id, login, auth_hash, kdf_salt, created_at, updated_at)
+       VALUES ('u', 'u', 'hash', x'00', 1, 1)`
+    )
+    const insert = (id: string, revokedAt: number | null) =>
+      sqlite.run(
+        `INSERT INTO sessions (session_id, user_id, jwt_id, expires_at, created_at, revoked_at)
+         VALUES (?, 'u', ?, 9, 1, ?)`,
+        [`s_${id}`, `jti_${id}`, revokedAt]
+      )
+    insert('active', null)
+    insert('ended', 5)
+    const select = 'SELECT * FROM sessions ORDER BY session_id'
+    const before = sqlite.prepare(select).all() as object[]
+
+    apply(sqlite, files.find((f) => f.startsWith('0007'))!)
+
+    expect(sqlite.prepare(select).all()).toEqual(
+      before.map((row) => ({
+        ...row,
+        browser: null,
+        os: null,
+        last_used_at: null
+      }))
+    )
+    expect(sqlite.prepare('SELECT * FROM deleted_accounts').all()).toEqual([])
   })
 })
