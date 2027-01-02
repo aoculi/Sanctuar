@@ -11,6 +11,9 @@ export const ERROR_MESSAGES = {
   UPGRADE_REQUIRED: 'Upgrade this account to a login key first',
   VAULT_NOT_INITIALIZED: 'Unlock the vault once before changing the login',
   WMK_NOT_REWRAPPED: 'Wrapped master key must be made with the new password',
+  VAULT_KEY_CHANGED:
+    'The key of this vault changed with the password. Update the extension, then log out and sign in again.',
+  VAULT_CHANGED: 'The vault was changed by another request at the same time',
   WMK_EXISTS: 'Wrapped master key already set',
   SERVER_BUSY: 'Server is busy. Please try again in a moment.',
   BODY_TOO_LARGE: 'Request body too large',

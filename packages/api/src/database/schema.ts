@@ -40,6 +40,13 @@ export const users = sqliteTable(
     wmkCiphertext: blob('wmk_ciphertext', { mode: 'buffer' }),
     wmkLabel: text('wmk_label').notNull().default('wmk_v1'),
 
+    // Names the vault key, once a password change has replaced the first one.
+    // The manifest is then only accepted from a client that has this key
+    keyId: text('key_id'),
+    // The keys before it, encrypted with it. The history needs them: losing this
+    // makes versions from before the change unreadable for good
+    oldKeys: text('old_keys'),
+
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull()
   },

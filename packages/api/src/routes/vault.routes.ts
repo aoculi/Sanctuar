@@ -9,6 +9,7 @@ import {
   getHistory,
   getHistoryVersion,
   getManifest,
+  getVaultKeys,
   getVaultMetadata,
   getVersionEtag,
   upsertManifest
@@ -23,7 +24,8 @@ const manifestSchema = z.object({
   version: z.number().int().positive('Version must be a positive integer'),
   nonce: z.string().min(1, 'Nonce is required'),
   ciphertext: z.string().min(1, 'Ciphertext is required'),
-  size: z.number().int().nonnegative().optional()
+  size: z.number().int().nonnegative().optional(),
+  key_id: z.string().max(64).optional()
 })
 
 /**
@@ -229,6 +231,10 @@ vault.put(
           )
         }
 
+        if (error.name === 'ForbiddenError') {
+          return c.json({ error: error.message }, 403)
+        }
+
         if (error.name === 'ConflictError') {
           return c.json(
             {
@@ -285,6 +291,22 @@ async function respond(
     return c.json({ error: 'Internal server error' }, 500)
   }
 }
+
+/**
+ * GET /vault/keys
+ *
+ * The name of the current vault key, and the earlier ones, encrypted with it. Both
+ * null until the key has changed with the password (POST /auth/rekey)
+ *
+ * Response 200:
+ *   { "key_id": "<base64, 16 bytes>", "old_keys": "<base64>" }
+ */
+vault.get('/keys', requireAuth, (c) =>
+  respond(c, async (userId) => ({
+    body: await getVaultKeys(userId),
+    status: 200
+  }))
+)
 
 /**
  * GET /vault/history

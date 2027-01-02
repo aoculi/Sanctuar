@@ -172,6 +172,7 @@ POST /auth/prelogin {login}
 POST /auth/upgrade {password, auth_key}        scheme 1 → 2, after a password login
 POST /auth/password {auth_key, new_auth_key,   new password, scheme 2 only
                      new_kdf_salt, wrapped_mk}  → like a login; all earlier sessions end
+POST /auth/rekey                               the same with a new vault key, see below
 POST /auth/delete {auth_key}                   delete the account, scheme 2 only
 ```
 
@@ -187,6 +188,29 @@ Rules for clients:
 **Updating the server:** back up the database, then run `bun run db:migrate` before starting the new version. Existing accounts stay on scheme 1 and older extensions keep working for them, but cannot create accounts any more. Once an account uses scheme 2, older versions of the server and the extension cannot log in to it. Update the server before the extension: this version of the extension cannot log in to a server without `/auth/prelogin`.
 
 **Restoring a backup** made before an account was switched: the server says scheme 1 again, which looks the same as a server trying to get the password. So the extension refuses to sign in on every device that used the login key. If you restored the backup yourself, remove the extension from the browser and install it again.
+
+### Vault key
+
+Someone who learned the old password may have the key of the vault (MAK). `POST /auth/rekey` changes the password and that key together, so that they cannot read what is saved from then on, even from a copy of the database:
+
+```text
+POST /auth/rekey {auth_key, new_auth_key, new_kdf_salt,   as POST /auth/password
+                  wrapped_mk,                             a NEW master key
+                  etag, manifest: {version, nonce, ciphertext},   the vault, encrypted with the new key
+                  key_id, previous_key_id, old_keys}
+  → like a login, and manifest_etag
+  → 409 with code "vault_changed": another device saved meanwhile. Start over
+GET  /vault/keys  → {key_id, old_keys}, both null until the key has changed
+```
+
+- **One transaction**: login, wrapped master key, vault, earlier keys, the PINs of all devices and all sessions change together, or nothing does. So a lost answer is the same as for `POST /auth/password`.
+- **`key_id`** is `HKDF-SHA256(MAK, info = "VAULT/KEY-ID v1")`, 16 bytes. Login answers include it. Once an account has one, `PUT /vault/manifest` needs the same `key_id` in the body (403 otherwise), so that no device goes on with the old key.
+- **`old_keys`** is a list of `{mak, until}`, encrypted with a key made from the new MAK. It opens the versions in the history up to version `until`, and nothing later. Losing this column makes versions from before the change unreadable. A client must read it before each change and send all of it again.
+- It does not help for what the old key could already open: the versions from before the change, in the history or in an old backup.
+
+The extension uses it whenever it can. It changes only the password if the server does not have the route, or if the vault does not open and has to be repaired first.
+
+**Updating the server:** run the migration (`0009_vault_key`), which adds two empty columns to `users`. An extension without support for it can change the password as before, but once the key of an account has changed, it can read the vault and not save to it. Do not go back to an older server after that: it lets such an extension save with an old key.
 
 ### PIN unlock
 
@@ -229,7 +253,7 @@ Each period has one interval added, so 31 days at most. That is never more than 
 
 When the vault does not open after signing in, the extension says so and offers to repair it with the latest version that does, merged with the copy on the device if that has something else. Changing the password ends the session of whoever did this. Update the extension on all devices before repairing: an older one removes the note in the vault that tells other devices what the repaired version lacks, and a device that was offline can then lose what only it had.
 
-**After a password change** earlier versions still open, because the vault key stays the same.
+**After a password change** earlier versions still open, with the [earlier keys](#vault-key).
 
 **Updating the server:** back up the database, then run the migration (`0008_vault_history`) before starting the new version. It only adds two empty tables. The history starts with the vault as it is at the next save. Older extensions keep working, and add to the history too. The new extension works with an older server, but without the history.
 
@@ -246,7 +270,7 @@ What was deleted after the backup was made comes back from such a device too. Ex
 
 | Table | Data |
 |-------|------|
-| `users` | Auth scheme, Argon2id hash or login key hash, KDF/HKDF salts, wrapped master key |
+| `users` | Auth scheme, Argon2id hash or login key hash, KDF/HKDF salts, wrapped master key, earlier vault keys (encrypted) |
 | `server_secrets` | Random secret for the salts that `prelogin` returns for unknown logins |
 | `sessions` | JWT `jti`, session expiry, revocation timestamp, browser and system name, last use |
 | `deleted_accounts` | Random user ID and deletion date of deleted accounts |
@@ -307,6 +331,7 @@ POST   /auth/register
 POST   /auth/login
 POST   /auth/upgrade           (requires Bearer token)
 POST   /auth/password          (requires Bearer token)
+POST   /auth/rekey             (requires Bearer token)
 POST   /auth/delete            (requires Bearer token)
 POST   /auth/logout            (Bearer token; expired access token OK if server session valid)
 POST   /auth/refresh           (Bearer token; expired access token OK if server session valid)
@@ -329,6 +354,7 @@ GET    /vault                  (requires Bearer token)
 GET    /vault/manifest         (requires Bearer token)
 HEAD   /vault/manifest         (requires Bearer token)
 PUT    /vault/manifest         (requires Bearer token; If-Match for updates)
+GET    /vault/keys             (requires Bearer token)
 GET    /vault/history          (requires Bearer token; list, newest first)
 GET    /vault/history/:version (requires Bearer token; one encrypted manifest)
 GET    /vault/lineage/:version (requires Bearer token; its ETag, also once removed)

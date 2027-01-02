@@ -190,13 +190,12 @@ export const rateLimitPrelogin = every(async (c: Context, next: Next) => {
  * session, in this order: body size, session, limit per session, so that a stolen
  * one cannot be used to guess them. Not per user: whoever stole it could then keep
  * the owner from changing the password, which is what ends that session. New
- * sessions need the password, so nobody gets more attempts that way. The body limit must come first: it
- * replaces the raw request, which requireAuth stores the user ID on.
+ * sessions need the password, so nobody gets more attempts that way. The body limit
+ * must come first: it replaces the raw request, which requireAuth stores the user ID
+ * on.
  */
-export const requireAuthForCredentials = every(
-  limitBody(config.bodyLimit.auth),
-  requireAuth,
-  async (c: Context, next: Next) => {
+const protectCredentials = (maxBodySize: number) =>
+  every(limitBody(maxBodySize), requireAuth, async (c: Context, next: Next) => {
     cleanupExpiredEntries()
     const jwtId = (c.req.raw as any).jwtId as string
     const limit = checkRateLimit(rateLimitStore.credentialLimits, jwtId)
@@ -204,8 +203,14 @@ export const requireAuthForCredentials = every(
       return tooManyRequests(c, config.rateLimit.auth.maxAttempts, limit)
     }
     await next()
-  }
+  })
+
+export const requireAuthForCredentials = protectCredentials(
+  config.bodyLimit.auth
 )
+
+/** The same, for a request that also holds the whole vault */
+export const requireAuthForRekey = protectCredentials(config.bodyLimit.default)
 
 /**
  * Limit saves of the manifest. Per session, so that a stolen one cannot keep the

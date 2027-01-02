@@ -14,7 +14,8 @@ import {
   rateLimitAuth,
   rateLimitPrelogin,
   rateLimitRefresh,
-  requireAuthForCredentials
+  requireAuthForCredentials,
+  requireAuthForRekey
 } from '../middleware/rate-limit.middleware'
 import * as sessionRepository from '../repositories/session.repository'
 import {
@@ -127,20 +128,44 @@ const upgradeSchema = z.object({
   auth_key: loginKeyField
 })
 
-const changePasswordSchema = z
-  .object({
-    auth_key: loginKeyField,
-    new_auth_key: loginKeyField,
-    new_kdf_salt: kdfSaltField,
-    wrapped_mk: wrappedMkField
+const changePasswordFields = z.object({
+  auth_key: loginKeyField,
+  new_auth_key: loginKeyField,
+  new_kdf_salt: kdfSaltField,
+  wrapped_mk: wrappedMkField
+})
+// The new key comes from a new salt, so it always differs. If it does not, it was
+// not made from the salt sent with it, and storing both would lock the user out for
+// good.
+const usesNewSalt = (body: { auth_key: string; new_auth_key: string }) =>
+  body.new_auth_key !== body.auth_key
+const newSaltError = {
+  path: ['new_auth_key'],
+  message: 'Must be derived with the new salt'
+}
+const changePasswordSchema = changePasswordFields.refine(
+  usesNewSalt,
+  newSaltError
+)
+
+const rekeySchema = changePasswordFields
+  .extend({
+    key_id: base64Bytes(16),
+    previous_key_id: base64Bytes(16).nullable(),
+    // Grows by less than 100 bytes with each change
+    old_keys: z
+      .string()
+      .min(1)
+      .max(64 * 1024)
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Must be base64'),
+    etag: z.string().min(1).max(256),
+    manifest: z.object({
+      version: z.number().int().min(2),
+      nonce: z.string().min(1),
+      ciphertext: z.string().min(1)
+    })
   })
-  // The new key comes from a new salt, so it always differs. If it does not, it
-  // was not made from the salt sent with it, and storing both would lock the
-  // user out for good.
-  .refine((body) => body.new_auth_key !== body.auth_key, {
-    path: ['new_auth_key'],
-    message: 'Must be derived with the new salt'
-  })
+  .refine(usesNewSalt, newSaltError)
 
 const deleteAccountSchema = z.object({ auth_key: loginKeyField })
 
@@ -422,6 +447,73 @@ auth.post(
       return c.json(result, 200)
     } catch (error) {
       return authErrorResponse(c, 'Password change error', error)
+    }
+  }
+)
+
+/**
+ * POST /auth/rekey
+ *
+ * Change the password and the vault key, so that who knew the old password cannot
+ * read what is saved from now on. Same as POST /auth/password, except that:
+ * - wrapped_mk holds a new master key, and the client sends the vault encrypted with
+ *   the key made from it, as its next version. The replaced one goes to the history
+ * - The PINs of all devices are deleted here, as they open the old key
+ * - From then on, a manifest is only accepted along with the key_id
+ * - All of it happens in one transaction, or nothing does
+ *
+ * Not an option of POST /auth/password: an older server would ignore it, and store a
+ * master key that does not open the vault.
+ *
+ * Request body: as POST /auth/password, and
+ *   - key_id: base64, 16 bytes, names the new key
+ *   - previous_key_id: the key_id of the account until then, or null
+ *   - old_keys: base64, the keys before it, encrypted with it. Must include those of
+ *     GET /vault/keys: it replaces them
+ *   - etag: of the manifest that is replaced
+ *   - manifest: { version, nonce, ciphertext }
+ *
+ * Response 200: same as POST /auth/login, and manifest_etag, the ETag of the new version
+ *
+ * Errors: as POST /auth/password, and
+ *   - 409 with code "vault_changed": another device saved the vault meanwhile.
+ *     Nothing was changed
+ */
+auth.post(
+  '/rekey',
+  requireAuthForRekey,
+  zValidator('json', rekeySchema, createValidationErrorHandler()),
+  async (c) => {
+    try {
+      const body = c.req.valid('json')
+      const result = await changePassword(
+        {
+          userId: (c.req.raw as any).userId as string,
+          loginKey: body.auth_key,
+          newLoginKey: body.new_auth_key,
+          newKdfSalt: Buffer.from(body.new_kdf_salt, 'base64'),
+          wrappedMk: Buffer.from(body.wrapped_mk, 'base64')
+        },
+        describeDevice(c),
+        {
+          keyId: body.key_id,
+          previousKeyId: body.previous_key_id,
+          oldKeys: body.old_keys,
+          manifest: body.manifest,
+          etag: body.etag
+        }
+      )
+      return c.json(result, 200)
+    } catch (error) {
+      const { name, message } = error as Error
+      if (message === ERROR_MESSAGES.VAULT_CHANGED) {
+        return c.json({ error: message, code: 'vault_changed' }, 409)
+      }
+      if (name === 'ValidationError') return c.json({ error: message }, 400)
+      if (name === 'PayloadTooLargeError') {
+        return c.json({ error: message }, 413)
+      }
+      return authErrorResponse(c, 'Vault key change error', error)
     }
   }
 )
