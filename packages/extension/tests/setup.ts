@@ -21,6 +21,9 @@ beforeEach(() => {
   })
 })
 
+// happy-dom follows a link when it, or a button in front of it, is clicked
+if (typeof window !== 'undefined') window.open = () => null
+
 afterEach(() => {
   resetChromeStorage()
   vi.clearAllMocks()

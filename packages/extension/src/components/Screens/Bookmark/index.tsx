@@ -22,6 +22,7 @@ import { getStorageItem, setStorageItem } from '@/lib/storage'
 import { openExtensionPage } from '@/lib/tabs'
 import type { Bookmark as BookmarkItem } from '@/lib/types'
 import { formatRelativeTime, normalizeUrl } from '@/lib/utils'
+import { isWebUrl, NOT_WEB_ERROR } from '@/lib/validation'
 
 import BookmarkForm, {
   type BookmarkFormData
@@ -200,6 +201,9 @@ export default function Bookmark() {
             collectionId: existing.collectionId,
             hidden: existing.hidden ?? false
           })
+        } else if (!isWebUrl(result.bookmark.url)) {
+          toast.error(NOT_WEB_ERROR, { duration: null })
+          setInitialFormData({ url: '', title: '', note: '', description: '', picture: '', tags: [], collectionId: undefined, hidden: false })
         } else {
           // New bookmark - use captured page data
           const captured: BookmarkFormData = {

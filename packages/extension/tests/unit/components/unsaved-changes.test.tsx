@@ -55,7 +55,7 @@ beforeEach(() => {
   save.mockClear()
   startFrom(
     manifest({
-      items: [bookmark('a', { title: 'Old title', url: 'about:blank' })],
+      items: [bookmark('a', { title: 'Old title' })],
       tags: [tag('news')],
       collections: [collection('one'), collection('two')]
     })

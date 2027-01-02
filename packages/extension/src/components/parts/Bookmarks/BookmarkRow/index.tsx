@@ -5,7 +5,7 @@ import { setDraggedBookmarks } from '@/lib/bookmarkDrag'
 import { createTagMap, getTagNameFromMap } from '@/lib/bookmarkUtils'
 import type { Bookmark, Tag } from '@/lib/types'
 import { getFaviconUrl, getHostname } from '@/lib/utils'
-import { isBookmarklet } from '@/lib/validation'
+import { isBookmarklet, isWebUrl } from '@/lib/validation'
 
 import TagItem from '@/components/parts/Tags/TagItem'
 import ActionBtn from '@/components/ui/ActionBtn'
@@ -60,8 +60,8 @@ export default function BookmarkRow({
   }
 
   const title = bookmark.title || '(Untitled)'
-  // Saved by an earlier version: the browser won't run it from here
-  const isBlocked = isBookmarklet(bookmark.url)
+  // Saved by an earlier version: not to be opened from here (see isWebUrl)
+  const isBlocked = !isWebUrl(bookmark.url)
   // Without a link, the checkbox and buttons are all that Tab can reach
   const isLight = isFar && !isBlocked
 
@@ -86,7 +86,11 @@ export default function BookmarkRow({
       <div className={styles.info}>
         <span className={styles.title}>{title}</span>
         <span className={styles.domain}>
-          {isBlocked ? "Bookmarklet, can't be opened from here" : hostname}
+          {!isBlocked
+            ? hostname
+            : isBookmarklet(bookmark.url)
+              ? "Bookmarklet, can't be opened from here"
+              : `Can't be opened from here: ${bookmark.url.slice(0, 200)}`}
         </span>
       </div>
     </>

@@ -89,7 +89,6 @@ beforeEach(async () => {
   reportConnection(true)
   // The menu shows the version
   Object.assign(chrome.runtime, { getManifest: () => ({ version: '1' }) })
-  vi.stubGlobal('open', vi.fn())
   server = new FakeAuthServer().install()
   const { result, unmount } = renderHook(
     () => ({ auth: useQueryAuth(), vault: useManifest() }),
@@ -104,7 +103,7 @@ beforeEach(async () => {
   await waitFor(() => expect(result.current.vault.manifest).not.toBeNull())
   await act(() =>
     result.current.vault.save(
-      manifest({ items: [bookmark('a', { title: 'a', url: 'about:blank' })] })
+      manifest({ items: [bookmark('a')] })
     )
   )
   unmount()

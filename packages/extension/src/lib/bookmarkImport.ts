@@ -1,7 +1,12 @@
 import { EXPORT_ATTRIBUTES, EXPORT_GENERATOR } from './bookmarkExport'
 import type { Bookmark, Collection, Tag } from './types'
 import { generateId } from './utils'
-import { isBookmarklet, isValidUrl, normalizeDescription } from './validation'
+import {
+  isBookmarklet,
+  isValidUrl,
+  isWebUrl,
+  normalizeDescription
+} from './validation'
 
 export type BrowserType = 'chrome' | 'firefox' | 'safari' | 'auto'
 
@@ -32,6 +37,8 @@ export interface ImportResult {
   errors: string[]
   /** `javascript:` links left out of `bookmarks` */
   bookmarkletCount: number
+  /** Other links left out, as they are not to a page on the web */
+  notWebCount: number
 }
 
 function detectBrowserType(filename: string, content: string): BrowserType {
@@ -127,6 +134,12 @@ interface BookmarkCollector {
   folders: Set<string>
   errors: string[]
   bookmarkletCount: number
+  notWebCount: number
+  /**
+   * Sanctuar wrote the file. It may have addresses that earlier versions took,
+   * and an export must bring back all that was saved.
+   */
+  isSanctuarFile: boolean
 }
 
 function createCollector(): BookmarkCollector {
@@ -134,7 +147,9 @@ function createCollector(): BookmarkCollector {
     bookmarks: [],
     folders: new Set<string>(),
     errors: [],
-    bookmarkletCount: 0
+    bookmarkletCount: 0,
+    notWebCount: 0,
+    isSanctuarFile: false
   }
 }
 
@@ -165,6 +180,11 @@ function addBookmark(
     return
   }
 
+  if (!isWebUrl(url) && !collector.isSanctuarFile) {
+    collector.notWebCount++
+    return
+  }
+
   folderPath.forEach((folder) => {
     if (folder) collector.folders.add(folder)
   })
@@ -184,7 +204,8 @@ function toImportResult(collector: BookmarkCollector): ImportResult {
     bookmarks: collector.bookmarks,
     folders: Array.from(collector.folders).sort(),
     errors: collector.errors,
-    bookmarkletCount: collector.bookmarkletCount
+    bookmarkletCount: collector.bookmarkletCount,
+    notWebCount: collector.notWebCount
   }
 }
 
@@ -338,6 +359,9 @@ function parseHtmlBookmarkFile(content: string): ImportResult {
 
   const parser = new DOMParser()
   const doc = parser.parseFromString(content, 'text/html')
+  const generator = doc.querySelector('META[NAME="generator"]')
+  collector.isSanctuarFile =
+    generator?.getAttribute('CONTENT') === EXPORT_GENERATOR
 
   function getFolderPath(linkElement: Element): string[] {
     const path: string[] = []
@@ -423,8 +447,7 @@ function parseHtmlBookmarkFile(content: string): ImportResult {
   })
 
   const result = toImportResult(collector)
-  const generator = doc.querySelector('META[NAME="generator"]')
-  if (generator?.getAttribute('CONTENT') === EXPORT_GENERATOR) {
+  if (collector.isSanctuarFile) {
     result.collectionPaths = Array.from(folderHeaders)
       .filter((h3) => !h3.hasAttribute(EXPORT_ATTRIBUTES.noCollection))
       .map((h3) => [...getFolderPath(h3), h3.textContent?.trim() ?? ''])
@@ -635,6 +658,8 @@ export interface ProcessBookmarkImportResult {
   browserType: BrowserType
   /** `javascript:` links left out of the import */
   bookmarkletCount: number
+  /** Other links left out, as they are not to a page on the web */
+  notWebCount: number
 }
 
 const emptyFolderTree: FolderNode = {
@@ -662,7 +687,8 @@ export async function processBookmarkImport(
         pinnedTags: [],
         errors,
         browserType: 'auto',
-        bookmarkletCount: 0
+        bookmarkletCount: 0,
+        notWebCount: 0
       }
     }
 
@@ -686,7 +712,8 @@ export async function processBookmarkImport(
           pinnedTags: [],
           errors,
           browserType: 'auto',
-          bookmarkletCount: 0
+          bookmarkletCount: 0,
+          notWebCount: 0
         }
       }
     } else {
@@ -715,7 +742,8 @@ export async function processBookmarkImport(
       pinnedTags: parseResult.pinnedTags ?? [],
       errors,
       browserType,
-      bookmarkletCount: parseResult.bookmarkletCount
+      bookmarkletCount: parseResult.bookmarkletCount,
+      notWebCount: parseResult.notWebCount
     }
   } catch (error) {
     errors.push(
@@ -728,7 +756,8 @@ export async function processBookmarkImport(
       pinnedTags: [],
       errors,
       browserType: 'auto',
-      bookmarkletCount: 0
+      bookmarkletCount: 0,
+      notWebCount: 0
     }
   }
 }

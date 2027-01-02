@@ -61,7 +61,6 @@ beforeEach(() => {
       items: Array.from({ length: COUNT }, (_, i) =>
         bookmark(`b${i}`, {
           title: `Item ${i}`,
-          url: 'about:blank',
           order: i
         })
       )
