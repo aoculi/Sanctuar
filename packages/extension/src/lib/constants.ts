@@ -101,7 +101,9 @@ export const KEY_DERIVATION = {
   auth_info: 'VAULT/AUTH v1',
   pin_proof_info: 'VAULT/PIN-PROOF v1',
   pin_key_info: 'VAULT/PIN-KEY v1',
-  pin_seal_info: 'VAULT/PIN-SEAL v1'
+  pin_seal_info: 'VAULT/PIN-SEAL v1',
+  key_id_info: 'VAULT/KEY-ID v1',
+  old_keys_info: 'VAULT/OLD-KEYS v1'
 }
 
 // Storage keys. All in chrome.storage.local, on disk, except SESSION_AREA_KEYS

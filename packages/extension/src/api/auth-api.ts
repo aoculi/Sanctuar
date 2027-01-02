@@ -65,6 +65,11 @@ export type LoginResponse = {
   created_at: number
   kdf: KdfParams
   wrapped_mk: string | null
+  /**
+   * Names the vault key (see deriveKeyId). null as long as it is the first one of
+   * the account, missing on older servers
+   */
+  key_id?: string | null
 }
 
 export const fetchLogin = (input: LoginInput) =>
@@ -103,6 +108,26 @@ export const fetchChangePassword = (
   input: ChangePasswordInput
 ) =>
   apiClient<LoginResponse>('/auth/password', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: input,
+    signal: AbortSignal.timeout(60_000)
+  }).then((r) => r.data)
+
+export type RekeyInput = ChangePasswordInput & {
+  key_id: string
+  previous_key_id: string | null
+  old_keys: string
+  etag: string
+  manifest: { version: number; nonce: string; ciphertext: string }
+}
+
+/**
+ * Changes the password and the vault key. Like fetchChangePassword().
+ * 409 with code `vault_changed`: another device saved meanwhile, nothing was done.
+ */
+export const fetchRekey = (token: string, input: RekeyInput) =>
+  apiClient<LoginResponse & { manifest_etag: string }>('/auth/rekey', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
     body: input,

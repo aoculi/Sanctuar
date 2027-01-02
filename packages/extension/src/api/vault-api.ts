@@ -46,6 +46,7 @@ export type VaultManifestUpdateBody = {
   version: number
   nonce: string
   ciphertext: string
+  key_id?: string
 }
 
 export const putVaultManifest = ({ body, headers }: VaultManifestUpdateInput) =>
@@ -69,6 +70,19 @@ const nullIfNotFound = (error: ApiError) => {
   if (error.status === 404) return null
   throw error
 }
+
+export type VaultKeysResponse = {
+  key_id: string | null
+  /** The keys before it, see lib/oldKeys */
+  old_keys: string | null
+}
+
+/** @returns null if the server cannot change vault keys */
+export const fetchVaultKeys = (token?: string) =>
+  apiClient<VaultKeysResponse>('/vault/keys', withToken(token)).then(
+    (r) => r.data,
+    nullIfNotFound
+  )
 
 /** @returns Newest first, or null if the server does not keep a history */
 export const fetchVaultHistory = () =>

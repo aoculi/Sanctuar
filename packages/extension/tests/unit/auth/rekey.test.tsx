@@ -1,0 +1,407 @@
+// A password change that changes the vault key too
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('hash-wasm', async (importOriginal) => {
+  const { withLightArgon2 } = await import('../../helpers/light-argon2')
+  return withLightArgon2(await importOriginal<typeof import('hash-wasm')>())
+})
+
+import {
+  AuthSessionProvider,
+  type AuthSession
+} from '@/components/hooks/providers/useAuthSessionProvider'
+import {
+  loadManifestData,
+  ManifestProvider,
+  saveManifestData,
+  type StoredEncryptedManifest
+} from '@/components/hooks/providers/useManifestProvider'
+import { NavigationProvider } from '@/components/hooks/providers/useNavigationProvider'
+import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
+import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
+import { manifestApi } from '@/components/hooks/queries/useQueryVault'
+import { CHANGE_PASSWORD_ERRORS, changePassword } from '@/lib/changePassword'
+import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
+import { saveManifest } from '@/lib/manifest'
+import { setupPin } from '@/lib/pin'
+import { unlock, unlockWithPin, type KeystoreData } from '@/lib/unlock'
+import {
+  clearVaultStorage,
+  lockVault,
+  OutdatedKeyError,
+  storeVaultKey
+} from '@/lib/vaultLock'
+import { inspectVersion, restoreVersion } from '@/lib/vaultHistory'
+import { base64ToUint8Array, deriveKeyFromPassword } from '@/lib/crypto'
+
+import {
+  closeBrowser,
+  getChromeStorageSnapshot,
+  seedChromeStorage
+} from '../../helpers/chrome-storage'
+import { FakeAuthServer } from '../../helpers/fake-auth-server'
+import { bookmark, manifest } from '../../helpers/manifest'
+
+const OLD = 'copper violin marsh'
+const NEW = 'seven quiet harbours'
+const PIN = '493817'
+
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient()}>
+    <AuthSessionProvider>
+      <ManifestProvider>
+        <ToastProvider>
+          <NavigationProvider initialRoute='/login'>
+            {children}
+          </NavigationProvider>
+        </ToastProvider>
+      </ManifestProvider>
+    </AuthSessionProvider>
+  </QueryClientProvider>
+)
+
+const stored = <T,>(key: string) => getChromeStorageSnapshot()[key] as T
+const session = () => stored<AuthSession>(STORAGE_KEYS.SESSION)
+const keystore = () => stored<KeystoreData>(STORAGE_KEYS.KEYSTORE)
+const copy = () =>
+  stored<StoredEncryptedManifest>(STORAGE_KEYS.ENCRYPTED_MANIFEST)
+const account = () => server.accounts.get('sam')!
+const serverVault = () => server.manifests.get(account().userId)!
+const count = (path: string) =>
+  server.paths().filter((each) => each === path).length
+
+async function authenticate(how: 'register' | 'login', password: string) {
+  const { result, unmount } = renderHook(() => useQueryAuth(), { wrapper })
+  try {
+    await act(() => result.current[how].mutateAsync({ login: 'sam', password }))
+  } finally {
+    unmount()
+  }
+}
+
+/** Save these bookmarks, like a page that is open */
+async function save(...ids: string[]) {
+  const open = (await loadManifestData())!
+  const saved = await saveManifest(
+    {
+      ...open,
+      manifest: manifest({ items: ids.map((id) => bookmark(id)) }),
+      baseSnapshot: open.manifest
+    },
+    manifestApi
+  )
+  const data = { ...saved, serverVersion: saved.version }
+  await saveManifestData(data)
+  return data
+}
+const ids = async () =>
+  (await loadManifestData())!.manifest.items.map(({ id }) => id).sort()
+const setPin = () =>
+  setupPin(PIN, keystore(), session().userId!, session().userId!)
+
+let server: FakeAuthServer
+beforeEach(async () => {
+  server = new FakeAuthServer().install()
+  await authenticate('register', OLD)
+  await save('a')
+  server.requests = []
+})
+
+it('gives the vault a new key, and opens with the new password only', async () => {
+  const before = { keystore: keystore(), version: serverVault().version }
+  expect(await changePassword(OLD, NEW)).toEqual({ isPinRemoved: false })
+
+  expect(keystore().mak).not.toBe(before.keystore.mak)
+  expect(serverVault().version).toBe(before.version + 1)
+  expect(session()).toMatchObject({
+    keyId: account().keyId,
+    wrappedMk: account().wrappedMk,
+    token: server.sessions[0].token
+  })
+  expect(copy()).toMatchObject(serverVault())
+  expect(await ids()).toEqual(['a'])
+  for (const secret of [OLD, NEW, before.keystore.mak, keystore().mak]) {
+    expect(server.received(secret)).toBe(false)
+  }
+
+  // The old key opens nothing that is saved from now on
+  await save('a', 'b')
+  const now = keystore()
+  seedChromeStorage({ [STORAGE_KEYS.KEYSTORE]: before.keystore })
+  await expect(loadManifestData()).rejects.toThrow('Failed to decrypt')
+  seedChromeStorage({ [STORAGE_KEYS.KEYSTORE]: now })
+
+  await clearVaultStorage()
+  await expect(authenticate('login', OLD)).rejects.toMatchObject({
+    status: 401
+  })
+  await authenticate('login', NEW)
+  expect(await ids()).toEqual(['a', 'b'])
+})
+
+it('opens and restores versions from before each change', async () => {
+  const first = serverVault().version
+  await changePassword(OLD, NEW)
+  await save('a', 'b')
+  const second = serverVault().version
+  await changePassword(NEW, 'a third password')
+  await save('c')
+
+  expect((await inspectVersion(first, manifestApi)).bookmarks).toBe(1)
+  expect((await inspectVersion(second, manifestApi)).bookmarks).toBe(2)
+
+  const restored = await restoreVersion(
+    first,
+    await loadManifestData(),
+    manifestApi
+  )
+  expect(restored.manifest.items.map(({ id }) => id)).toEqual(['a'])
+})
+
+it('does not open a later version with an old key', async () => {
+  const old = keystore()
+  await changePassword(OLD, NEW)
+  const now = keystore()
+  // Someone with the old key and access to the server puts a vault there
+  seedChromeStorage({ [STORAGE_KEYS.KEYSTORE]: old })
+  const { encryptManifest } = await import('@/lib/manifest')
+  const forged = await encryptManifest(manifest({ items: [] }), 0)
+  seedChromeStorage({ [STORAGE_KEYS.KEYSTORE]: now })
+  const { version } = server.overwrite(account().userId, forged)
+  await expect(inspectVersion(version, manifestApi)).rejects.toThrow('decrypt')
+})
+
+describe('the PIN', () => {
+  it('goes on to open the vault', async () => {
+    await setPin()
+    expect(await changePassword(OLD, NEW)).toEqual({ isPinRemoved: false })
+    const { mak } = keystore()
+    closeBrowser()
+    await unlockWithPin(PIN)
+    expect(keystore().mak).toBe(mak)
+    expect(await ids()).toEqual(['a'])
+  })
+
+  it('is removed if it cannot be taken over', async () => {
+    await setPin()
+    server.override = (path) =>
+      path.startsWith('/pin/') ? 'offline' : undefined
+    expect(await changePassword(OLD, NEW)).toEqual({ isPinRemoved: true })
+    expect(stored(getPinStoreKey(session().userId!))).toBeFalsy()
+    expect(await ids()).toEqual(['a'])
+  })
+
+  it('of another device is removed at the next sign-in there', async () => {
+    await setPin()
+    const key = getPinStoreKey(session().userId!)
+    const pinStore = stored(key)
+    await changePassword(OLD, NEW)
+    await clearVaultStorage()
+    seedChromeStorage({ [key]: pinStore })
+    await authenticate('login', NEW)
+    expect(stored(key)).toBeFalsy()
+  })
+
+  it('never brings the old key back', async () => {
+    await setPin()
+    const key = getPinStoreKey(session().userId!)
+    const pinStore = stored(key)
+    const pins = new Map(server.pins)
+    await changePassword(OLD, NEW)
+    await lockVault()
+    seedChromeStorage({ [key]: pinStore })
+    server.pins = pins
+    await expect(unlockWithPin(PIN)).rejects.toThrow(OutdatedKeyError)
+    expect(keystore()).toBeUndefined()
+    expect(stored(key)).toBeFalsy()
+  })
+
+  it('cannot be set with the old key', async () => {
+    const old = keystore()
+    await changePassword(OLD, NEW)
+    const { userId } = session()
+    await expect(setupPin(PIN, old, userId!, userId!)).rejects.toThrow(
+      OutdatedKeyError
+    )
+    expect(stored(getPinStoreKey(userId!))).toBeFalsy()
+  })
+})
+
+describe('at the same time', () => {
+  it('an unlock with the old password does not bring the old key back', async () => {
+    const { userId, kdf, wrappedMk } = session()
+    const uek = await deriveKeyFromPassword(OLD, base64ToUint8Array(kdf!.salt))
+    await changePassword(OLD, NEW)
+    const now = keystore()
+    await expect(
+      unlock({ uek, userId: userId!, vaultId: userId!, kdf: kdf!, wrappedMk })
+    ).rejects.toThrow(OutdatedKeyError)
+    expect(keystore()).toEqual(now)
+  })
+
+  it('takes what another device saves meanwhile along', async () => {
+    let other: ReturnType<typeof serverVault> | undefined
+    await save('a', 'b')
+    other = { ...serverVault() }
+    await save('a')
+    server.override = (path) => {
+      if (path === '/auth/rekey' && other) {
+        server.overwrite(account().userId, {
+          nonce: other.nonce,
+          ciphertext: other.ciphertext
+        })
+        other = undefined
+      }
+      return undefined
+    }
+    await changePassword(OLD, NEW)
+    expect(count('/auth/rekey')).toBe(2)
+    expect(await ids()).toEqual(['a', 'b'])
+  })
+
+  it('gives up without changing anything if that goes on', async () => {
+    const before = getChromeStorageSnapshot()
+    server.override = (path) =>
+      path === '/auth/rekey'
+        ? { status: 409, body: { error: 'x', code: 'vault_changed' } }
+        : undefined
+    await expect(changePassword(OLD, NEW)).rejects.toThrow(
+      CHANGE_PASSWORD_ERRORS.vaultBusy
+    )
+    expect(count('/auth/rekey')).toBe(3)
+    expect(getChromeStorageSnapshot()).toEqual(before)
+  })
+
+  it('merges a save that another page made with the old key', async () => {
+    const open = (await loadManifestData())!
+    let change: Promise<unknown> | undefined
+    const result = await saveManifest(
+      {
+        ...open,
+        manifest: manifest({ items: [bookmark('a'), bookmark('late')] }),
+        baseSnapshot: open.manifest
+      },
+      {
+        ...manifestApi,
+        save: async (input) => {
+          // Encrypted already, but not sent yet
+          if (!change) await (change = changePassword(OLD, NEW))
+          return manifestApi.save(input)
+        }
+      }
+    )
+    expect(result.manifest.items.map(({ id }) => id).sort()).toEqual([
+      'a',
+      'late'
+    ])
+  })
+
+  it('a lock stays a lock', async () => {
+    server.override = (path) => {
+      if (path === '/auth/rekey') void lockVault()
+      return undefined
+    }
+    await changePassword(OLD, NEW)
+    expect(keystore()).toBeUndefined()
+    const { userId, kdf, wrappedMk } = session()
+    const uek = await deriveKeyFromPassword(NEW, base64ToUint8Array(kdf!.salt))
+    await unlock({
+      uek,
+      userId: userId!,
+      vaultId: userId!,
+      kdf: kdf!,
+      wrappedMk
+    })
+    expect(await ids()).toEqual(['a'])
+  })
+
+  it('a logout stays a logout', async () => {
+    server.override = (path) => {
+      if (path === '/auth/rekey') void clearVaultStorage()
+      return undefined
+    }
+    await changePassword(OLD, NEW)
+    expect(session()).toBeUndefined()
+    expect(keystore()).toBeUndefined()
+    expect(copy()).toBeUndefined()
+  })
+})
+
+describe('when something goes wrong', () => {
+  it('leads to the new password if only the answer was lost', async () => {
+    server.override = (path) => (path === '/auth/rekey' ? 'lost' : undefined)
+    await expect(changePassword(OLD, NEW)).rejects.toThrow(
+      CHANGE_PASSWORD_ERRORS.unknownOutcome
+    )
+    server.override = () => undefined
+    await clearVaultStorage()
+    await authenticate('login', NEW)
+    expect(await ids()).toEqual(['a'])
+  })
+
+  it.each(['/vault/keys', '/vault/manifest'])(
+    'changes nothing if %s cannot be read',
+    async (failing) => {
+      const before = [getChromeStorageSnapshot(), { ...account() }]
+      server.override = (path) =>
+        path === failing ? { status: 500, body: {} } : undefined
+      await expect(changePassword(OLD, NEW)).rejects.toThrow(
+        CHANGE_PASSWORD_ERRORS.notPrepared
+      )
+      expect(count('/auth/rekey') + count('/auth/password')).toBe(0)
+      expect([getChromeStorageSnapshot(), account()]).toEqual(before)
+    }
+  )
+
+  it('works without room for the copy on this device', async () => {
+    const { setItem } = { setItem: chrome.storage.local.set }
+    chrome.storage.local.set = ((items: object, done: () => void) => {
+      if (STORAGE_KEYS.ENCRYPTED_MANIFEST in items) {
+        Object.assign(chrome.runtime, { lastError: { message: 'QUOTA' } })
+        done()
+        Object.assign(chrome.runtime, { lastError: undefined })
+        return
+      }
+      return setItem.call(chrome.storage.local, items, done)
+    }) as typeof chrome.storage.local.set
+    try {
+      await changePassword(OLD, NEW)
+    } finally {
+      chrome.storage.local.set = setItem
+    }
+    expect(copy()).toBeUndefined()
+    expect(session().token).toBe(server.sessions[0].token)
+    expect(await ids()).toEqual(['a'])
+  })
+
+  it('keeps the key if the vault on the server does not open', async () => {
+    const { mak } = keystore()
+    server.overwrite(account().userId, {
+      nonce: serverVault().nonce,
+      ciphertext: btoa('x'.repeat(99))
+    })
+    await changePassword(OLD, NEW)
+    expect(count('/auth/password')).toBe(1)
+    expect(keystore().mak).toBe(mak)
+  })
+
+  it('first gives a restored server what only this device has', async () => {
+    const behind = { ...serverVault() }
+    await save('a', 'mine')
+    server.manifests.set(account().userId, behind)
+    server.history = []
+    await changePassword(OLD, NEW)
+    expect(count('/auth/rekey')).toBe(1)
+    expect(await ids()).toEqual(['a', 'mine'])
+  })
+})
+
+it('stores no key that is not the one of the session', async () => {
+  await changePassword(OLD, NEW)
+  const now = keystore()
+  await expect(storeVaultKey(now, 'another')).rejects.toThrow(OutdatedKeyError)
+  await storeVaultKey(now, session().keyId!)
+})

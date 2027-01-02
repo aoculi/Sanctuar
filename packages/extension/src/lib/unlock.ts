@@ -20,6 +20,7 @@ import {
   base64ToUint8Array,
   zeroize as cryptoZeroize,
   decryptAEAD,
+  deriveKeyId,
   deriveSubKeys,
   encryptAEAD,
   uint8ArrayToBase64
@@ -35,12 +36,13 @@ import {
   openMakWithPin,
   PIN_ERRORS,
   PinRevokedError,
+  removePin,
   setupPin,
   WrongPinError
 } from '@/lib/pin'
 import { withSessionLock } from '@/lib/sessionLock'
 import { getPinStore, getStorageItem, type AadContext } from '@/lib/storage'
-import { storeVaultKey } from '@/lib/vaultLock'
+import { OutdatedKeyError, storeVaultKey } from '@/lib/vaultLock'
 
 /**
  * Vault key, in chrome.storage.session while the vault is unlocked
@@ -188,7 +190,8 @@ export async function unlock(input: UnlockInput): Promise<UnlockResult> {
       mak: uint8ArrayToBase64(mak),
       aadContext
     }
-    await storeVaultKey(keystoreData)
+    const keyId = deriveKeyId(mak)
+    await withSessionLock(() => storeVaultKey(keystoreData, keyId))
 
     // Lift the PIN lockout. A PIN that needs the server's half stays locked out
     // until renewPin() has set a new one.
@@ -259,6 +262,7 @@ export async function unlockWithPin(pin: string): Promise<UnlockResult> {
     aadContext: pinStore.aadContext
   }
 
+  const { userId } = session
   await withSessionLock(async () => {
     // Logged out in another page meanwhile: the key must not come back
     const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
@@ -267,7 +271,14 @@ export async function unlockWithPin(pin: string): Promise<UnlockResult> {
       cryptoZeroize(mak)
       throw new Error('No session found')
     }
-    await storeVaultKey(keystoreData)
+    try {
+      await storeVaultKey(keystoreData, deriveKeyId(mak))
+    } catch (error) {
+      cryptoZeroize(mak)
+      // It can only ever open the key from before
+      if (error instanceof OutdatedKeyError) await removePin(userId)
+      throw error
+    }
   })
   await resetLockState(session.userId)
 

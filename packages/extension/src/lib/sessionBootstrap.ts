@@ -163,6 +163,7 @@ export function loginResponseToSession(
     createdAt: Date.now(),
     kdf: response.kdf,
     wrappedMk: response.wrapped_mk,
+    ...(response.key_id ? { keyId: response.key_id } : {}),
     hasLoginKey
   }
 }

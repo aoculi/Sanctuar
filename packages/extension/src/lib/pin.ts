@@ -24,6 +24,7 @@ import {
   base64ToUint8Array,
   decryptAEAD,
   deriveKey,
+  deriveKeyId,
   encryptAEAD,
   uint8ArrayToBase64,
   zeroize
@@ -44,6 +45,7 @@ import {
   type PinStoreV2
 } from '@/lib/storage'
 import type { KeystoreData } from '@/lib/unlock'
+import { OutdatedKeyError } from '@/lib/vaultLock'
 import { argon2id } from 'hash-wasm'
 
 // PIN-specific KDF parameters (lighter than password since PIN is shorter)
@@ -141,14 +143,15 @@ function deriveMakKey(pinKey: Uint8Array, share: string): Uint8Array {
   return key
 }
 
-/** Give the server a new half, then store what belongs to it */
-async function storePin(
+type NewPin = { pinStore: PinStoreV2; proof: string; share: string }
+
+/** Nothing is stored or sent yet */
+function makePin(
   pinKey: Uint8Array,
   mak: Uint8Array,
   store: Pick<PinStoreV2, 'salt' | 'aadContext' | 'userId' | 'vaultId'>
-): Promise<PinStoreV2> {
+): NewPin {
   const sodium = getCryptoEnv()
-  const previous = await getPinStore(store.userId)
   // A new id each time: if this fails halfway, the previous PIN still works
   const pinId = uint8ArrayToBase64(sodium.randombytes_buf(18))
     .replaceAll('+', '-')
@@ -165,13 +168,28 @@ async function storePin(
     version: 2
   }
   zeroize(makKey, sealKey)
+  return { pinStore, proof: deriveProof(pinKey), share }
+}
 
-  await putPinShare(pinId, { proof: deriveProof(pinKey), share })
+/** Give the server a new half, then store what belongs to it */
+async function storePin(
+  pinKey: Uint8Array,
+  mak: Uint8Array,
+  store: Pick<PinStoreV2, 'salt' | 'aadContext' | 'userId' | 'vaultId'>
+): Promise<PinStoreV2> {
+  const previous = await getPinStore(store.userId)
+  const { pinStore, proof, share } = makePin(pinKey, mak, store)
+  const { pinId } = pinStore
+  const keyId = deriveKeyId(mak)
+
+  await putPinShare(pinId, { proof, share })
   await withSessionLock(async () => {
     // If this device was signed out meanwhile, and the account maybe deleted,
     // nothing about it may be written
     const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
     if (session?.userId !== store.userId) throw new Error(PIN_ERRORS.signedOut)
+    // The password was changed meanwhile: this PIN would open the key from before
+    if (session.keyId && session.keyId !== keyId) throw new OutdatedKeyError()
     await setPinStore(pinStore, store.userId)
     await holdShare({ pinId, share })
     await clearUserLockState(store.userId)
@@ -228,7 +246,8 @@ export async function setupPin(
 
 /**
  * Make the PIN usable again after a password login: the server may have deleted
- * its half. Does nothing without a PIN, or with one of an earlier version.
+ * its half. Does nothing without a PIN, or with one of an earlier version. Removes a
+ * PIN that belongs to another vault key: the password was changed on another device.
  */
 export async function renewPin(
   userId: string,
@@ -241,7 +260,12 @@ export async function renewPin(
   const mak = base64ToUint8Array(keystoreData.mak)
   let pinKey: Uint8Array | undefined
   try {
-    pinKey = openPinKey(pinStore, mak)
+    try {
+      pinKey = openPinKey(pinStore, mak)
+    } catch {
+      await removePin(userId)
+      return
+    }
     await storePin(pinKey, mak, {
       salt: pinStore.salt,
       aadContext: pinStore.aadContext,
@@ -250,6 +274,55 @@ export async function renewPin(
     })
   } finally {
     zeroize(mak, pinKey)
+  }
+}
+
+/**
+ * The same PIN for the key that a password change makes. Store it along with the
+ * new session, then call activateNewPin(). If that never happens, the next sign-in
+ * with the password does it (see renewPin).
+ * @returns null if it has to be set again: only the PIN itself opens one of an
+ *   earlier version
+ */
+export function makePinForNewKey(
+  pinStore: PinStoreData | null,
+  oldMak: Uint8Array,
+  newMak: Uint8Array
+): NewPin | null {
+  if (pinStore?.version !== 2) return null
+  const { salt, aadContext, userId, vaultId } = pinStore
+  let pinKey: Uint8Array | undefined
+  try {
+    pinKey = openPinKey(pinStore, oldMak)
+    return makePin(pinKey, newMak, { salt, aadContext, userId, vaultId })
+  } catch (error) {
+    console.warn('Failed to take the PIN over:', error)
+    return null
+  } finally {
+    zeroize(pinKey)
+  }
+}
+
+/**
+ * Give the server its half. Without it the PIN opens nothing, so it is removed if
+ * that fails.
+ * @returns Whether the PIN works
+ */
+export async function activateNewPin({
+  pinStore: { pinId, userId },
+  proof,
+  share
+}: NewPin): Promise<boolean> {
+  try {
+    await putPinShare(pinId, { proof, share })
+    await clearUserLockState(userId)
+    return true
+  } catch (error) {
+    console.warn('Failed to take the PIN over:', error)
+    // Not one that was set meanwhile
+    const stored = await getPinStore(userId)
+    if (stored?.version !== 2 || stored.pinId === pinId) await removePin(userId)
+    return false
   }
 }
 

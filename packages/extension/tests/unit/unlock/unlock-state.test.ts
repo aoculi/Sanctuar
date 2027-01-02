@@ -120,7 +120,7 @@ describe('auto-lock', () => {
       [STORAGE_KEYS.SESSION]: makeSession({ createdAt: 1 }),
       [STORAGE_KEYS.LAST_ACTIVITY]: 1
     })
-    await storeVaultKey(makeKeystore())
+    await storeVaultKey(makeKeystore(), 'id')
     await lockIfIdle()
     expect(isOpen()).toBe(true)
   })

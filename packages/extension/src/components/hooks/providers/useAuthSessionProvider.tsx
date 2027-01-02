@@ -35,6 +35,11 @@ export type AuthSession = {
   kdf: KdfParams | null
   wrappedMk: string | null
   /**
+   * Names the vault key that `wrappedMk` leads to, once a password change has
+   * replaced the first one. No other key is accepted then (see storeVaultKey)
+   */
+  keyId?: string | null
+  /**
    * The account logs in with a login key. Missing in sessions of earlier versions
    * and for accounts that still use a password: these need a full sign-in after a
    * lock, which switches them (see lib/signIn)

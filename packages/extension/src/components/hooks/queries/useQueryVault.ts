@@ -4,6 +4,7 @@ import { useCallback } from 'react'
 import {
   fetchVault,
   fetchVaultHistory,
+  fetchVaultKeys,
   fetchVaultManifest,
   fetchVaultVersion,
   fetchVersionEtag,
@@ -31,7 +32,8 @@ export const manifestApi: HistoryApi = {
   fetch: () => fetchVaultManifest(),
   fetchVersionEtag,
   fetchHistory: fetchVaultHistory,
-  fetchVersion: fetchVaultVersion
+  fetchVersion: fetchVaultVersion,
+  fetchKeys: () => fetchVaultKeys()
 }
 
 export function useQueryVault() {

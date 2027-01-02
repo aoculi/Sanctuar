@@ -26,6 +26,7 @@ import { whenCryptoReady } from '@/lib/cryptoEnv'
 import { includesRevision } from '@/lib/lineage'
 import {
   decryptManifest,
+  hasStatus,
   isUnreadable,
   saveManifest,
   type EncryptedManifest
@@ -193,20 +194,8 @@ export async function openVaultData(
   const local = await openCopy(copy)
   if (!local) return fromServer
   try {
-    const merged = await saveManifest(
-      { ...local, baseSnapshot: local.manifest },
-      {
-        save: putVaultManifest,
-        fetch: () => fetchVaultManifest(),
-        fetchVersionEtag
-      }
-    )
     return {
-      data: {
-        manifest: merged.manifest,
-        etag: merged.etag,
-        serverVersion: merged.version
-      },
+      data: await mergeWithServer(local),
       isStored: false,
       isServerUnreadable: false
     }
@@ -214,6 +203,49 @@ export async function openVaultData(
     console.warn('Could not merge the local manifest, continuing:', error)
     return { data: local, isStored: true, isServerUnreadable: false }
   }
+}
+
+async function mergeWithServer(
+  local: StoredManifestData
+): Promise<StoredManifestData> {
+  const { manifest, etag, version } = await saveManifest(
+    { ...local, baseSnapshot: local.manifest },
+    {
+      save: putVaultManifest,
+      fetch: () => fetchVaultManifest(),
+      fetchVersionEtag
+    }
+  )
+  return { manifest, etag, serverVersion: version }
+}
+
+/**
+ * Give the server what only the copy on this device has, as after a restored backup:
+ * call before that copy is replaced. Call with the vault unlocked.
+ * @returns What to store here instead, or null if the server has it all, or has
+ *   nothing that opens
+ * @throws if that is not certain
+ */
+export async function mergeLocalCopy(): Promise<StoredManifestData | null> {
+  const copy = await getCopy()
+  if (!copy) return null
+  const server = await fetchVaultManifest().catch((error) => {
+    if (hasStatus(error, 404)) return null
+    throw error
+  })
+  if (!server) return null
+  const manifest = await decryptManifest(server).catch((error) => {
+    if (isUnreadable(error)) return null
+    throw error
+  })
+  if (
+    !manifest ||
+    (await includesRevision({ ...server, manifest }, copy, fetchVersionEtag))
+  ) {
+    return null
+  }
+  const local = await openCopy(copy)
+  return local && mergeWithServer(local)
 }
 
 /** Does the vault key of the new sign-in open this copy? */

@@ -94,6 +94,8 @@ let server: FakeAuthServer
 beforeEach(async () => {
   onClose.mockReset()
   server = new FakeAuthServer().install()
+  // With a server that can, the vault key changes too: see rekey.test.tsx
+  server.canRekey = false
   await authenticate('register', OLD)
 })
 

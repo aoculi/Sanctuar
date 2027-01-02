@@ -79,6 +79,18 @@ export function deriveLoginKey(uek: Uint8Array): string {
 }
 
 /**
+ * Names a vault key (MAK), so that the server and this device can tell it from the
+ * one before a password change. The key cannot be found from it.
+ * @returns base64 of 16 bytes
+ */
+export function deriveKeyId(mak: Uint8Array): string {
+  const key = deriveKey(mak, KEY_DERIVATION.key_id_info)
+  const keyId = uint8ArrayToBase64(key.slice(0, 16))
+  zeroize(key)
+  return keyId
+}
+
+/**
  * Encrypt data using XChaCha20-Poly1305
  * @param plaintext - Data to encrypt
  * @param key - Encryption key (32 bytes)

@@ -5,10 +5,12 @@
  * the vault manifest. It centralizes all manifest-related crypto logic.
  */
 
+import { createApiError } from '@/lib/api'
 import { constructAadManifest, STORAGE_KEYS } from '@/lib/constants'
 import {
   base64ToUint8Array,
   decryptAEAD,
+  deriveKeyId,
   encryptAEAD,
   uint8ArrayToBase64,
   zeroize
@@ -127,12 +129,14 @@ function normalizeManifest(data: unknown, version: number): ManifestV1 {
  * It handles all crypto initialization, key retrieval, and cleanup.
  *
  * @param encryptedManifest - The encrypted manifest from the API
+ * @param oldMak - Key from before a password change (base64), for earlier versions
  * @returns The decrypted and parsed ManifestV1
  * @throws KeysNotAvailableError if the vault is locked
  * @throws ManifestDecryptionError if decryption fails
  */
 export async function decryptManifest(
-  encryptedManifest: EncryptedManifestPayload
+  encryptedManifest: EncryptedManifestPayload,
+  oldMak?: string
 ): Promise<ManifestV1> {
   // Ensure crypto environment (libsodium) is initialized
   await whenCryptoReady()
@@ -145,7 +149,7 @@ export async function decryptManifest(
   }
 
   const { mak: makBase64, aadContext } = keystoreData
-  const mak = base64ToUint8Array(makBase64)
+  const mak = base64ToUint8Array(oldMak ?? makBase64)
 
   let plaintext: Uint8Array | undefined
 
@@ -192,6 +196,8 @@ export type EncryptedManifestPayload = {
   version: number
   nonce: string
   ciphertext: string
+  /** Names the key it is encrypted with, see deriveKeyId. Missing in older ones */
+  key_id?: string
 }
 
 /**
@@ -246,7 +252,8 @@ export async function encryptManifest(
     return {
       version: nextVersion,
       nonce: uint8ArrayToBase64(nonce),
-      ciphertext: uint8ArrayToBase64(ciphertext)
+      ciphertext: uint8ArrayToBase64(ciphertext),
+      key_id: deriveKeyId(mak)
     }
   } catch (error) {
     if (error instanceof ManifestDecryptionError) {
@@ -256,6 +263,15 @@ export async function encryptManifest(
   } finally {
     zeroize(mak)
   }
+}
+
+async function getCurrentKeyId(): Promise<string | null> {
+  const keystore = await getStorageItem<KeystoreData>(STORAGE_KEYS.KEYSTORE)
+  if (!keystore) return null
+  const mak = base64ToUint8Array(keystore.mak)
+  const keyId = deriveKeyId(mak)
+  zeroize(mak)
+  return keyId
 }
 
 /**
@@ -358,7 +374,16 @@ export async function saveManifest(
     try {
       return await api.save({ body: encrypted, headers })
     } catch (error) {
-      throw hasStatus(error, 413) ? new VaultFullError() : error
+      if (hasStatus(error, 413)) throw new VaultFullError()
+      // The password was changed in another page while this was being saved. That
+      // is a new version of the vault too, so merge with it, using the new key
+      if (hasStatus(error, 403)) {
+        const keyId = await getCurrentKeyId()
+        if (keyId && keyId !== encrypted.key_id) {
+          throw createApiError(409, 'The vault key changed')
+        }
+      }
+      throw error
     }
   }
 
@@ -372,7 +397,8 @@ export async function saveManifest(
     conflict = error
   }
 
-  const { threeWayMerge, undoRollback } = await import('@/lib/conflictResolution')
+  const { threeWayMerge, undoRollback } =
+    await import('@/lib/conflictResolution')
 
   let wasRolledBack = false
 
