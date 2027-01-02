@@ -1,6 +1,5 @@
 /** What a user does, for the journeys to read like a story */
 import {
-  act,
   createEvent,
   fireEvent,
   screen,
@@ -167,11 +166,10 @@ export async function stayIdle(ms = 21 * MINUTE) {
 }
 
 /** What the background does by itself, such as locking, and until it is done */
-export const runBackground = () =>
-  act(async () => {
-    currentBrowser().runBackground()
-    await new Promise((done) => setTimeout(done, 50))
-  })
+export async function runBackground() {
+  currentBrowser().runBackground()
+  await new Promise((done) => setTimeout(done, 50))
+}
 
 // --- Bookmarks in the library ------------------------------------------------
 
