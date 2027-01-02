@@ -25,6 +25,18 @@ export function isBookmarklet(url: string): boolean {
 }
 
 /**
+ * True for a page on the web. Nothing else is opened from here: `javascript:`
+ * and `data:` could run something, and browsers refuse the rest.
+ */
+export function isWebUrl(url: string): boolean {
+  try {
+    return ['http:', 'https:'].includes(new URL(url.trim()).protocol)
+  } catch {
+    return false
+  }
+}
+
+/**
  * URL validation - allows http, https and other common bookmark protocols
  */
 export function isValidUrl(url: string): boolean {

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
+import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarkActions } from '@/components/hooks/useBookmarkActions'
@@ -24,6 +25,7 @@ import { describeFailure } from '@/lib/errors'
 import { openUrlsInTabs } from '@/lib/tabs'
 import { TRASH_ID } from '@/lib/trash'
 import type { Bookmark } from '@/lib/types'
+import { isWebUrl } from '@/lib/validation'
 
 import ActionBtn from '@/components/ui/ActionBtn'
 import { getIconByName } from '@/components/ui/IconPicker'
@@ -31,6 +33,9 @@ import Text from '@/components/ui/Text'
 import VisuallyHidden from '@/components/ui/VisuallyHidden'
 
 import styles from './styles.module.css'
+
+/** More tabs than this are only opened after a question */
+const MAX_TABS_WITHOUT_ASKING = 5
 
 interface CollectionTreeProps {
   selectedCollectionId: string | null
@@ -49,6 +54,7 @@ export default function CollectionTree({
   const { settings } = useSettings()
   const { trash } = useTrash()
   const toast = useToast()
+  const confirm = useConfirm()
 
   const {
     draggedId,
@@ -147,13 +153,25 @@ export default function CollectionTree({
     }
   }
 
+  const openAll = async (name: string, urls: string[]) => {
+    if (urls.length > MAX_TABS_WITHOUT_ASKING) {
+      const confirmed = await confirm({
+        title: `Open ${urls.length} tabs?`,
+        description: `Each bookmark of "${name}" opens in a tab of its own.`,
+        confirmLabel: `Open ${urls.length} tabs`
+      })
+      if (!confirmed) return
+    }
+    openUrlsInTabs(urls)
+  }
+
   const renderItem = ({
     id,
     Icon,
     name,
     count,
     depth = 0,
-    openableBookmarks = []
+    urls = []
   }: {
     /** Collection id, 'uncategorized', TRASH_ID, or null for all bookmarks */
     id: string | null
@@ -161,7 +179,8 @@ export default function CollectionTree({
     name: string
     count: number
     depth?: number
-    openableBookmarks?: Bookmark[]
+    /** What "Open all bookmarks" opens */
+    urls?: string[]
   }) => {
     const isSelected = selectedCollectionId === id
     return (
@@ -182,12 +201,12 @@ export default function CollectionTree({
             {`, ${count} bookmark${count === 1 ? '' : 's'}`}
           </VisuallyHidden>
         </button>
-        {openableBookmarks.length > 0 && (
+        {urls.length > 0 && (
           <div className={styles.actions}>
             <ActionBtn
               icon={ExternalLink}
               size='sm'
-              onClick={() => openUrlsInTabs(openableBookmarks.map((b) => b.url))}
+              onClick={() => openAll(name, urls)}
               title='Open all bookmarks'
               aria-label={`Open all bookmarks of ${name}`}
             />
@@ -242,7 +261,7 @@ export default function CollectionTree({
             name,
             count: node.bookmarks.length,
             depth,
-            openableBookmarks: node.bookmarks
+            urls: node.bookmarks.map((b) => b.url).filter(isWebUrl)
           })}
         </div>
         {node.children.length > 0 && (
