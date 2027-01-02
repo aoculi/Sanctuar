@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, it } from 'vitest'
 
 import { openBrowser, type Browser, type Page } from './support/browser'
 import {

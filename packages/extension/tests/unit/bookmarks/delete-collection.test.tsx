@@ -1,45 +1,19 @@
-import {
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within
-} from '@testing-library/react'
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import BookmarksView from '@/components/parts/BookmarksView'
 import { UnconfirmedSaveError } from '@/lib/errors'
 import type { Settings } from '@/lib/storage'
 
+import { button, renderLibrary } from '../../helpers/library'
 import { bookmark, collection, manifest } from '../../helpers/manifest'
-import {
-  getManifest,
-  save,
-  startFrom,
-  TestProviders
-} from '../../helpers/manifest-provider'
+import { getManifest, save, startFrom } from '../../helpers/manifest-provider'
 
 vi.mock(
   '@/components/hooks/providers/useManifestProvider',
   async () =>
     (await import('../../helpers/manifest-provider')).manifestProviderMock
 )
-
-function View({ settings }: { settings?: Partial<Settings> }) {
-  const [searchQuery, setSearchQuery] = useState('')
-  return (
-    <TestProviders settings={settings}>
-      <BookmarksView
-        searchQuery={searchQuery}
-        selectedTags={[]}
-        onSearchChange={setSearchQuery}
-        onSelectedTagsChange={() => {}}
-      />
-    </TestProviders>
-  )
-}
 
 const START = manifest({
   collections: [
@@ -55,7 +29,6 @@ const START = manifest({
 })
 
 const user = userEvent.setup()
-const button = (name: string | RegExp) => screen.getByRole('button', { name })
 
 async function askToDelete(
   name: string,
@@ -63,7 +36,7 @@ async function askToDelete(
   settings?: Partial<Settings>
 ) {
   startFrom(from)
-  render(<View settings={settings} />)
+  await renderLibrary({ settings })
   await user.click(button(new RegExp(`^${name} ?,`)))
   await user.click(button('Delete collection'))
   return within(
@@ -155,7 +128,7 @@ describe('hidden bookmarks', () => {
     expect(screen.getByRole('dialog').textContent).toBe(text)
   })
 
-  it('are like the others while they are shown', async () => {
+  it('are trashed like the others while they are shown', async () => {
     const dialog = await askToDelete('News', START, {
       showHiddenBookmarks: true
     })

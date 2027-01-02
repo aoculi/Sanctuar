@@ -15,7 +15,9 @@ function renderRow(picture: string, url = 'https://private.example/page') {
     created_at: 0,
     updated_at: 0
   }
-  return render(<BookmarkRow bookmark={bookmark} tags={[]} />).container
+  return render(
+    <BookmarkRow bookmark={bookmark} tags={[]} onToggleSelect={() => {}} />
+  ).container
 }
 
 describe('BookmarkRow icon', () => {

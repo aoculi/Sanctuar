@@ -1,6 +1,11 @@
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useBookmarkExport } from '@/components/hooks/useBookmarkExport'
+import { useBookmarkImport } from '@/components/hooks/useBookmarkImport'
+import { createBookmarkFile } from '@/lib/bookmarkExport'
+import type { Bookmark, Collection, ManifestV1, Tag } from '@/lib/types'
+
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
@@ -21,11 +26,6 @@ vi.mock('@/components/hooks/providers/useManifestProvider', () => ({
     reload: async () => {}
   })
 }))
-
-import { useBookmarkExport } from '@/components/hooks/useBookmarkExport'
-import { useBookmarkImport } from '@/components/hooks/useBookmarkImport'
-import { createBookmarkFile } from '@/lib/bookmarkExport'
-import type { Bookmark, Collection, ManifestV1, Tag } from '@/lib/types'
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -109,9 +109,7 @@ async function importInto(
 const roundTrip = async (manifest: ManifestV1) =>
   importInto(makeVault(), await exportVault(manifest))
 
-beforeEach(() => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
-})
+beforeEach(() => {})
 
 describe('export, then import into a new account', () => {
   it('brings back every field', async () => {
@@ -145,7 +143,11 @@ describe('export, then import into a new account', () => {
           url: 'https://a.test/3',
           description: 'Only a description'
         }),
-        makeBookmark({ url: 'https://a.test/4', tags: ['t_Work'], hidden: true }),
+        makeBookmark({
+          url: 'https://a.test/4',
+          tags: ['t_Work'],
+          hidden: true
+        }),
         makeBookmark({ url: 'https://a.test/5', title: 'None', pinned: true })
       ]
     })
@@ -209,7 +211,10 @@ describe('export, then import into a new account', () => {
     const before = makeVault({
       collections: [makeCollection({ name: 'Uncategorized' })],
       items: [
-        makeBookmark({ url: 'https://a.test/1', collectionId: 'Uncategorized' }),
+        makeBookmark({
+          url: 'https://a.test/1',
+          collectionId: 'Uncategorized'
+        }),
         makeBookmark({ url: 'https://a.test/2' })
       ]
     })
@@ -389,7 +394,9 @@ describe('files from elsewhere', () => {
     <DD>About A &amp; more
     <DT><A HREF="https://b.test/">B</A>
 </DL>`
-    expect(contents(await importInto(makeVault(), html)).bookmarks).toMatchObject([
+    expect(
+      contents(await importInto(makeVault(), html)).bookmarks
+    ).toMatchObject([
       {
         url: 'https://a.test/',
         title: 'A',
@@ -422,11 +429,7 @@ describe('dates of a file', () => {
     ['only the first', 'ADD_DATE="86400"', [DAY, DAY]],
     ['none', '', [NOW, NOW]],
     ['zero or no number', 'ADD_DATE="0" LAST_MODIFIED="x"', [NOW, NOW]],
-    [
-      'the future',
-      'ADD_DATE="86400" LAST_MODIFIED="99999999999"',
-      [DAY, DAY]
-    ],
+    ['the future', 'ADD_DATE="86400" LAST_MODIFIED="99999999999"', [DAY, DAY]],
     [
       'a change before the creation',
       'ADD_DATE="172800" LAST_MODIFIED="86400"',

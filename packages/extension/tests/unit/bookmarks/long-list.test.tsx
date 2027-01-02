@@ -1,15 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import BookmarksView from '@/components/parts/BookmarksView'
-
+import { renderLibrary, searchBox } from '../../helpers/library'
 import { bookmark, manifest } from '../../helpers/manifest'
-import {
-  getManifest,
-  startFrom,
-  TestProviders
-} from '../../helpers/manifest-provider'
+import { getManifest, startFrom } from '../../helpers/manifest-provider'
 
 vi.mock(
   '@/components/hooks/providers/useManifestProvider',
@@ -33,17 +28,6 @@ const scrollTo = (top: number) =>
     scrollTop = top
     document.dispatchEvent(new Event('scroll'))
   })
-
-const show = (searchQuery = '') => (
-  <TestProviders>
-    <BookmarksView
-      searchQuery={searchQuery}
-      selectedTags={[]}
-      onSearchChange={() => {}}
-      onSelectedTagsChange={() => {}}
-    />
-  </TestProviders>
-)
 
 beforeEach(() => {
   scrollTop = 0
@@ -70,8 +54,8 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('a long list', () => {
-  it('has every title and link, but buttons only near the screen', () => {
-    render(show())
+  it('has every title and link, but buttons only near the screen', async () => {
+    await renderLibrary()
     expect(rows()).toHaveLength(COUNT)
     expect(row('b100')).toHaveTextContent('Item 100')
     expect(row('b100').querySelector('a')).not.toBeNull()
@@ -85,8 +69,8 @@ describe('a long list', () => {
     expect(isComplete('b5')).toBe(false)
   })
 
-  it('keeps the row that has the focus complete when scrolled away', () => {
-    render(show())
+  it('keeps the row that has the focus complete when scrolled away', async () => {
+    await renderLibrary()
     const button = row('b5').querySelector<HTMLElement>('[title="Edit"]')!
     act(() => button.focus())
     scrollTo(100 * ROW_HEIGHT)
@@ -95,7 +79,7 @@ describe('a long list', () => {
   })
 
   it('keeps the dragged row complete, and drops it on a far one', async () => {
-    render(show())
+    await renderLibrary()
     const wrapper = row('b5').parentElement!
     act(
       () =>
@@ -122,7 +106,7 @@ describe('a long list', () => {
 
   it('selects all that match the search, drawn or not, and nothing else', async () => {
     const user = userEvent.setup()
-    const { rerender } = render(show('item 1'))
+    await renderLibrary({ search: 'item 1' })
     await user.click(screen.getByLabelText('Select all bookmarks'))
     const selected = () =>
       [...rows()].filter((r) => r.className.includes('selected')).length
@@ -131,14 +115,14 @@ describe('a long list', () => {
     expect(found).toBeLessThan(COUNT)
     expect(selected()).toBe(found)
 
-    rerender(show(''))
+    await user.clear(searchBox())
     await waitFor(() => expect(rows()).toHaveLength(COUNT))
     expect(selected()).toBe(found)
   })
 
   it('gives the focus to the next row after a delete', async () => {
     const user = userEvent.setup()
-    render(show())
+    await renderLibrary()
     scrollTo(100 * ROW_HEIGHT)
     await user.click(row('b100').querySelector('[title="Delete"]')!)
     await user.click(screen.getByRole('button', { name: 'Delete bookmark' }))
@@ -153,7 +137,7 @@ describe('a long list', () => {
         b.id === 'b150' ? { ...b, pinned: true } : b
       )
     })
-    render(show())
+    await renderLibrary()
     await user.click(row('b150').querySelector('[title="Unpin"]')!)
     await waitFor(() =>
       expect(row('b150').querySelector('[title="Pin"]')).toHaveFocus()
@@ -170,7 +154,7 @@ describe('a long list', () => {
         }))
       })
     )
-    render(show())
+    await renderLibrary()
     await user.click(screen.getByRole('button', { name: /^Trash/ }))
     await waitFor(() => expect(row('b199')).not.toBeNull())
     expect(isComplete('b5')).toBe(true)

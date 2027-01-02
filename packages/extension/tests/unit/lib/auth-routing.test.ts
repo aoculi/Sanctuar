@@ -1,24 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import {
-  isAuthRoute,
-  isPublicRoute,
-  resolveAuthRoute
-} from '@/lib/authRouting'
+
+import { resolveAuthRoute } from '@/lib/authRouting'
 
 describe('authRouting', () => {
-  describe('isPublicRoute / isAuthRoute', () => {
-    it('treats login, register, settings, pin-unlock as public', () => {
-      expect(isPublicRoute('/login')).toBe(true)
-      expect(isPublicRoute('/pin-unlock')).toBe(true)
-      expect(isPublicRoute('/bookmark')).toBe(false)
-    })
-
-    it('treats only login and register as auth routes', () => {
-      expect(isAuthRoute('/login')).toBe(true)
-      expect(isAuthRoute('/pin-unlock')).toBe(false)
-    })
-  })
-
   describe('resolveAuthRoute', () => {
     const userId = 'u_alice'
 

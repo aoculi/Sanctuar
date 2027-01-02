@@ -2,7 +2,7 @@ import { screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { openBrowser, type Browser, type Page } from './support/browser'
-import { expectConsoleError } from './support/console'
+import { expectConsoleError } from '../helpers/console'
 import { server } from './support/server'
 import {
   addBookmark,

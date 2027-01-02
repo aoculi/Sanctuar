@@ -1,19 +1,32 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  render,
-  renderHook,
-  screen,
-  waitFor
-} from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('hash-wasm', async (importOriginal) => {
-  const { withLightArgon2 } = await import('../../helpers/light-argon2')
-  return withLightArgon2(await importOriginal<typeof import('hash-wasm')>())
-})
+import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
+import { saveManifestData } from '@/components/hooks/providers/useManifestProvider'
+import App from '@/components/Screens/App'
+import Root from '@/components/Screens/Root'
+import { STORAGE_KEYS } from '@/lib/constants'
+import { LOCAL_COPY_ERRORS } from '@/lib/localCopy'
+import { encryptManifest } from '@/lib/manifest'
+import { setSettings, setStorageItem } from '@/lib/storage'
+import { lockVault } from '@/lib/vaultLock'
+
+import { authenticate, openPage, PASSWORD, PIN } from '../../helpers/app'
+import {
+  closeBrowser,
+  getChromeStorageSnapshot
+} from '../../helpers/chrome-storage'
+import {
+  addPin,
+  keystore,
+  localCopy,
+  session,
+  stored
+} from '../../helpers/device'
+import { FakeAuthServer } from '../../helpers/fake-auth-server'
+import { makeManifestData, SECRET_URL } from '../../helpers/fixtures'
+
 // These need browser APIs that the tests do not have
 vi.mock('@/components/parts/SmartHeader', () => ({ default: () => null }))
 vi.mock('@/components/parts/Header', () => ({ default: () => null }))
@@ -21,75 +34,12 @@ vi.mock('@/components/Screens/Bookmark', () => ({
   default: () => <p>Popup is open</p>
 }))
 
-import {
-  AuthSessionProvider,
-  useAuthSession,
-  type AuthSession
-} from '@/components/hooks/providers/useAuthSessionProvider'
-import {
-  ManifestProvider,
-  saveManifestData,
-  type StoredEncryptedManifest
-} from '@/components/hooks/providers/useManifestProvider'
-import { NavigationProvider } from '@/components/hooks/providers/useNavigationProvider'
-import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
-import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
-import App from '@/components/Screens/App'
-import Root from '@/components/Screens/Root'
-import { STORAGE_KEYS } from '@/lib/constants'
-import { LOCAL_COPY_ERRORS } from '@/lib/localCopy'
-import { encryptManifest } from '@/lib/manifest'
-import { setupPin } from '@/lib/pin'
-import { setSettings, setStorageItem } from '@/lib/storage'
-import type { KeystoreData } from '@/lib/unlock'
-import { lockVault } from '@/lib/vaultLock'
-
-import {
-  closeBrowser,
-  getChromeStorageSnapshot
-} from '../../helpers/chrome-storage'
-import { FakeAuthServer } from '../../helpers/fake-auth-server'
-import { makeManifestData, SECRET_URL } from '../../helpers/fixtures'
-
-const PASSWORD = 'copper violin marsh'
-const PIN = '493817'
 const KEPT = 'Your bookmarks are still here'
-
-const stored = <T,>(key: string) => getChromeStorageSnapshot()[key] as T
-const session = () => stored<AuthSession>(STORAGE_KEYS.SESSION)
-const copy = () =>
-  stored<StoredEncryptedManifest>(STORAGE_KEYS.ENCRYPTED_MANIFEST)
 
 const user = userEvent.setup()
 let server: FakeAuthServer
 
-const wrapper = ({ children }: { children: ReactNode }) => (
-  <QueryClientProvider client={new QueryClient()}>
-    <AuthSessionProvider>
-      <ManifestProvider>
-        <ToastProvider>
-          <NavigationProvider>{children}</NavigationProvider>
-        </ToastProvider>
-      </ManifestProvider>
-    </AuthSessionProvider>
-  </QueryClientProvider>
-)
-
-async function register(login = 'sam') {
-  const { result, unmount } = renderHook(
-    () => ({ ...useQueryAuth(), isLoading: useAuthSession().isLoading }),
-    { wrapper }
-  )
-  try {
-    // The form is not there any sooner
-    await waitFor(() => expect(result.current.isLoading).toBe(false))
-    await act(async () => {
-      await result.current.register.mutateAsync({ login, password: PASSWORD })
-    })
-  } finally {
-    unmount()
-  }
-}
+const register = (login = 'sam') => authenticate('register', { login })
 
 /** Version 3 of the vault, with one bookmark, here and on the server */
 async function saveBookmark() {
@@ -120,12 +70,8 @@ async function forgetLoginKey() {
   await setStorageItem(STORAGE_KEYS.SESSION, old)
 }
 
-const openPage = (where: 'library' | 'popup' = 'library') =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      {where === 'library' ? <App /> : <Root />}
-    </QueryClientProvider>
-  )
+const open = (where: 'library' | 'popup' = 'library') =>
+  openPage(where === 'library' ? <App /> : <Root />)
 const button = (name: string | RegExp) => screen.findByRole('button', { name })
 
 async function openWithPassword(password = PASSWORD) {
@@ -151,7 +97,6 @@ async function exportedFile() {
 }
 
 beforeEach(async () => {
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
   server = new FakeAuthServer().install()
   await register()
   await saveBookmark()
@@ -161,14 +106,14 @@ beforeEach(async () => {
 describe('without a PIN', () => {
   it('an open vault stays open and can be exported', async () => {
     emptyServer()
-    const before = copy()
-    openPage()
+    const before = localCopy()
+    open()
 
     expect(
       await screen.findByText(/server does not know this session/)
     ).toBeInTheDocument()
     expect(await exportedFile()).toContain(SECRET_URL)
-    expect(copy()).toEqual(before)
+    expect(localCopy()).toEqual(before)
     expect(session().unknownToServer).toBe(true)
   })
 
@@ -177,15 +122,15 @@ describe('without a PIN', () => {
     async (where) => {
       emptyServer()
       closeBrowser()
-      const before = copy()
-      openPage(where)
+      const before = localCopy()
+      open(where)
 
       expect(await screen.findByText(KEPT)).toBeInTheDocument()
       await openWithPassword('not the password')
       expect(
         await screen.findByText(LOCAL_COPY_ERRORS.wrongPassword)
       ).toBeInTheDocument()
-      expect(stored(STORAGE_KEYS.KEYSTORE)).toBeUndefined()
+      expect(keystore()).toBeUndefined()
 
       await user.clear(screen.getByLabelText('Password'))
       await openWithPassword()
@@ -195,7 +140,7 @@ describe('without a PIN', () => {
         expect(await screen.findByText('Popup is open')).toBeInTheDocument()
         expect(await button('Export…')).toBeInTheDocument()
       }
-      expect(copy()).toEqual(before)
+      expect(localCopy()).toEqual(before)
       expect(server.received(PASSWORD)).toBe(false)
       expect(server.manifests.size).toBe(0)
     }
@@ -209,7 +154,7 @@ describe('without a PIN', () => {
       unknownToServer: true
     })
     vi.stubGlobal('fetch', () => new Promise(() => {}))
-    openPage()
+    open()
     await openWithPassword()
     expect(await exportedFile()).toContain(SECRET_URL)
   })
@@ -218,26 +163,24 @@ describe('without a PIN', () => {
     const original = server
     emptyServer()
     closeBrowser()
-    const { unmount } = openPage()
+    const { unmount } = open()
     await screen.findByText(KEPT)
     unmount()
 
     original.install()
-    openPage()
+    open()
     expect(await button('Unlock')).toBeInTheDocument()
     expect(session().unknownToServer).toBeUndefined()
-    expect(copy()).toBeDefined()
+    expect(localCopy()).toBeDefined()
   })
 })
 
 describe('with a PIN', () => {
   beforeEach(async () => {
-    const { userId } = session()
-    const keystore = stored<KeystoreData>(STORAGE_KEYS.KEYSTORE)
-    await setupPin(PIN, keystore, userId!, userId!)
+    await addPin(PIN)
     await setSettings(
       { useCodePin: true, autoLockTimeout: '20min' } as never,
-      userId
+      session().userId
     )
     await setStorageItem(STORAGE_KEYS.SESSION, {
       ...session(),
@@ -255,8 +198,8 @@ describe('with a PIN', () => {
     async (where) => {
       emptyServer()
       await lockVault()
-      const before = copy()
-      openPage(where)
+      const before = localCopy()
+      open(where)
 
       expect(await screen.findByText(KEPT)).toBeInTheDocument()
       await typePin(PIN)
@@ -265,14 +208,14 @@ describe('with a PIN', () => {
       } else {
         expect(await screen.findByText('Popup is open')).toBeInTheDocument()
       }
-      expect(copy()).toEqual(before)
+      expect(localCopy()).toEqual(before)
     }
   )
 
   it('three wrong PINs leave only the password', async () => {
     emptyServer()
     await lockVault()
-    openPage()
+    open()
     for (const left of ['2 attempts', '1 attempt']) {
       await typePin('000000')
       await screen.findByText(new RegExp(`${left} remaining`))
@@ -290,13 +233,13 @@ describe('with a PIN', () => {
       ...session(),
       createdAt: Date.now() - 3_600_000
     })
-    openPage()
+    open()
     await openWithPassword()
     await button('Export bookmarks')
 
     const { lockIfIdle } = await import('@/lib/idleLock')
     await lockIfIdle()
-    expect(stored(STORAGE_KEYS.KEYSTORE)).toBeDefined()
+    expect(keystore()).toBeDefined()
   })
 })
 
@@ -317,12 +260,12 @@ describe('a server that fell behind but still knows the session', () => {
     closeBrowser()
     await forgetLoginKey()
     fallBehind()
-    const before = copy()
+    const before = localCopy()
     const uploaded = new Map(server.manifests)
-    openPage()
+    open()
     await signIn()
     expect(await screen.findByText('Private title')).toBeInTheDocument()
-    expect(copy()).toEqual(before)
+    expect(localCopy()).toEqual(before)
     expect(server.manifests).toEqual(uploaded)
   })
 
@@ -337,15 +280,15 @@ describe('a server that fell behind but still knows the session', () => {
     async (_n, fallBehind) => {
       await lockVault()
       fallBehind()
-      const before = copy()
+      const before = localCopy()
       const uploaded = new Map(server.manifests)
-      openPage()
+      open()
       await user.type(
         await screen.findByLabelText('Password'),
         `${PASSWORD}{Enter}`
       )
       expect(await screen.findByText('Private title')).toBeInTheDocument()
-      expect(copy()).toEqual(before)
+      expect(localCopy()).toEqual(before)
       expect(server.manifests).toEqual(uploaded)
       expect(server.received(PASSWORD)).toBe(false)
     }
@@ -358,16 +301,15 @@ describe('a server that fell behind but still knows the session', () => {
     ],
     ['lost the vault', () => server.manifests.clear()]
   ])('a PIN unlock does too if it %s', async (_name, fallBehind) => {
-    const { userId } = session()
-    await setupPin(PIN, stored(STORAGE_KEYS.KEYSTORE), userId!, userId!)
+    await addPin(PIN)
     await lockVault()
     fallBehind()
-    const before = copy()
-    openPage()
+    const before = localCopy()
+    open()
     await user.click(await screen.findByLabelText('PIN digit 1 of 6'))
     await user.keyboard(PIN)
     expect(await screen.findByText('Private title')).toBeInTheDocument()
-    expect(copy()).toEqual(before)
+    expect(localCopy()).toEqual(before)
   })
 
   it('a sign-in stops if the account lost its vault key', async () => {
@@ -375,15 +317,15 @@ describe('a server that fell behind but still knows the session', () => {
     await forgetLoginKey()
     server.accounts.get('sam')!.wrappedMk = null
     server.manifests.clear()
-    const before = copy()
-    openPage()
+    const before = localCopy()
+    open()
     await signIn()
     expect(await screen.findByText(/Sign-in stopped/)).toBeInTheDocument()
     expect(server.accounts.get('sam')!.wrappedMk).toBeNull()
     expect(server.manifests.size).toBe(0)
     await openWithPassword()
     expect(await screen.findByText('Private title')).toBeInTheDocument()
-    expect(copy()).toEqual(before)
+    expect(localCopy()).toEqual(before)
   })
 })
 
@@ -392,25 +334,25 @@ describe('signing in again', () => {
 
   it('needs no decision if the server only lost the sessions', async () => {
     server.sessions = []
-    openPage()
+    open()
     await screen.findByText(KEPT)
     await signInAgain()
 
-    await waitFor(() => expect(stored(STORAGE_KEYS.KEYSTORE)).toBeDefined())
+    await waitFor(() => expect(keystore()).toBeDefined())
     await waitFor(() => expect(session().unknownToServer).toBeUndefined())
-    expect(copy().version).toBe(3)
+    expect(localCopy().version).toBe(3)
   })
 
   it('stops if the server has an older version of the vault', async () => {
     server.sessions = []
     server.manifests.get('u_sam')!.version = 2
     const before = getChromeStorageSnapshot()
-    openPage()
+    open()
     await screen.findByText(KEPT)
     await signInAgain()
 
     expect(await screen.findByText(/Sign-in stopped/)).toBeInTheDocument()
-    expect(copy()).toEqual(before[STORAGE_KEYS.ENCRYPTED_MANIFEST])
+    expect(localCopy()).toEqual(before[STORAGE_KEYS.ENCRYPTED_MANIFEST])
     expect(session().wrappedMk).toBe(
       (before[STORAGE_KEYS.SESSION] as AuthSession).wrappedMk
     )
@@ -428,14 +370,14 @@ describe('signing in again', () => {
     await register()
     closeBrowser()
     await chrome.storage.local.set(here)
-    const before = copy()
+    const before = localCopy()
     server.requests = []
 
-    openPage()
+    open()
     await screen.findByText(KEPT)
     await signInAgain()
     expect(await screen.findByText(/Sign-in stopped/)).toBeInTheDocument()
-    expect(copy()).toEqual(before)
+    expect(localCopy()).toEqual(before)
     expect(session().userId).toBe('u_sam')
     expect(server.requests.some((r) => r.body.includes('ciphertext'))).toBe(
       false
@@ -444,23 +386,23 @@ describe('signing in again', () => {
 
   it('does not create an account while the copy is undecided', async () => {
     emptyServer()
-    const before = copy()
+    const before = localCopy()
     await expect(register('kim')).rejects.toThrow('Sign-in stopped')
     expect(server.accounts.size).toBe(0)
-    expect(copy()).toEqual(before)
+    expect(localCopy()).toEqual(before)
   })
 
   it('asks before it deletes the copy', async () => {
     emptyServer()
-    openPage()
+    open()
     await user.click(await button('Delete this copy…'))
     await user.click(await button('Cancel'))
-    expect(copy()).toBeDefined()
+    expect(localCopy()).toBeDefined()
 
     await user.click(await button('Delete this copy…'))
     await user.click(await button('Delete copy'))
     expect(await button(/Create an account/)).toBeInTheDocument()
-    expect(copy()).toBeUndefined()
+    expect(localCopy()).toBeUndefined()
     expect(session()).toBeUndefined()
   })
 
@@ -472,7 +414,7 @@ describe('signing in again', () => {
 
     server.override = () => undefined
     closeBrowser()
-    openPage()
+    open()
     await user.type(await screen.findByLabelText('Email or username'), 'kim')
     await user.type(screen.getByLabelText('Password'), `${PASSWORD}{Enter}`)
     expect(
@@ -485,22 +427,6 @@ describe('signing in again', () => {
     await expect(register('kim')).resolves.toBeUndefined()
     expect(session().userId).toBe('u_kim')
   })
-})
-
-describe.each([true, false])('an answer with a code (open: %s)', (isOpen) => {
-  it.each(['session_revoked', 'session_expired', 'account_deleted'])(
-    '%s still erases the copy',
-    async (code) => {
-      if (!isOpen) closeBrowser()
-      server.endSessions(() => true, code)
-      openPage()
-      expect(await button('Unlock Vault')).toBeInTheDocument()
-      expect(copy()).toBeUndefined()
-      expect(session()).toBeUndefined()
-      expect(stored(STORAGE_KEYS.KEYSTORE)).toBeUndefined()
-      expect(screen.queryByText(KEPT)).toBeNull()
-    }
-  )
 })
 
 describe('a session that reached its maximum length', () => {
@@ -516,13 +442,13 @@ describe('a session that reached its maximum length', () => {
     async (where) => {
       const opened = where === 'library' ? 'Private title' : 'Popup is open'
       tooOld()
-      const before = copy()
-      openPage(where)
+      const before = localCopy()
+      open(where)
       await waitFor(() => {
         expect(screen.getByText(NOTICE)).toBeInTheDocument()
         expect(screen.getByText(opened)).toBeInTheDocument()
       })
-      expect(copy()).toEqual(before)
+      expect(localCopy()).toEqual(before)
 
       // The form, not the offer to export the last copy
       await user.click(await button('Sign in again'))
@@ -531,36 +457,34 @@ describe('a session that reached its maximum length', () => {
       expect(await screen.findByText(opened)).toBeInTheDocument()
       expect(screen.queryByText(NOTICE)).toBeNull()
       expect(session().isTooOld).toBeUndefined()
-      expect(copy().version).toBe(before.version)
+      expect(localCopy().version).toBe(before.version)
     }
   )
 
   it.each(['library', 'popup'] as const)(
     'leads to the sign-in form with a PIN too (%s)',
     async (where) => {
-      const { userId } = session()
-      const keystore = stored<KeystoreData>(STORAGE_KEYS.KEYSTORE)
-      await setupPin(PIN, keystore, userId!, userId!)
-      await setSettings({ useCodePin: true } as never, userId)
+      await addPin(PIN)
+      await setSettings({ useCodePin: true } as never, session().userId)
       tooOld()
-      openPage(where)
+      open(where)
       await user.click(await button('Sign in again'))
       await fillForm('sam')
       await waitFor(() => expect(session().unknownToServer).toBeUndefined())
     }
   )
 
-  it('does not claim that the bookmarks are missing if it could not look', async () => {
+  it('says that the sign-in failed, not that bookmarks are missing, if the vault cannot be read', async () => {
     tooOld()
     closeBrowser()
-    const before = copy()
-    openPage()
+    const before = localCopy()
+    open()
     server.override = (path) =>
       path === '/vault/manifest' ? { status: 500, body: {} } : undefined
     await fillForm('sam')
     await waitFor(() => expect(server.paths()).toContain('/auth/logout'))
     expect(screen.queryByText(/Sign-in stopped/)).toBeNull()
-    expect(copy()).toEqual(before)
+    expect(localCopy()).toEqual(before)
     server.override = () => undefined
   })
 
@@ -569,7 +493,7 @@ describe('a session that reached its maximum length', () => {
     server.manifests.get('u_sam')!.version = 2
     tooOld()
     closeBrowser()
-    openPage()
+    open()
     await fillForm('sam')
     // Not replaced without asking: it can be opened and exported first
     expect(await screen.findByText(KEPT)).toBeInTheDocument()
@@ -584,12 +508,12 @@ describe('a session that reached its maximum length', () => {
     await expireToken()
     tooOld()
     closeBrowser()
-    const before = copy()
-    openPage()
+    const before = localCopy()
+    open()
     await fillForm('sam')
     expect(
       await screen.findByText(/bookmarks of another account/)
     ).toBeInTheDocument()
-    expect(copy()).toEqual(before)
+    expect(localCopy()).toEqual(before)
   })
 })

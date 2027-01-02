@@ -242,7 +242,7 @@ describe('a vault that was overwritten with a stolen session', () => {
     expect(await content()).toEqual(['a', 'b'])
   })
 
-  it('is repaired while they go on', async () => {
+  it('can be repaired while it is still being overwritten', async () => {
     await server.set(withItems('a'))
     server.overwrite()
     for (let i = 0; i < 3; i++) {

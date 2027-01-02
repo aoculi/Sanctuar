@@ -1,40 +1,20 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import BookmarksView from '@/components/parts/BookmarksView'
-import type { Settings } from '@/lib/storage'
-
+import { renderLibrary } from '../../helpers/library'
 import { bookmark, collection, manifest, tag } from '../../helpers/manifest'
-import {
-  getManifest,
-  save,
-  startFrom,
-  TestProviders
-} from '../../helpers/manifest-provider'
+import { getManifest, save, startFrom } from '../../helpers/manifest-provider'
 
-vi.mock('@/components/hooks/providers/useManifestProvider', async () =>
-  (await import('../../helpers/manifest-provider')).manifestProviderMock
+vi.mock(
+  '@/components/hooks/providers/useManifestProvider',
+  async () =>
+    (await import('../../helpers/manifest-provider')).manifestProviderMock
 )
 
-function View({ settings }: { settings?: Partial<Settings> }) {
-  const [searchQuery, setSearchQuery] = useState('')
-  const [selectedTags, setSelectedTags] = useState<string[]>([])
-  return (
-    <TestProviders settings={settings}>
-      <BookmarksView
-        searchQuery={searchQuery}
-        selectedTags={selectedTags}
-        onSearchChange={setSearchQuery}
-        onSelectedTagsChange={setSelectedTags}
-      />
-    </TestProviders>
-  )
-}
-
 const search = () => screen.getByPlaceholderText(/Search bookmarks|Add more/)
-const selectAll = () => screen.getByRole('checkbox', { name: 'Select all bookmarks' })
+const selectAll = () =>
+  screen.getByRole('checkbox', { name: 'Select all bookmarks' })
 const row = (title: string) =>
   screen.getByText(title, { selector: 'a span' }).closest('[class*=wrapper]')!
 const checkboxOf = (title: string) =>
@@ -64,7 +44,7 @@ describe('BookmarksView: selection', () => {
 
   it('"select all" then Delete only removes the rows the search shows', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
 
     await user.type(search(), 'apple')
     await user.click(selectAll())
@@ -80,7 +60,7 @@ describe('BookmarksView: selection', () => {
 
   it('"select all" follows the tag and hidden filters', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<View />)
+    const { unmount } = await renderLibrary()
     await user.click(selectAll())
     expect(screen.getByText('3 selected')).toBeInTheDocument()
 
@@ -88,14 +68,14 @@ describe('BookmarksView: selection', () => {
     expect(screen.getByText('2 selected')).toBeInTheDocument()
     unmount()
 
-    render(<View settings={{ showHiddenBookmarks: true }} />)
+    await renderLibrary({ settings: { showHiddenBookmarks: true } })
     await user.click(selectAll())
     expect(screen.getByText('4 selected')).toBeInTheDocument()
   })
 
   it('"select all" leaves out pinned bookmarks while their section is closed', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.click(checkboxOf('apple juice'))
     await user.click(screen.getByRole('button', { name: /^Pinned/ }))
     expect(screen.queryByText('1 selected')).not.toBeInTheDocument()
@@ -113,7 +93,7 @@ describe('BookmarksView: selection', () => {
 
   it('drops selected bookmarks when a filter hides them', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.click(checkboxOf('banana'))
     await user.click(checkboxOf('apple pie'))
 
@@ -129,7 +109,7 @@ describe('BookmarksView: selection', () => {
 
   it('keeps tagging the same bookmarks when that hides them', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.click(screen.getAllByText('work')[0])
     await user.click(selectAll())
     await user.click(screen.getByText('Add Tags'))
@@ -143,7 +123,7 @@ describe('BookmarksView: selection', () => {
 
   it('clears the selection with "select all" only when every visible row is selected', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.type(search(), 'apple')
     await user.click(checkboxOf('apple pie'))
     await user.click(selectAll())
@@ -173,7 +153,7 @@ describe('BookmarksView: reordering a filtered list', () => {
       manifest({ items: order.map((id, i) => bookmark(id, fields(i))) })
     )
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     expect(shownTitles()).toEqual(order)
 
     // Matches the start of the URL (https://a1.example)

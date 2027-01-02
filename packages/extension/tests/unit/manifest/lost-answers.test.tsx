@@ -1,31 +1,15 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  cleanup,
-  render,
-  renderHook,
-  screen,
-  waitFor
-} from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AuthSessionProvider } from '@/components/hooks/providers/useAuthSessionProvider'
-import {
-  ManifestProvider,
-  useManifest
-} from '@/components/hooks/providers/useManifestProvider'
-import { NavigationProvider } from '@/components/hooks/providers/useNavigationProvider'
-import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
-import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import App from '@/components/Screens/App'
 import Root from '@/components/Screens/Root'
 import { reportConnection } from '@/lib/connection'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { decryptManifest, encryptManifest } from '@/lib/manifest'
 
-import { getChromeStorageSnapshot } from '../../helpers/chrome-storage'
+import { authenticate, openPage } from '../../helpers/app'
+import { stored } from '../../helpers/device'
 import { FakeAuthServer } from '../../helpers/fake-auth-server'
 import { bookmark, manifest } from '../../helpers/manifest'
 
@@ -35,30 +19,12 @@ const PENDING = STORAGE_KEYS.PENDING_SAVE
 const user = userEvent.setup({ pointerEventsCheck: 0 })
 let server: FakeAuthServer
 
-const wrapper = ({ children }: { children: ReactNode }) => (
-  <QueryClientProvider client={new QueryClient()}>
-    <AuthSessionProvider>
-      <ManifestProvider>
-        <ToastProvider>
-          <NavigationProvider>{children}</NavigationProvider>
-        </ToastProvider>
-      </ManifestProvider>
-    </AuthSessionProvider>
-  </QueryClientProvider>
-)
-
-const openLibrary = () =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <App />
-    </QueryClientProvider>
-  )
+const openLibrary = () => openPage(<App />)
 
 const titles = async () =>
   (await decryptManifest(server.manifests.get('u_sam')!)).items
     .map(({ title }) => title)
     .sort()
-const stored = (key: string) => getChromeStorageSnapshot()[key]
 
 /** The next save arrives, or not; either way nothing answers until `reconnect` */
 function disconnect({ afterSave }: { afterSave: boolean }) {
@@ -109,21 +75,7 @@ beforeEach(async () => {
   // The menu shows the version
   Object.assign(chrome.runtime, { getManifest: () => ({ version: '1' }) })
   server = new FakeAuthServer().install()
-  const { result, unmount } = renderHook(
-    () => ({ auth: useQueryAuth(), vault: useManifest() }),
-    { wrapper }
-  )
-  await act(() =>
-    result.current.auth.register.mutateAsync({
-      login: 'sam',
-      password: 'copper violin marsh'
-    })
-  )
-  await waitFor(() => expect(result.current.vault.manifest).not.toBeNull())
-  await act(() =>
-    result.current.vault.save(manifest({ items: [bookmark('a')] }))
-  )
-  unmount()
+  await authenticate('register', {}, [manifest({ items: [bookmark('a')] })])
 })
 afterEach(cleanup)
 
@@ -191,14 +143,14 @@ describe('a bookmark whose save gets no answer', () => {
 })
 
 describe('a page closed before its save was confirmed', () => {
-  it('is made up for when the next one opens', async () => {
+  it('is found when the next page opens', async () => {
     await closeTooEarly()
     openLibrary()
     await waitFor(() => expect(rows()).toHaveLength(2))
     await waitFor(() => expect(stored(PENDING)).toBeUndefined())
   })
 
-  it('also if the server can only be reached later', async () => {
+  it('is found later if the server cannot be reached at first', async () => {
     await closeTooEarly()
     server.override = () => 'offline'
     openLibrary()
@@ -222,11 +174,7 @@ describe('a page closed before its save was confirmed', () => {
 
 /** In the popup, a new bookmark that is not for the page in the tab */
 async function typeInPopup(title: string) {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Root />
-    </QueryClientProvider>
-  )
+  openPage(<Root />)
   await user.click(await screen.findByRole('button', { name: 'Menu' }))
   await user.click(
     await screen.findByRole('menuitem', { name: 'New blank bookmark' })

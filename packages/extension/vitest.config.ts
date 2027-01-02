@@ -19,7 +19,7 @@ export default defineConfig({
           ...shared,
           name: 'unit',
           setupFiles: ['./tests/setup.ts'],
-          include: ['tests/{unit,integration}/**/*.test.{ts,tsx}']
+          include: ['tests/unit/**/*.test.{ts,tsx}']
         }
       },
       {

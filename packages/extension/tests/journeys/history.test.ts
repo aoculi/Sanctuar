@@ -8,15 +8,12 @@ import {
   createAccount,
   DAY,
   deleteBookmark,
-  expectList,
   expectListed,
   expectMessage,
-  expectOpen,
   HOUR,
   onAnotherDevice,
   openPage,
   openSettings,
-  press,
   titles,
   wait
 } from './support/steps'

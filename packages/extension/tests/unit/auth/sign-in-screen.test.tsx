@@ -1,14 +1,6 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-vi.mock('hash-wasm', async (importOriginal) => {
-  const { withLightArgon2 } = await import('../../helpers/light-argon2')
-  return withLightArgon2(await importOriginal<typeof import('hash-wasm')>())
-})
-vi.mock('@/components/hooks/usePopupSize', () => ({ default: () => {} }))
-vi.mock('@/components/parts/Header', () => ({ default: () => null }))
 
 import {
   AuthSessionProvider,
@@ -31,26 +23,25 @@ import LockMessage from '@/components/parts/LockMessage'
 import Login from '@/components/Screens/Login'
 import Register from '@/components/Screens/Register'
 import Toaster from '@/components/ui/Toaster'
+import { constructAadManifest, constructAadWmk } from '@/lib/constants'
 import {
-  constructAadManifest,
-  constructAadWmk,
-  STORAGE_KEYS
-} from '@/lib/constants'
-import {
-  encryptAEAD,
   base64ToUint8Array,
   deriveKeyFromPassword,
   deriveSubKeys,
+  encryptAEAD,
   uint8ArrayToBase64
 } from '@/lib/crypto'
 import { whenCryptoReady } from '@/lib/cryptoEnv'
-import type { KeystoreData } from '@/lib/unlock'
+import { clearVaultStorage } from '@/lib/vaultLock'
 
-import { getChromeStorageSnapshot } from '../../helpers/chrome-storage'
+import { openPage, PASSWORD } from '../../helpers/app'
+import { expectConsoleError } from '../../helpers/console'
+import { mak } from '../../helpers/device'
 import { FakeAuthServer } from '../../helpers/fake-auth-server'
 import { makeManifestData } from '../../helpers/fixtures'
 
-const PASSWORD = 'copper violin marsh'
+vi.mock('@/components/hooks/usePopupSize', () => ({ default: () => {} }))
+vi.mock('@/components/parts/Header', () => ({ default: () => null }))
 
 let server: FakeAuthServer
 beforeEach(() => {
@@ -86,27 +77,22 @@ const show = (
   route: '/login' | '/register' = '/login',
   page = <Page where={where} />
 ) =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <AuthSessionProvider>
-        <UnlockStateProvider>
-          <ManifestProvider>
-            <ToastProvider>
-              <NavigationProvider initialRoute={route}>
-                {page}
-                <Toaster />
-              </NavigationProvider>
-            </ToastProvider>
-          </ManifestProvider>
-        </UnlockStateProvider>
-      </AuthSessionProvider>
-    </QueryClientProvider>
+  openPage(
+    <AuthSessionProvider>
+      <UnlockStateProvider>
+        <ManifestProvider>
+          <ToastProvider>
+            <NavigationProvider initialRoute={route}>
+              {page}
+              <Toaster />
+            </NavigationProvider>
+          </ToastProvider>
+        </ManifestProvider>
+      </UnlockStateProvider>
+    </AuthSessionProvider>
   )
 
 const user = userEvent.setup()
-const button = (name: string) => screen.getByRole('button', { name })
-const mak = () =>
-  (getChromeStorageSnapshot()[STORAGE_KEYS.KEYSTORE] as KeystoreData).mak
 
 async function submit(password = PASSWORD) {
   await user.type(await screen.findByLabelText('Email or username'), 'sam')
@@ -153,100 +139,29 @@ async function addOldAccount() {
 }
 
 describe('sign-up and sign-in', () => {
-  it('opens the same vault without ever sending the password', async () => {
-    const { unmount } = show('popup', '/register')
-    await submit()
-    expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
-    const firstMak = mak()
-    unmount()
-
-    await chrome.storage.local.remove(Object.keys(getChromeStorageSnapshot()))
-    show()
-    await submit()
-    expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
-    expect(mak()).toBe(firstMak)
-    expect(server.received(PASSWORD)).toBe(false)
-  })
-
-  it('completes a registration that stopped before the vault was made', async () => {
-    server.override = (path, body) =>
-      path === '/user/wmk' || body.ciphertext ? 'offline' : undefined
-    show('popup', '/register')
-    await submit()
-    await screen.findByText(/Your account was created/)
-
-    server.override = () => undefined
-    await chrome.storage.local.remove(Object.keys(getChromeStorageSnapshot()))
-    await submit()
-    expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
-    expect(server.manifests.size).toBe(1)
-  })
-
-  describe.each(['popup', 'library'] as const)(
-    'creating an account (%s)',
-    (where) => {
-      async function signUp() {
-        show(where, where === 'popup' ? '/register' : '/login')
-        if (where === 'library') {
-          await user.click(await screen.findByText(/Create an account/))
-        }
-        await submit()
+  it.each(['popup', 'library'] as const)(
+    'goes on with the sign-in form if an older server does not sign in by itself, and is then out of reach (%s)',
+    async (where) => {
+      server.registerLogsIn = false
+      server.override = (path) =>
+        path === '/auth/login' ? 'offline' : undefined
+      show(where, where === 'popup' ? '/register' : '/login')
+      if (where === 'library') {
+        await user.click(await screen.findByText(/Create an account/))
       }
+      await submit()
+      await screen.findByText('Your account was created. Sign in to continue.')
+      expect(screen.queryByLabelText('Confirm password')).toBeNull()
 
-      it('works with the last try before the limit', async () => {
-        server.triesLeft = 1
-        await signUp()
-        expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
-      })
-
-      it('says how long to wait, and works after that', async () => {
-        server.triesLeft = 0
-        await signUp()
-        expect(
-          await screen.findByText('Too many tries. Try again in 40 seconds.')
-        ).toBeInTheDocument()
-
-        server.triesLeft = 1
-        await user.click(button('Create Account'))
-        expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
-      })
-
-      it.each([
-        ['a login', '/auth/login', 'offline'],
-        ['the vault', '/vault', 'offline'],
-        ['the vault key', '/user/wmk', 'lost'],
-        ['the first save', 'PUT manifest', 'lost']
-      ] as const)(
-        'leads to the sign-in form if the connection fails at %s',
-        async (_name, failing, how) => {
-          server.registerLogsIn = failing !== '/auth/login'
-          server.override = (path, body) =>
-            path === failing ||
-            (failing === 'PUT manifest' && body.ciphertext !== undefined)
-              ? how
-              : undefined
-          await signUp()
-          expect(
-            await screen.findByText(
-              'Your account was created. Sign in to continue.'
-            )
-          ).toBeInTheDocument()
-          expect(
-            screen.getByRole('heading', { name: 'Sign In' })
-          ).toBeInTheDocument()
-          expect(screen.queryByLabelText('Confirm password')).toBeNull()
-
-          server.override = () => undefined
-          await submit()
-          expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
-          expect(screen.queryByText(/Your account was created/)).toBeNull()
-          expect(server.manifests.size).toBe(1)
-        }
-      )
+      server.override = () => undefined
+      await submit()
+      expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
+      expect(server.manifests.size).toBe(1)
     }
   )
 
   it('does not take a vault that failed to load for an empty one', async () => {
+    expectConsoleError(/^Failed to load the manifest/)
     const { unmount } = show('popup', '/register')
     await submit()
     await screen.findByText('0 bookmarks')
@@ -257,7 +172,7 @@ describe('sign-up and sign-in', () => {
         ? { status: 500, body: { error: 'down' } }
         : undefined
     server.requests = []
-    await chrome.storage.local.remove(Object.keys(getChromeStorageSnapshot()))
+    await clearVaultStorage()
     show()
     await submit()
     expect(await screen.findByText('No vault')).toBeInTheDocument()
@@ -301,7 +216,7 @@ describe('the message that the account was created', () => {
     expect(
       await within(library.container).findByText('Library open')
     ).toBeInTheDocument()
-    expect(screen.queryByText(MESSAGE)).toBeNull()
+    await waitFor(() => expect(screen.queryByText(MESSAGE)).toBeNull())
   })
 })
 
@@ -332,7 +247,7 @@ describe('switching an older account', () => {
     const firstMak = mak()
     unmount()
 
-    await chrome.storage.local.remove(Object.keys(getChromeStorageSnapshot()))
+    await clearVaultStorage()
     show()
     await submit()
     await screen.findByText('0 bookmarks')

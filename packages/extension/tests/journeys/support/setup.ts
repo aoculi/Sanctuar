@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest'
 
 import { installClock, removeClock } from '../../../../api/tests/journeys/clock'
 import { closeAllBrowsers } from './browser'
-import { takeUnexpectedErrors, watchConsole } from './console'
+import { takeUnexpectedErrors, watchConsole } from '../../helpers/console'
 import { server, startServer, stopServer } from './server'
 
 vi.mock('hash-wasm', async (importOriginal) => {

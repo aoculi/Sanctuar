@@ -1,12 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('hash-wasm', async (importOriginal) => {
-  const { withLightArgon2 } = await import('../../helpers/light-argon2')
-  return withLightArgon2(await importOriginal<typeof import('hash-wasm')>())
-})
-
-import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { fetchLogin } from '@/api/auth-api'
+import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { apiClient } from '@/lib/api'
 import {
   getLockStateKey,
@@ -251,7 +246,7 @@ describe('a request with an expired access token', () => {
     )
   })
 
-  it('also does so if an older server does not say that it expired', async () => {
+  it('renews the token too if an older server does not say that it expired', async () => {
     server.override = (path) =>
       path === '/vault' && !server.paths().includes('/auth/refresh')
         ? { status: 401, body: { error: 'Unauthorized' } }
@@ -350,7 +345,6 @@ describe('the check in the background', () => {
     })
 
   it('signs out an idle device that was signed out elsewhere', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
     server.endSessions(() => true)
     await checkSession()
     expect(keys()).not.toContain(STORAGE_KEYS.KEYSTORE)
@@ -417,7 +411,6 @@ describe('the check in the background', () => {
   })
 
   it('changes nothing when offline', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
     const before = getChromeStorageSnapshot()
     server.override = () => 'offline'
     await checkSession()

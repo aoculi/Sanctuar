@@ -1,73 +1,22 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  render,
-  renderHook,
-  screen,
-  waitFor
-} from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('hash-wasm', async (importOriginal) => {
-  const { withLightArgon2 } = await import('../../helpers/light-argon2')
-  return withLightArgon2(await importOriginal<typeof import('hash-wasm')>())
-})
-
-import {
-  AuthSessionProvider,
-  type AuthSession
-} from '@/components/hooks/providers/useAuthSessionProvider'
-import { ManifestProvider } from '@/components/hooks/providers/useManifestProvider'
-import { NavigationProvider } from '@/components/hooks/providers/useNavigationProvider'
-import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
-import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import { ChangePasswordModal } from '@/components/parts/ChangePasswordModal'
 import Toaster from '@/components/ui/Toaster'
 import { CHANGE_PASSWORD_ERRORS } from '@/lib/changePassword'
 import { STORAGE_KEYS } from '@/lib/constants'
-import { setupPin } from '@/lib/pin'
 import { endSession } from '@/lib/sessionEnd'
-import { unlockWithPin, type KeystoreData } from '@/lib/unlock'
+import { unlockWithPin } from '@/lib/unlock'
 import { clearVaultStorage, lockVault } from '@/lib/vaultLock'
 
-import {
-  closeBrowser,
-  getChromeStorageSnapshot,
-  seedChromeStorage
-} from '../../helpers/chrome-storage'
+import { AppProviders, authenticate, PASSWORD, PIN } from '../../helpers/app'
+import { closeBrowser, seedChromeStorage } from '../../helpers/chrome-storage'
+import { addPin, mak, session, stored } from '../../helpers/device'
 import { FakeAuthServer } from '../../helpers/fake-auth-server'
 
-const OLD = 'copper violin marsh'
+const OLD = PASSWORD
 const NEW = 'seven quiet harbours'
-
-const wrapper = ({ children }: { children: ReactNode }) => (
-  <QueryClientProvider client={new QueryClient()}>
-    <AuthSessionProvider>
-      <ManifestProvider>
-        <ToastProvider>
-          <NavigationProvider initialRoute='/login'>
-            {children}
-          </NavigationProvider>
-        </ToastProvider>
-      </ManifestProvider>
-    </AuthSessionProvider>
-  </QueryClientProvider>
-)
-
-const stored = <T,>(key: string) => getChromeStorageSnapshot()[key] as T
-const session = () => stored<AuthSession>(STORAGE_KEYS.SESSION)
-const mak = () => stored<KeystoreData>(STORAGE_KEYS.KEYSTORE).mak
-
-async function authenticate(how: 'register' | 'login', password: string) {
-  const { result, unmount } = renderHook(() => useQueryAuth(), { wrapper })
-  try {
-    await act(() => result.current[how].mutateAsync({ login: 'sam', password }))
-  } finally {
-    unmount()
-  }
-}
 
 const onClose = vi.fn()
 const user = userEvent.setup()
@@ -78,7 +27,7 @@ async function change(current: string, next = NEW, confirmation = next) {
       <ChangePasswordModal open onClose={onClose} />
       <Toaster />
     </>,
-    { wrapper }
+    { wrapper: AppProviders }
   )
   await user.type(screen.getByLabelText('Current password'), current)
   await user.type(screen.getByLabelText('New password'), next)
@@ -96,7 +45,7 @@ beforeEach(async () => {
   server = new FakeAuthServer().install()
   // With a server that can, the vault key changes too: see rekey.test.tsx
   server.canRekey = false
-  await authenticate('register', OLD)
+  await authenticate('register')
 })
 
 describe('changing the password', () => {
@@ -105,10 +54,8 @@ describe('changing the password', () => {
     const sameMak = mak()
     const { kdfSalt, wrappedMk } = { ...server.accounts.get('sam')! }
 
-    await change(OLD)
-    expect(
-      await screen.findByText(/Password changed.*The key of your vault stays/)
-    ).toBeInTheDocument()
+    const closePage = await change(OLD)
+    await screen.findByText(/Password changed.*The key of your vault stays/)
     expect(onClose).toHaveBeenCalledOnce()
 
     const account = server.accounts.get('sam')!
@@ -121,11 +68,12 @@ describe('changing the password', () => {
     expect(session().kdf!.salt).toBe(account.kdfSalt)
     expect(mak()).toBe(sameMak)
 
+    closePage()
     await clearVaultStorage()
-    await expect(authenticate('login', OLD)).rejects.toMatchObject({
+    await expect(authenticate('login')).rejects.toMatchObject({
       status: 401
     })
-    await authenticate('login', NEW)
+    await authenticate('login', { password: NEW })
     expect(mak()).toBe(sameMak)
   })
 
@@ -133,10 +81,11 @@ describe('changing the password', () => {
     const unmount = await change(OLD)
     await screen.findByText(/Password changed/)
     unmount()
-    await change(NEW, 'a third password')
+    const closePage = await change(NEW, 'a third password')
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2))
+    closePage()
     await clearVaultStorage()
-    await authenticate('login', 'a third password')
+    await authenticate('login', { password: 'a third password' })
   })
 
   it('sends nothing for a wrong current password', async () => {
@@ -197,7 +146,7 @@ describe('when the server does not change it', () => {
     await screen.findByText(CHANGE_PASSWORD_ERRORS.signInAgain)
     expect(session()).toBeUndefined()
 
-    await authenticate('login', NEW)
+    await authenticate('login', { password: NEW })
     expect(mak()).toBe(sameMak)
   })
 
@@ -228,25 +177,25 @@ describe('when the server does not change it', () => {
 })
 
 it('keeps the PIN working', async () => {
-  const keystore = stored<KeystoreData>(STORAGE_KEYS.KEYSTORE)
-  const userId = session().userId!
-  await setupPin('493817', keystore, userId, userId)
-  await change(OLD)
+  const sameMak = mak()
+  await addPin(PIN)
+  const closePage = await change(OLD)
   await screen.findByText(/Password changed/)
 
+  closePage()
   await lockVault()
   expect(stored(STORAGE_KEYS.KEYSTORE)).toBeUndefined()
-  await unlockWithPin('493817')
-  expect(mak()).toBe(keystore.mak)
+  await unlockWithPin(PIN)
+  expect(mak()).toBe(sameMak)
 
   // Too many wrong PINs: the password brings the same PIN back
   await lockVault()
   for (const pin of ['1', '2', '3']) await unlockWithPin(pin).catch(() => {})
-  await expect(unlockWithPin('493817')).rejects.toThrow('Too many')
-  await authenticate('login', NEW)
+  await expect(unlockWithPin(PIN)).rejects.toThrow('Too many')
+  await authenticate('login', { password: NEW })
   closeBrowser()
-  await unlockWithPin('493817')
-  expect(mak()).toBe(keystore.mak)
+  await unlockWithPin(PIN)
+  expect(mak()).toBe(sameMak)
 })
 
 it('ends the session it replaces when signing in after a restart', async () => {
@@ -254,7 +203,7 @@ it('ends the session it replaces when signing in after a restart', async () => {
     [STORAGE_KEYS.SESSION]: { ...session(), token: 'before-restart' }
   })
   closeBrowser()
-  await authenticate('login', OLD)
+  await authenticate('login')
   expect(server.paths()).toContain('/auth/logout')
   expect(session().token).not.toBe('before-restart')
 })
