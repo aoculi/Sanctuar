@@ -1,6 +1,12 @@
+import type { PendingSave } from '@/lib/pendingSave'
+
 /** No answer to a save, and no way to find out whether the server has it */
 export class UnconfirmedSaveError extends Error {
-  constructor() {
+  /**
+   * @param sent - What may have arrived. Without it nothing was sent this time, as
+   *   an earlier save is still in doubt
+   */
+  constructor(readonly sent?: Pick<PendingSave, 'version' | 'nonce'>) {
     super(
       'The server did not answer, so this may or may not be saved. You can try again: it will not be saved twice.'
     )
@@ -10,12 +16,12 @@ export class UnconfirmedSaveError extends Error {
 
 /** A change was not sent, as an earlier save turned out to have arrived */
 export class EarlierSaveError extends Error {
-  /** @param isLast - What the server has now is that save */
-  constructor(readonly isLast: boolean) {
+  /** @param nonce - Of that save, if it is what the server has now */
+  constructor(readonly nonce: string | null) {
     super(
-      isLast
-        ? 'Your last change was saved after all.'
-        : 'Your vault changed while the server did not answer. Check whether your last change is there, then try again if it is not.'
+      nonce
+        ? 'An earlier change was saved after all, so this one was not sent. Check your bookmarks, then try again if needed.'
+        : 'Your vault changed while the server did not answer, so this was not sent. Check your bookmarks, then try again if needed.'
     )
     this.name = 'EarlierSaveError'
   }

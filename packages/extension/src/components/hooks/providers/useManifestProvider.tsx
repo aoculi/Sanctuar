@@ -23,6 +23,7 @@ import {
   decryptManifest,
   encryptManifest,
   isUnreadable,
+  hasStatus,
   KeysNotAvailableError,
   UnreadableVaultError,
   type EncryptedManifest,
@@ -125,20 +126,31 @@ export async function saveManifestData(
   await forgetSave(({ version }) => version <= data.serverVersion)
 }
 
-/** How long a page may wait for the server before it shows the copy it has */
-const LOAD_TIMEOUT_MS = 5_000
+/** How long a page waits for the server before it shows the copy it has */
+const MAX_LOAD_WAIT_MS = 5_000
 
 /**
  * A page was closed before its last save was confirmed: look at what the server
  * has, as the copy here may be older.
- * @returns null if there is no such save, or if the server cannot be reached
+ * @param onLate - Gets the answer that is still to come, if that takes too long
+ * @returns null if there is no such save, or no answer yet
  */
-async function loadAfterPendingSave(): Promise<OpenedVault | null> {
+async function loadAfterPendingSave(
+  onLate: (answer: Promise<EncryptedManifest | null>) => void
+): Promise<OpenedVault | null> {
   if (!(await getPendingSave())) return null
   if (!(await getStorageItem(STORAGE_KEYS.KEYSTORE))) return null
-  const server = await fetchVaultManifest(undefined, {
-    timeoutMs: LOAD_TIMEOUT_MS
-  }).catch(() => null)
+  const answer = fetchVaultManifest().catch(() => null)
+  const server = await Promise.race([
+    answer,
+    new Promise<'late'>((resolve) =>
+      setTimeout(() => resolve('late'), MAX_LOAD_WAIT_MS)
+    )
+  ])
+  if (server === 'late') {
+    onLate(answer)
+    return null
+  }
   if (!server) return null
   // The copy is up to date, or newer: another page can be saving right now
   if (server.etag === (await loadEncryptedManifestData())?.etag) {
@@ -224,18 +236,32 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
   /** How many saves are on their way */
   const [savesInFlight, setSavesInFlight] = useState(0)
   /** The last save, if the server did not answer. See checkLastSave */
-  const pendingSaveRef = useRef<(PendingSave & { isOwn: boolean }) | null>(null)
+  const pendingSaveRef = useRef<
+    (Pick<PendingSave, 'version' | 'nonce'> & { isOwn: boolean }) | null
+  >(null)
+  /** What the first load asked the server for, and did not wait for */
+  const lateAnswerRef = useRef<Promise<EncryptedManifest | null> | null>(null)
   /** Goes up with every change, so that a slower, older load is ignored */
   const revisionRef = useRef(0)
 
-  const notePendingSave = useCallback(
-    async (serverVersion: number, isOwn = false) => {
-      const save = await getPendingSave().catch(() => null)
-      pendingSaveRef.current =
-        save && save.version > serverVersion ? { ...save, isOwn } : null
-    },
-    []
-  )
+  /** After loading a version: one that was sent, here or in another page */
+  const notePendingSave = useCallback(async (serverVersion: number) => {
+    const revision = revisionRef.current
+    const stored = await getPendingSave().catch(() => null)
+    // Something newer was saved or loaded meanwhile
+    if (revision !== revisionRef.current) return
+    const own = pendingSaveRef.current?.isOwn ? pendingSaveRef.current : null
+    pendingSaveRef.current =
+      [own, stored && { ...stored, isOwn: false }].find(
+        (save) => save && save.version > serverVersion
+      ) ?? null
+  }, [])
+
+  const noteUnconfirmed = (error: unknown) => {
+    if (error instanceof UnconfirmedSaveError && error.sent) {
+      pendingSaveRef.current = { ...error.sent, isOwn: true }
+    }
+  }
 
   /** Drop every decrypted copy this page holds in memory */
   const forgetManifest = useCallback(() => {
@@ -252,12 +278,16 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
     async ({ isFirstLoad = false } = {}) => {
       const revision = ++revisionRef.current
       try {
-        const checked = isFirstLoad ? await loadAfterPendingSave() : null
+        const checked = isFirstLoad
+          ? await loadAfterPendingSave(
+              (answer) => (lateAnswerRef.current = answer)
+            )
+          : null
         const data = checked?.data ?? (await loadManifestData())
+        if (data) await notePendingSave(data.serverVersion)
         if (revision !== revisionRef.current) return
         setIsServerUnreadable(checked?.isServerUnreadable ?? false)
         if (data) {
-          void notePendingSave(data.serverVersion)
           setManifest(data.manifest)
           setEtag(data.etag)
           setServerVersion(data.serverVersion)
@@ -365,6 +395,7 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
       isSavingRef.current = false
     }
 
+    pendingSaveRef.current = null
     revisionRef.current++
     setManifest({ ...result.manifest })
     setEtag(result.etag)
@@ -375,7 +406,17 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
   const findOutLastSave = async (
     pending: NonNullable<typeof pendingSaveRef.current>
   ) => {
-    const server = await fetchVaultManifest().catch(() => null)
+    const late = await lateAnswerRef.current
+    lateAnswerRef.current = null
+    const server =
+      late ??
+      (await fetchVaultManifest().catch((error: unknown) => {
+        // There is no vault: the next save must not wait for one
+        if (hasStatus(error, 404) && pendingSaveRef.current === pending) {
+          pendingSaveRef.current = null
+        }
+        return null
+      }))
     // Locked, or loaded again, meanwhile
     if (!server || pendingSaveRef.current !== pending) return null
     if (server.etag === etag) {
@@ -390,7 +431,7 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
     const { data, isServerUnreadable } = await openAndStore(server).finally(
       () => (isSavingRef.current = false)
     )
-    pendingSaveRef.current = null
+    if (pendingSaveRef.current === pending) pendingSaveRef.current = null
     if (data && revision === revisionRef.current) {
       setManifest(data.manifest)
       setEtag(data.etag)
@@ -415,6 +456,14 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
     return checkRef.current
   }, [latestFindOut])
 
+  // The page shows the copy it has if the server is slow: go on finding out
+  useEffect(() => {
+    if (isLoading) return
+    checkLastSave().catch((error) =>
+      console.warn('Could not check the last save:', error)
+    )
+  }, [isLoading, checkLastSave])
+
   /**
    * Save an updated manifest to server and storage
    */
@@ -427,10 +476,13 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
       setSavesInFlight((count) => count + 1)
       try {
         // What is saved now may be the same change, made again
-        if (pendingSaveRef.current) {
+        const pending = pendingSaveRef.current
+        if (pending) {
           const outcome = await checkLastSave()
           if (outcome === 'saved' || outcome === 'changed') {
-            throw new EarlierSaveError(outcome === 'saved')
+            throw new EarlierSaveError(
+              outcome === 'saved' ? pending.nonce : null
+            )
           }
           if (pendingSaveRef.current) throw new UnconfirmedSaveError()
         }
@@ -450,22 +502,13 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
         await keep(result)
         return result
       } catch (error) {
-        if (error instanceof UnconfirmedSaveError)
-          await notePendingSave(serverVersion, true)
+        noteUnconfirmed(error)
         throw error
       } finally {
         setSavesInFlight((count) => count - 1)
       }
     },
-    [
-      manifest,
-      etag,
-      serverVersion,
-      saveManifestMutation,
-      keep,
-      checkLastSave,
-      notePendingSave
-    ]
+    [manifest, etag, serverVersion, saveManifestMutation, keep, checkLastSave]
   )
 
   // Not a mutation of React Query, which would hold on to the decrypted vault
@@ -478,13 +521,11 @@ export function ManifestProvider({ children }: ManifestProviderProps) {
         return result.manifest
       } catch (error) {
         if (error instanceof VaultChangedError) await loadManifest()
-        if (error instanceof UnconfirmedSaveError) {
-          await notePendingSave(serverVersion, true)
-        }
+        noteUnconfirmed(error)
         throw error
       }
     },
-    [manifest, etag, serverVersion, keep, loadManifest, notePendingSave]
+    [manifest, etag, serverVersion, keep, loadManifest]
   )
 
   const reload = useCallback(async () => {

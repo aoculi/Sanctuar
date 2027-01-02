@@ -19,8 +19,8 @@ export function useFormSave(onClose: () => void) {
   const [isSaving, setIsSaving] = useState(false)
   /** Goes up when the form is closed or sent */
   const attemptRef = useRef(0)
-  /** What was sent without getting an answer */
-  const unconfirmedRef = useRef<string | null>(null)
+  /** What was sent without getting an answer, and with which save */
+  const unconfirmedRef = useRef<{ data: string; nonce: string } | null>(null)
 
   useEffect(
     () => () => {
@@ -51,8 +51,9 @@ export function useFormSave(onClose: () => void) {
         // The same again, and it turns out that it had arrived
         const isSaved =
           error instanceof EarlierSaveError &&
-          error.isLast &&
-          unconfirmedRef.current === sent
+          error.nonce !== null &&
+          unconfirmedRef.current?.nonce === error.nonce &&
+          unconfirmedRef.current.data === sent
         if (!isSaved) throw error
       }
       if (messages.done) toast.success(messages.done)
@@ -61,8 +62,9 @@ export function useFormSave(onClose: () => void) {
       // The form stays open with what was typed
       toast.error(describeFailure(messages.failed, error))
       if (attempt !== attemptRef.current) return
-      unconfirmedRef.current =
-        error instanceof UnconfirmedSaveError ? sent : null
+      if (error instanceof UnconfirmedSaveError && error.sent) {
+        unconfirmedRef.current = { data: sent, nonce: error.sent.nonce }
+      }
       setIsSaving(false)
     }
   }

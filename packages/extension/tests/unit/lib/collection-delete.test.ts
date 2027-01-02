@@ -6,6 +6,7 @@ import {
 } from '@/lib/collectionDelete'
 import { flattenCollectionsWithDepth } from '@/lib/collectionUtils'
 import { threeWayMerge } from '@/lib/conflictResolution'
+import { moveToTrash } from '@/lib/trash'
 import type { Bookmark, Collection, ManifestV1 } from '@/lib/types'
 
 import { bookmark, collection, manifest, T0 } from '../../helpers/manifest'
@@ -255,13 +256,30 @@ describe('undoing it', () => {
     }
   )
 
+  it('does not bring back what was deleted since', () => {
+    const deleted = remove(START, 'gone')
+    const since = remove(
+      moveToTrash(deleted.manifest, ['a'], NOW + 1),
+      'inner2'
+    ).manifest
+    const undone = undoCollectionDelete(since, deleted)
+    expect(trashed(undone)).toEqual(['a', 'old'])
+    expect(places(undone)).toEqual({
+      b: 'gone',
+      deep: 'inner1',
+      other: 'first'
+    })
+    expect(tree(undone)).toContain('--inner1')
+    expect(undone.collections!.map((c) => c.id)).not.toContain('inner2')
+  })
+
   it('works if the trash had no room, or the outer one went too', () => {
     const deleted = remove(START, 'gone', ['a', 'b'])
     const since = remove({ ...deleted.manifest, trash: [] }, 'outer').manifest
     const undone = undoCollectionDelete(since, deleted)
     expect(places(undone)).toMatchObject({ a: 'gone', b: 'gone' })
     expect(tree(undone)).toContain('gone')
-    expect(tree(undone)).toContain('inner1')
+    expect(tree(undone)).toContain('-inner1')
     expect(undone.collections!.map((c) => c.id)).not.toContain('outer')
   })
 })

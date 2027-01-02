@@ -1,8 +1,7 @@
-import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
+import { useConfirmDuplicate } from '@/components/hooks/useConfirmDuplicate'
 import { useFormSave } from '@/components/hooks/useFormSave'
 import { useLatest } from '@/components/hooks/useLatest'
-import { normalizeUrl } from '@/lib/utils'
 
 import BookmarkForm, {
   type BookmarkFormData
@@ -21,24 +20,13 @@ export default function BookmarkCreateModal({
   onClose,
   collectionId
 }: BookmarkCreateModalProps) {
-  const { bookmarks, addBookmark } = useBookmarks()
-  const confirm = useConfirm()
+  const { addBookmark } = useBookmarks()
+  const confirmDuplicate = useConfirmDuplicate()
   const latest = useLatest({ addBookmark })
   const { isSaving, save, close } = useFormSave(onClose)
 
   const handleSubmit = async (data: BookmarkFormData) => {
-    const url = normalizeUrl(data.url)
-    const existing = bookmarks.find((b) => normalizeUrl(b.url) === url)
-    if (existing) {
-      const confirmed = await confirm({
-        title: 'You already saved this page',
-        description: `It is in your bookmarks as "${existing.title}"${
-          existing.hidden ? ', which is hidden' : ''
-        }.`,
-        confirmLabel: 'Save it again'
-      })
-      if (!confirmed) return
-    }
+    if (!(await confirmDuplicate(data.url))) return
 
     await save(
       data,

@@ -10,8 +10,12 @@ import { validateBookmarkInput } from '@/lib/validation'
 export function useBookmarks() {
   const { manifest, save } = useManifest()
 
+  /** @param id - The same for every attempt: the bookmark is then added only once */
   const addBookmark = useCallback(
-    async (bookmark: Omit<Bookmark, 'id' | 'created_at' | 'updated_at'>) => {
+    async (
+      bookmark: Omit<Bookmark, 'id' | 'created_at' | 'updated_at'>,
+      id: string = generateId()
+    ) => {
       if (!manifest) return
 
       // Validate input
@@ -29,7 +33,7 @@ export function useBookmarks() {
       const now = Date.now()
       const newBookmark: Bookmark = {
         ...bookmark,
-        id: generateId(),
+        id,
         created_at: now,
         updated_at: now
       }

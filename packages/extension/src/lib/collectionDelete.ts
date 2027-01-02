@@ -101,7 +101,36 @@ function moveChildrenUp(
  */
 export function undoCollectionDelete(
   current: ManifestV1,
-  { before, after }: Pick<CollectionDelete, 'before' | 'after'>
+  deleted: Pick<CollectionDelete, 'before' | 'after'>
 ): ManifestV1 {
-  return threeWayMerge({ base: after, local: before, remote: current }).merged
+  // Putting something back in the collection is an edit to the merge, which would
+  // bring back what was deleted since: leave that out
+  const items = new Set(current.items.map((b) => b.id))
+  const collections = new Map(current.collections?.map((c) => [c.id, c]))
+  const goneSince = new Set([
+    ...deleted.after.items.map((b) => b.id).filter((id) => !items.has(id)),
+    ...deleted.after
+      .collections!.map((c) => c.id)
+      .filter((id) => !collections.has(id))
+  ])
+  const only = (side: ManifestV1): ManifestV1 => ({
+    ...side,
+    items: side.items.filter((b) => !goneSince.has(b.id)),
+    collections: side.collections!.filter((c) => !goneSince.has(c.id))
+  })
+  const after = only(deleted.after)
+  return threeWayMerge({
+    base: {
+      ...after,
+      collections: after.collections!.map((c) => {
+        // Moved by the user, or only because the one around it was deleted too?
+        const now = collections.get(c.id)!
+        return now.updated_at === c.updated_at
+          ? { ...c, parentId: now.parentId }
+          : c
+      })
+    },
+    local: only(deleted.before),
+    remote: current
+  }).merged
 }

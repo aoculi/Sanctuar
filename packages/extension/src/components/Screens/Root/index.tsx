@@ -2,6 +2,7 @@ import {
   AuthSessionProvider,
   useAuthSession
 } from '@/components/hooks/providers/useAuthSessionProvider'
+import { ConfirmProvider } from '@/components/hooks/providers/useConfirmProvider'
 import {
   ManifestProvider,
   useManifest
@@ -55,9 +56,13 @@ function RootContent() {
       case '/pin-unlock':
         return <PinUnlock />
       case '/bookmark':
-        return <Bookmark />
       default:
-        return <Bookmark />
+        // The dialogs are inside, so locking the vault also closes them
+        return (
+          <ConfirmProvider>
+            <Bookmark />
+          </ConfirmProvider>
+        )
     }
   }
 

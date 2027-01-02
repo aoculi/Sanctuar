@@ -85,6 +85,25 @@ async function typeBookmark(title: string) {
 }
 const pressSave = () => user.click(screen.getByRole('button', { name: 'Save' }))
 
+/** The server has `new`, but the copy on this device does not */
+async function closeTooEarly() {
+  const body = await encryptManifest(
+    manifest({
+      items: [bookmark('a', { title: 'a' }), bookmark('new', { title: 'new' })]
+    }),
+    0
+  )
+  server.overwrite('u_sam', body)
+  const { version, nonce } = server.manifests.get('u_sam')!
+  await chrome.storage.local.set({
+    [PENDING]: { version, nonce, sentAt: Date.now() }
+  })
+}
+const rows = () =>
+  [...document.querySelectorAll('[data-bookmark-row] a')].map(
+    (row) => row.textContent
+  )
+
 beforeEach(async () => {
   reportConnection(true)
   // The menu shows the version
@@ -102,9 +121,7 @@ beforeEach(async () => {
   )
   await waitFor(() => expect(result.current.vault.manifest).not.toBeNull())
   await act(() =>
-    result.current.vault.save(
-      manifest({ items: [bookmark('a')] })
-    )
+    result.current.vault.save(manifest({ items: [bookmark('a')] }))
   )
   unmount()
 })
@@ -173,56 +190,7 @@ describe('a bookmark whose save gets no answer', () => {
   })
 })
 
-it('the popup then edits what it had saved, and adds no second one', async () => {
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Root />
-    </QueryClientProvider>
-  )
-  await user.click(await screen.findByRole('button', { name: 'Menu' }))
-  await user.click(
-    await screen.findByRole('menuitem', { name: 'New blank bookmark' })
-  )
-  await user.type(await screen.findByLabelText('URL'), 'https://new.example')
-  await user.type(screen.getByLabelText('Title'), 'new')
-  disconnect({ afterSave: true })
-  await user.click(screen.getByRole('button', { name: 'Create' }))
-  await screen.findByText(/may or may not be saved/)
-
-  server.override = () => undefined
-  await user.type(screen.getByLabelText('Title'), 'er')
-  await user.click(screen.getByRole('button', { name: 'Create' }))
-  await screen.findByText('Your last change was saved after all.')
-  expect(screen.getByLabelText('Title')).toHaveValue('newer')
-
-  await user.click(await screen.findByRole('button', { name: 'Save' }))
-  await screen.findByText('Bookmark updated')
-  expect(await titles()).toEqual(['a', 'newer'])
-})
-
 describe('a page closed before its save was confirmed', () => {
-  /** The server has `new`, but the copy on this device does not */
-  async function closeTooEarly() {
-    const body = await encryptManifest(
-      manifest({
-        items: [
-          bookmark('a', { title: 'a' }),
-          bookmark('new', { title: 'new' })
-        ]
-      }),
-      0
-    )
-    server.overwrite('u_sam', body)
-    const { version, nonce } = server.manifests.get('u_sam')!
-    await chrome.storage.local.set({
-      [PENDING]: { version, nonce, sentAt: Date.now() }
-    })
-  }
-  const rows = () =>
-    [...document.querySelectorAll('[data-bookmark-row] a')].map(
-      (row) => row.textContent
-    )
-
   it('is made up for when the next one opens', async () => {
     await closeTooEarly()
     openLibrary()
@@ -251,6 +219,180 @@ describe('a page closed before its save was confirmed', () => {
     expect(screen.queryByText(/not saved/)).toBeNull()
   })
 })
+
+/** In the popup, a new bookmark that is not for the page in the tab */
+async function typeInPopup(title: string) {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Root />
+    </QueryClientProvider>
+  )
+  await user.click(await screen.findByRole('button', { name: 'Menu' }))
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'New blank bookmark' })
+  )
+  await user.type(
+    await screen.findByLabelText('URL'),
+    `https://${title}.example`
+  )
+  await user.type(screen.getByLabelText('Title'), title)
+}
+
+it('the popup then edits what it had saved, and adds no second one', async () => {
+  await typeInPopup('new')
+  disconnect({ afterSave: true })
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  await screen.findByText(/may or may not be saved/)
+
+  server.override = () => undefined
+  await user.type(screen.getByLabelText('Title'), 'er')
+  await user.click(screen.getByRole('button', { name: 'Create' }))
+  await screen.findByText(/An earlier change was saved after all/)
+  expect(screen.getByLabelText('Title')).toHaveValue('newer')
+
+  await user.click(await screen.findByRole('button', { name: 'Save' }))
+  await screen.findByText('Bookmark updated')
+  expect(await titles()).toEqual(['a', 'newer'])
+})
+
+describe('a popup that did not know that the page was saved already', () => {
+  const seeQuestion = async () => {
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    await screen.findByText('You already saved this page')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByLabelText('Title')).toHaveValue('new')
+  }
+
+  it('asks at the next click, if that was its own last save', async () => {
+    await closeTooEarly()
+    server.override = () => 'offline'
+    await typeInPopup('new')
+    server.override = () => undefined
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    await screen.findByText(/An earlier change was saved after all/)
+    await seeQuestion()
+    expect(await titles()).toEqual(['a', 'new'])
+  })
+
+  it('asks if the connection came back by itself', async () => {
+    await closeTooEarly()
+    server.override = () => 'offline'
+    await typeInPopup('new')
+    act(() => void window.dispatchEvent(new Event('offline')))
+    await screen.findByText(/does not answer/)
+    reconnect()
+    await screen.findByText('Your last change was saved after all.')
+    await seeQuestion()
+    expect(await titles()).toEqual(['a', 'new'])
+  })
+
+  it('leaves the bookmark of another device as it is', async () => {
+    const phone = bookmark('new', { title: 'From phone', note: 'A note' })
+    server.overwrite(
+      'u_sam',
+      await encryptManifest(manifest({ items: [bookmark('a'), phone] }), 0)
+    )
+    const { version } = server.manifests.get('u_sam')!
+    const marker = { version, nonce: 'other', sentAt: Date.now() }
+    await chrome.storage.local.set({ [PENDING]: marker })
+    server.override = () => 'offline'
+    await typeInPopup('new')
+    server.override = () => undefined
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    await screen.findByText(/this was not sent/)
+    await seeQuestion()
+    const { items } = await decryptManifest(server.manifests.get('u_sam')!)
+    expect(items).toContainEqual(phone)
+    expect(items).toHaveLength(2)
+  })
+})
+
+it('does not save twice if the server first answers with an error', async () => {
+  openLibrary()
+  await typeBookmark('new')
+  disconnect({ afterSave: true })
+  await pressSave()
+  await screen.findByText(/may or may not be saved/)
+  server.override = (path) =>
+    path === MANIFEST ? { status: 500, body: { error: 'Oops' } } : undefined
+  await pressSave()
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  )
+  server.override = () => undefined
+  await pressSave()
+  await screen.findByText('Bookmark saved')
+  expect(await titles()).toEqual(['a', 'new'])
+})
+
+it('does not take the save of another page for its own', async () => {
+  openLibrary()
+  await typeBookmark('new')
+  const popup = await encryptManifest(
+    manifest({ items: [bookmark('a'), bookmark('popup')] }),
+    0
+  )
+  // Nothing gets an answer, and the save of the popup arrives first
+  let hasArrived = false
+  server.override = (path, body) => {
+    if (path === MANIFEST && body?.ciphertext && !hasArrived) {
+      hasArrived = true
+      server.overwrite('u_sam', popup)
+      const { version, nonce } = server.manifests.get('u_sam')!
+      const marker = { version, nonce, sentAt: Date.now() }
+      void chrome.storage.local.set({ [PENDING]: marker })
+    }
+    return 'offline'
+  }
+  await pressSave()
+  await screen.findByText(/may or may not be saved/)
+
+  server.override = () => undefined
+  await pressSave()
+  await screen.findByText(/this was not sent/)
+  expect(screen.getByLabelText('Title')).toHaveValue('new')
+  await pressSave()
+  await screen.findByText('Bookmark saved')
+  expect(await titles()).toEqual(['a', 'new', 'popup'])
+})
+
+it('does not say that what was typed after a lost answer is saved', async () => {
+  openLibrary()
+  await user.click(await screen.findByTitle('Edit'))
+  const title = await screen.findByLabelText('Title')
+  await user.type(title, '1')
+  disconnect({ afterSave: true })
+  await pressSave()
+  await screen.findByText(/may or may not be saved/)
+
+  await user.type(title, '2')
+  await pressSave()
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  )
+  server.override = () => undefined
+  await pressSave()
+  await screen.findByText(/so this one was not sent/)
+  expect(title).toHaveValue('a12')
+  await pressSave()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(await titles()).toEqual(['a12'])
+})
+
+it('shows the copy it has if the server is too slow, and then what it gets', async () => {
+  await closeTooEarly()
+  const fetchNow = server.fetch
+  let answer = () => {}
+  const isSlow = new Promise<void>((resolve) => (answer = resolve))
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
+    if (input.endsWith(MANIFEST)) await isSlow
+    return fetchNow(input, init)
+  })
+  openLibrary()
+  await waitFor(() => expect(rows()).toHaveLength(1), { timeout: 7000 })
+  answer()
+  await waitFor(() => expect(rows()).toHaveLength(2))
+}, 12_000)
 
 it('says that the browser is offline only if the server is out of reach', async () => {
   const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)

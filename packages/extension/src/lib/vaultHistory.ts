@@ -286,7 +286,8 @@ async function keepLocal(
  *   the latest that does: a version of the server, the open copy, or both merged
  * @param local - The open vault, if any
  * @throws VaultChangedError, NothingToRestoreError, ManifestDecryptionError if the
- *   version does not open, or the error of the API. Nothing was restored then.
+ *   version does not open, or the error of the API: nothing was restored then.
+ *   UnconfirmedSaveError: it may have been
  */
 export async function restoreVersion(
   version: number | 'latest',

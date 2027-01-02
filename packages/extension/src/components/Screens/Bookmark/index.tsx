@@ -13,15 +13,16 @@ import { useNavigation } from '@/components/hooks/providers/useNavigationProvide
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
+import { useConfirmDuplicate } from '@/components/hooks/useConfirmDuplicate'
 import { useCollections } from '@/components/hooks/useCollections'
 import usePopupSize from '@/components/hooks/usePopupSize'
-import { describeFailure, UnconfirmedSaveError } from '@/lib/errors'
+import { describeFailure } from '@/lib/errors'
 import { captureCurrentPage, refreshBookmarkMetadata } from '@/lib/pageCapture'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { getStorageItem, setStorageItem } from '@/lib/storage'
 import { openExtensionPage } from '@/lib/tabs'
 import type { Bookmark as BookmarkItem } from '@/lib/types'
-import { formatRelativeTime, normalizeUrl } from '@/lib/utils'
+import { formatRelativeTime, generateId, normalizeUrl } from '@/lib/utils'
 import { isWebUrl, NOT_WEB_ERROR } from '@/lib/validation'
 
 import BookmarkForm, {
@@ -70,6 +71,7 @@ export default function Bookmark() {
   usePopupSize('compact')
   const { selectedBookmark } = useNavigation()
   const toast = useToast()
+  const confirmDuplicate = useConfirmDuplicate()
   const { isSaving, isLoading: manifestLoading } = useManifest()
   const { settings, isLoading: settingsLoading } = useSettings()
   const {
@@ -108,10 +110,8 @@ export default function Bookmark() {
   const [autoCloseCancelled, setAutoCloseCancelled] = useState(false)
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null)
   const hasLoadedRef = useRef(false)
-  /** A bookmark that was created without an answer, and the ones before it */
-  const unconfirmedRef = useRef<{ url: string; idsBefore: Set<string> } | null>(
-    null
-  )
+  /** What the form creates gets this id, however often it has to be sent */
+  const newIdRef = useRef(generateId())
 
   // Find the bookmark being edited (by selectedBookmark ID or by URL match)
   let bookmark =
@@ -146,20 +146,15 @@ export default function Bookmark() {
     }
   }, [selectedBookmark, bookmark])
 
-  // It turned out to be saved: the form, left as it is, now edits it instead of
-  // creating it once more
+  // An attempt without an answer turned out to be saved: the form, left as it is,
+  // now edits that bookmark
   useEffect(() => {
-    const unconfirmed = unconfirmedRef.current
-    if (!unconfirmed) return
-    const created = bookmarks.find(
-      ({ id, url }) =>
-        !unconfirmed.idsBefore.has(id) && normalizeUrl(url) === unconfirmed.url
-    )
+    if (isLoading || outcome || existingBookmarkId) return
+    const created = bookmarks.find(({ id }) => id === newIdRef.current)
     if (!created) return
-    unconfirmedRef.current = null
     setExistingBookmarkId(created.id)
     setIsEditingSaved(true)
-  }, [bookmarks])
+  }, [isLoading, outcome, existingBookmarkId, bookmarks])
 
   // Capture current page when creating a new bookmark
   useEffect(() => {
@@ -272,18 +267,22 @@ export default function Bookmark() {
   /** Create a bookmark and show the result screen; returns false on failure */
   const createBookmark = async (data: BookmarkFormData): Promise<boolean> => {
     try {
-      const created = await addBookmark({
-        url: data.url,
-        title: data.title,
-        note: data.note,
-        description: data.description || undefined,
-        picture: data.picture,
-        tags: data.tags,
-        collectionId: data.collectionId,
-        hidden: data.hidden,
-        pinned: false
-      })
-      unconfirmedRef.current = null
+      const created = await addBookmark(
+        {
+          url: data.url,
+          title: data.title,
+          note: data.note,
+          description: data.description || undefined,
+          picture: data.picture,
+          tags: data.tags,
+          collectionId: data.collectionId,
+          hidden: data.hidden,
+          pinned: false
+        },
+        newIdRef.current
+      )
+      // After "Undo", it would be a new one
+      newIdRef.current = generateId()
       // Pre-select this collection next time (also remembers "No collection")
       setStorageItem(
         STORAGE_KEYS.LAST_COLLECTION,
@@ -292,18 +291,13 @@ export default function Bookmark() {
       if (created) setOutcome({ kind: 'created', bookmark: created })
       return !!created
     } catch (error) {
-      if (error instanceof UnconfirmedSaveError) {
-        unconfirmedRef.current ??= {
-          url: normalizeUrl(data.url),
-          idsBefore: new Set(bookmarks.map(({ id }) => id))
-        }
-      }
       toast.error(describeFailure('Failed to save bookmark', error))
       return false
     }
   }
 
   const handleSubmit = async (data: BookmarkFormData) => {
+    if (!bookmark?.id && !(await confirmDuplicate(data.url))) return
     setIsLoading(true)
 
     try {

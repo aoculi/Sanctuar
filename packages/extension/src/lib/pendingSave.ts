@@ -15,8 +15,8 @@ export type PendingSave = {
   sentAt: number
 }
 
-/** Longer than any request lasts: what has not arrived by then never will */
-const MAX_AGE_MS = 20 * 60 * 1000
+/** Longer than a save can take, retry included: see getSaveTimeout */
+const MAX_AGE_MS = 60 * 60 * 1000
 
 export async function rememberSave(
   save: Pick<PendingSave, 'version' | 'nonce'>

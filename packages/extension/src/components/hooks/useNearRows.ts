@@ -28,8 +28,9 @@ function firstIndex(length: number, isPast: (index: number) => boolean) {
 /**
  * For long lists: which rows are on screen or up to one screen away. Only those
  * need their buttons, images and so on. The others stay in the page, with their
- * text and link, so that finding in the page, the keyboard, screen readers and
- * the scrollbar work as if everything was there.
+ * title and link, so that finding a title in the page, Tab, the links of a screen
+ * reader and the scrollbar work as if everything was there. Their tags, checkbox
+ * and buttons come as they get near.
  *
  * The rows must be the only children of the element that gets `listRef`.
  */

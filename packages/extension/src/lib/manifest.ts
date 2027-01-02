@@ -347,24 +347,27 @@ export async function saveManifest(
   input: SaveManifestInput,
   api: SaveManifestApi
 ): Promise<SaveManifestResult> {
-  const doubt = { isUncertain: false }
+  const doubt: Doubt = {}
   try {
     return await saveAndMerge(input, api, doubt)
   } catch (error) {
     const isKnown =
-      !doubt.isUncertain ||
+      !doubt.sent ||
       error instanceof UnreadableVaultError ||
       // Without a base, the caller looks at what the server has now
       (!input.baseSnapshot && hasStatus(error, 409))
-    throw isKnown ? error : new UnconfirmedSaveError()
+    throw isKnown ? error : new UnconfirmedSaveError(doubt.sent)
   }
 }
 
-/** @param doubt - Told when the server may have a save that it did not confirm */
+/** The last save that the server may have, although it did not confirm it */
+type Doubt = { sent?: { version: number; nonce: string } }
+
+/** @param doubt - Filled in as soon as there is one */
 async function saveAndMerge(
   input: SaveManifestInput,
   api: SaveManifestApi,
-  doubt: { isUncertain: boolean }
+  doubt: Doubt
 ): Promise<SaveManifestResult> {
   const { manifest, etag, serverVersion, baseSnapshot } = input
 
@@ -390,7 +393,7 @@ async function saveAndMerge(
           await forgetSave(({ nonce }) => nonce === encrypted.nonce)
           throw hasStatus(error, 413) ? new VaultFullError() : error
         }
-        doubt.isUncertain = true
+        doubt.sent = { version: encrypted.version, nonce: encrypted.nonce }
       }
 
       // No answer, but the server can have it all the same
@@ -409,7 +412,7 @@ async function saveAndMerge(
       // As the server would say. This one may be part of what is there now:
       // merging it again adds nothing, as everything in it keeps its id.
       if (!isUnchanged) throw createApiError(409, 'Version conflict')
-      if (isRetry) throw new UnconfirmedSaveError()
+      if (isRetry) throw new UnconfirmedSaveError(doubt.sent)
     }
   }
 
@@ -479,7 +482,7 @@ function assertSaved<T extends { version: number; etag: string }>(
 }
 
 /** Can the server have done what was asked, although this error came back? */
-function isOutcomeUnknown(error: unknown): boolean {
+export function isOutcomeUnknown(error: unknown): boolean {
   const { status, details } = (error ?? {}) as Partial<ApiError>
   return (
     (status === -1 && details !== 'NETWORK_ERROR_CONFIGURE_API') ||

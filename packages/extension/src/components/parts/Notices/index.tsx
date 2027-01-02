@@ -9,7 +9,6 @@ import { useConnection } from '@/components/hooks/useConnection'
 import { useLogout } from '@/components/hooks/useLogout'
 import { EXPORT_CONTENTS } from '@/lib/bookmarkExport'
 import { STORAGE_KEYS } from '@/lib/constants'
-import { EarlierSaveError } from '@/lib/errors'
 import { getStorageItem } from '@/lib/storage'
 import { openExtensionPage } from '@/lib/tabs'
 import { countOf } from '@/lib/utils'
@@ -64,13 +63,20 @@ export function ConnectionNotice() {
     }
     if (!wasUnreachable.current) return
     wasUnreachable.current = false
-    void checkLastSave().then((outcome) => {
-      if (outcome === 'saved' || outcome === 'changed') {
-        toast.info(new EarlierSaveError(outcome === 'saved').message)
+    const check = checkLastSave().then((outcome) => {
+      if (outcome === 'saved') {
+        toast.info('Your last change was saved after all.')
+      } else if (outcome === 'changed') {
+        toast.info(
+          'Your vault changed while the server did not answer. Check whether your last change is there.'
+        )
       } else if (outcome === 'notSaved') {
         toast.info('Your last change was not saved. Please make it again.')
       }
     })
+    check.catch((error) =>
+      console.warn('Could not check the last save:', error)
+    )
   }, [isReachable, checkLastSave, toast])
 
   if (isReachable) return null
