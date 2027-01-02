@@ -11,12 +11,12 @@ import { getLockStateKey, STORAGE_KEYS } from '@/lib/constants'
 import {
   clearLegacyItems,
   getPinStore,
-  getSettings,
   getStorageItem,
-  ownChanges,
-  parseAutoLockTimeout
+  ownChanges
 } from '@/lib/storage'
-import { lockVault, pinWorksWithoutServer } from '@/lib/vaultLock'
+import { useActivity } from '@/components/hooks/useActivity'
+import { lockIfIdle, recordActivity } from '@/lib/idleLock'
+import { pinWorksWithoutServer } from '@/lib/vaultLock'
 import { useAuthSession, type AuthSession } from './useAuthSessionProvider'
 
 export type UnlockState =
@@ -60,42 +60,6 @@ type UnlockStateProviderProps = {
   children: ReactNode
 }
 
-export async function checkAndApplyAutoLock(): Promise<void> {
-  await clearLegacyItems().catch((error) => {
-    console.warn('Failed to remove old data:', error)
-  })
-
-  const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-  if (!session?.userId || !session.token || !session.createdAt) return
-  if (!(await getStorageItem(STORAGE_KEYS.KEYSTORE))) return
-
-  // Check if user has PIN configured
-  const pinStore = await getPinStore(session.userId)
-
-  // Get settings for this user
-  const settings = await getSettings(session.userId)
-  const autoLockTimeout = settings?.autoLockTimeout || '20min'
-  const autoLockTimeoutMs = parseAutoLockTimeout(autoLockTimeout)
-
-  // If timeout is Infinity (never), don't auto-lock
-  if (autoLockTimeoutMs === Infinity) {
-    return
-  }
-
-  const now = Date.now()
-  const timeSinceCreation = now - session.createdAt
-
-  if (timeSinceCreation > autoLockTimeoutMs) {
-    // If PIN is configured, lock and require PIN (soft lock - keep session)
-    if (pinStore) {
-      await lockVault()
-    }
-    // If no PIN configured but timeout expired, this shouldn't happen
-    // (timeout should be Infinity), but if it does, keep session unlocked
-    // Don't clear session - user should stay logged in
-  }
-}
-
 export async function calculateUnlockState(
   isAuthenticated: boolean,
   session: AuthSession
@@ -120,6 +84,7 @@ export function UnlockStateProvider({ children }: UnlockStateProviderProps) {
   const [canUnlockWithPin, setCanUnlockWithPin] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [hasInitialized, setHasInitialized] = useState(false)
+  useActivity()
 
   const refreshUnlockState = useCallback(async () => {
     const result = await calculateUnlockState(isAuthenticated, session)
@@ -142,7 +107,13 @@ export function UnlockStateProvider({ children }: UnlockStateProviderProps) {
       // This prevents unmounting components (like PinUnlock) during state updates
       if (!hasInitialized) {
         setIsLoading(true)
-        await checkAndApplyAutoLock()
+        await clearLegacyItems().catch((error) => {
+          console.warn('Failed to remove old data:', error)
+        })
+        // Opening the popup or the library is activity too
+        await recordActivity().catch((error) => {
+          console.warn('Failed to check the auto-lock:', error)
+        })
       }
       await refreshUnlockState()
       setIsLoading(false)
@@ -153,8 +124,9 @@ export function UnlockStateProvider({ children }: UnlockStateProviderProps) {
   }, [refreshUnlockState, authLoading, hasInitialized])
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      refreshUnlockState()
+    const interval = setInterval(async () => {
+      await lockIfIdle().catch(() => {})
+      await refreshUnlockState()
     }, 30000)
 
     return () => clearInterval(interval)

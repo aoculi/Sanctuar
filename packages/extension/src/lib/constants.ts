@@ -110,6 +110,7 @@ export const STORAGE_KEYS = {
   SESSION: 'session',
   KEYSTORE: 'keystore', // The vault key. Present = unlocked
   PIN_SHARE: 'pin_share', // The server's half of the PIN unlock, for auto-locks while offline (see lib/pin)
+  LAST_ACTIVITY: 'last_activity', // When the unlocked vault was last used (see lib/idleLock)
   ENCRYPTED_MANIFEST: 'encrypted_manifest', // The only local copy of the manifest
   API_URL: 'api_url', // Global API URL setting (not user-specific)
   SIGN_OUT_NOTICE: 'sign_out_notice', // Why the server ended the session (see lib/sessionEnd), until the next sign-in
@@ -124,7 +125,8 @@ export const STORAGE_KEYS = {
  */
 export const SESSION_AREA_KEYS: readonly string[] = [
   STORAGE_KEYS.KEYSTORE,
-  STORAGE_KEYS.PIN_SHARE
+  STORAGE_KEYS.PIN_SHARE,
+  STORAGE_KEYS.LAST_ACTIVITY
 ]
 
 /**

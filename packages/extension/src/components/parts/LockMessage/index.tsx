@@ -8,9 +8,11 @@ import { useNavigation } from '@/components/hooks/providers/useNavigationProvide
 import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
 import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import { useKeptCopy } from '@/components/hooks/useKeptCopy'
+import { usePasswordUnlock } from '@/components/hooks/usePasswordUnlock'
 
 import AuthForm from '@/components/AuthForm'
 import KeptCopy from '@/components/parts/KeptCopy'
+import PasswordUnlock from '@/components/parts/PasswordUnlock'
 import PinUnlockForm from '@/components/parts/pin/PinUnlockForm'
 import Button from '@/components/ui/Button'
 import ErrorMessage from '@/components/ui/ErrorMessage'
@@ -36,6 +38,7 @@ export default function LockMessage({
   const { manifest } = useManifest()
   const isBusy = useIsMutating() > 0
   const keptCopy = useKeptCopy(login, register)
+  const needsPasswordOnly = usePasswordUnlock(login, register)
 
   const wantsPin = isAuthenticated && isLocked && canUnlockWithPin
   const [mode, setMode] = useState<Mode>(wantsPin ? 'pin' : 'login')
@@ -63,16 +66,20 @@ export default function LockMessage({
             <>
               <Text size='4' weight='medium' align='center'>
                 {/* The session already exists while a sign-in is still running */}
-                {mode === 'pin' || (isAuthenticated && !isBusy)
+                {mode === 'pin' ||
+                needsPasswordOnly ||
+                (isAuthenticated && !isBusy)
                   ? 'Your Sanctuar session is locked.'
                   : 'You are signed out of Sanctuar.'}
               </Text>
               <Text size='2' color='light' align='center'>
                 {mode === 'pin'
                   ? 'Unlock with your PIN to access your bookmarks.'
-                  : mode === 'register'
-                    ? 'Create an account to start saving bookmarks.'
-                    : 'Please log in to access your bookmarks.'}
+                  : needsPasswordOnly
+                    ? 'Enter your password to access your bookmarks.'
+                    : mode === 'register'
+                      ? 'Create an account to start saving bookmarks.'
+                      : 'Please log in to access your bookmarks.'}
               </Text>
             </>
           )}
@@ -97,6 +104,8 @@ export default function LockMessage({
               onUnlocked={onUnlocked}
               onLoggedOut={() => setMode('login')}
             />
+          ) : needsPasswordOnly ? (
+            <PasswordUnlock onUnlocked={onUnlocked} />
           ) : (
             <AuthForm
               key={mode}

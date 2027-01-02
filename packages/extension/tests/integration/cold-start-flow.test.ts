@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { resolveAuthRoute } from '@/lib/authRouting'
 import { bootstrapAuthSession } from '@/lib/sessionBootstrap'
-import {
-  calculateUnlockState,
-  checkAndApplyAutoLock
-} from '@/components/hooks/providers/useUnlockStateProvider'
+import { calculateUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
+import { lockIfIdle } from '@/lib/idleLock'
 import { seedChromeStorage } from '../helpers/chrome-storage'
 import {
   TEST_USER_ID,
@@ -51,7 +49,7 @@ describe('cold start after long idle', () => {
 
     expect(auth.isAuthenticated).toBe(true)
 
-    await checkAndApplyAutoLock()
+    await lockIfIdle()
 
     const unlock = await calculateUnlockState(true, session)
     expect(unlock.state).toBe('locked')

@@ -1,6 +1,6 @@
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
-import { checkAndApplyAutoLock } from '@/components/hooks/providers/useUnlockStateProvider'
 import { STORAGE_KEYS } from '@/lib/constants'
+import { lockIfIdle } from '@/lib/idleLock'
 import { fetchMetadata, type MetadataResponse } from '@/lib/pageCapture'
 import {
   hashUrl,
@@ -8,7 +8,12 @@ import {
   type SavedUrlsMessage
 } from '@/lib/savedBadge'
 import { checkSession } from '@/lib/sessionCheck'
-import { getSettings, getStorageItem, ownChanges } from '@/lib/storage'
+import {
+  clearLegacyItems,
+  getSettings,
+  getStorageItem,
+  ownChanges
+} from '@/lib/storage'
 
 declare const browser: typeof chrome | undefined
 
@@ -105,9 +110,7 @@ async function setTabBadge(tabId: number, saved: boolean): Promise<void> {
       api.setBadgeBackgroundColor({ color: SAVED_BADGE_COLOR, tabId })
     )
     if (api.setBadgeTextColor) {
-      await callBadge(() =>
-        api.setBadgeTextColor!({ color: '#ffffff', tabId })
-      )
+      await callBadge(() => api.setBadgeTextColor!({ color: '#ffffff', tabId }))
     }
   }
 }
@@ -265,21 +268,27 @@ export default defineBackground(() => {
     refreshSavedBadgesForActiveTabs()
   })
 
+  clearLegacyItems().catch((error) => {
+    console.warn('[Background] Failed to remove old data:', error)
+  })
+
+  const autoLock = () =>
+    lockIfIdle().catch((error) => {
+      console.warn('[Background] Auto-lock check failed:', error)
+    })
   const AUTO_LOCK_CHECK_INTERVAL = 30 * 1000
-  setInterval(() => {
-    checkAndApplyAutoLock()
-  }, AUTO_LOCK_CHECK_INTERVAL)
+  setInterval(autoLock, AUTO_LOCK_CHECK_INTERVAL)
 
   // Chrome stops the background, and the timer with it, after 30 idle seconds.
   // An alarm wakes it up. Firefox keeps it running and has no permission for it.
   if (chrome.alarms) {
     chrome.alarms.onAlarm.addListener((alarm) => {
-      if (alarm.name === 'auto-lock') checkAndApplyAutoLock()
+      if (alarm.name === 'auto-lock') autoLock()
     })
     chrome.alarms.create('auto-lock', { periodInMinutes: 1 })
   }
 
-  checkAndApplyAutoLock()
+  autoLock()
 
   // Chrome stops an idle background, and runs this again when a page wakes it
   const SESSION_CHECK_INTERVAL = 5 * 60 * 1000

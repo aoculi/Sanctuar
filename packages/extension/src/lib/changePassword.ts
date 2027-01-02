@@ -124,7 +124,7 @@ export async function changePassword(
       if (current?.token && current.userId === userId) {
         await setStorageItem(
           STORAGE_KEYS.SESSION,
-          loginResponseToSession(response)
+          loginResponseToSession(response, { hasLoginKey: true })
         )
       } else {
         // Logged out meanwhile: do not sign in again

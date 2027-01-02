@@ -9,20 +9,33 @@ import {
   STORAGE_KEYS
 } from '@/lib/constants'
 import {
-  clearStorageItem,
   clearStorageItems,
   getStorageItem,
   getUserLockState,
+  setStorageItems,
   type PinStoreData
 } from '@/lib/storage'
 import type { HeldShare } from '@/lib/pin'
+import type { KeystoreData } from '@/lib/unlock'
+
+/**
+ * Unlock: keep the vault key in memory. The time goes with it, or the next check
+ * for inactivity could lock the vault right away.
+ */
+export function storeVaultKey(keystore: KeystoreData): Promise<void> {
+  return setStorageItems({
+    [STORAGE_KEYS.KEYSTORE]: keystore,
+    [STORAGE_KEYS.LAST_ACTIVITY]: Date.now()
+  })
+}
 
 /**
  * Lock: drop the vault key. The session and the encrypted manifest stay, so the
- * vault can be reopened with the PIN. Closing the browser has the same effect.
+ * vault can be reopened with the PIN or the password. Closing the browser has the
+ * same effect.
  */
 export function lockVault(): Promise<void> {
-  return clearStorageItem(STORAGE_KEYS.KEYSTORE)
+  return clearStorageItems([STORAGE_KEYS.KEYSTORE, STORAGE_KEYS.LAST_ACTIVITY])
 }
 
 /** Is there anything of a vault left on this device, open or not? */
@@ -50,6 +63,7 @@ const SESSION_KEYS = [
   STORAGE_KEYS.SESSION,
   STORAGE_KEYS.KEYSTORE,
   STORAGE_KEYS.PIN_SHARE,
+  STORAGE_KEYS.LAST_ACTIVITY,
   STORAGE_KEYS.ENCRYPTED_MANIFEST,
   STORAGE_KEYS.LAST_COLLECTION,
   STORAGE_KEYS.LAST_SESSION_CHECK

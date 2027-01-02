@@ -114,6 +114,12 @@ function emptyServer() {
   server.idOf = (login) => `u_${login}_again`
 }
 
+/** As an earlier version stored the session */
+async function forgetLoginKey() {
+  const { hasLoginKey: _, ...old } = session()
+  await setStorageItem(STORAGE_KEYS.SESSION, old)
+}
+
 const openPage = (where: 'library' | 'popup' = 'library') =>
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -218,7 +224,7 @@ describe('without a PIN', () => {
 
     original.install()
     openPage()
-    expect(await button('Unlock Vault')).toBeInTheDocument()
+    expect(await button('Unlock')).toBeInTheDocument()
     expect(session().unknownToServer).toBeUndefined()
     expect(copy()).toBeDefined()
   })
@@ -288,14 +294,14 @@ describe('with a PIN', () => {
     await openWithPassword()
     await button('Export bookmarks')
 
-    const { checkAndApplyAutoLock } =
-      await import('@/components/hooks/providers/useUnlockStateProvider')
-    await checkAndApplyAutoLock()
+    const { lockIfIdle } = await import('@/lib/idleLock')
+    await lockIfIdle()
     expect(stored(STORAGE_KEYS.KEYSTORE)).toBeDefined()
   })
 })
 
 describe('a server that fell behind but still knows the session', () => {
+  /** After a restart of the browser. Sessions of earlier versions need the full form */
   const signIn = async () => {
     await user.type(await screen.findByLabelText('Email or username'), 'sam')
     await user.type(screen.getByLabelText('Password'), `${PASSWORD}{Enter}`)
@@ -309,6 +315,7 @@ describe('a server that fell behind but still knows the session', () => {
     ['lost the vault', () => server.manifests.clear()]
   ])('a sign-in goes on with the copy if it %s', async (_name, fallBehind) => {
     closeBrowser()
+    await forgetLoginKey()
     fallBehind()
     const before = copy()
     const uploaded = new Map(server.manifests)
@@ -318,6 +325,31 @@ describe('a server that fell behind but still knows the session', () => {
     expect(copy()).toEqual(before)
     expect(server.manifests).toEqual(uploaded)
   })
+
+  it.each([
+    [
+      'has an older version',
+      () => (server.manifests.get('u_sam')!.version = 2)
+    ],
+    ['lost the vault', () => server.manifests.clear()]
+  ])(
+    'unlocking with the password does too if it %s',
+    async (_n, fallBehind) => {
+      await lockVault()
+      fallBehind()
+      const before = copy()
+      const uploaded = new Map(server.manifests)
+      openPage()
+      await user.type(
+        await screen.findByLabelText('Password'),
+        `${PASSWORD}{Enter}`
+      )
+      expect(await screen.findByText('Private title')).toBeInTheDocument()
+      expect(copy()).toEqual(before)
+      expect(server.manifests).toEqual(uploaded)
+      expect(server.received(PASSWORD)).toBe(false)
+    }
+  )
 
   it.each([
     [
@@ -340,6 +372,7 @@ describe('a server that fell behind but still knows the session', () => {
 
   it('a sign-in stops if the account lost its vault key', async () => {
     closeBrowser()
+    await forgetLoginKey()
     server.accounts.get('sam')!.wrappedMk = null
     server.manifests.clear()
     const before = copy()

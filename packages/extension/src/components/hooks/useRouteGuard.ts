@@ -4,6 +4,7 @@ import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvi
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
+import { useIsUnlocking } from '@/components/hooks/useIsUnlocking'
 import { resolveAuthRoute } from '@/lib/authRouting'
 
 export function useRouteGuard() {
@@ -15,6 +16,7 @@ export function useRouteGuard() {
   } = useUnlockState()
   const { manifest, isLoading: manifestLoading } = useManifest()
   const { route, navigate } = useNavigation()
+  const isUnlocking = useIsUnlocking()
   const initialUserId = useRef<string | null>(null)
   const hasCapturedInitialState = useRef(false)
 
@@ -27,6 +29,9 @@ export function useRouteGuard() {
     if (authLoading || unlockLoading || manifestLoading) {
       return
     }
+    // The forms move on by themselves. The bookmarks are not there yet, so a page
+    // that is already saved would look new
+    if (isUnlocking) return
 
     const decision = resolveAuthRoute({
       isAuthenticated,
@@ -49,6 +54,7 @@ export function useRouteGuard() {
     canUnlockWithPin,
     session.userId,
     manifest,
+    isUnlocking,
     route,
     navigate
   ])

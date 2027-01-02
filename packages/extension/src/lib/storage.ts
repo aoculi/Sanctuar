@@ -163,6 +163,17 @@ export function setStorageItem(key: string, value: unknown): Promise<void> {
 }
 
 /**
+ * Store several values of the same area at once: all of them or none
+ * @throws StorageError if storage operation fails
+ */
+export function setStorageItems(items: Record<string, unknown>): Promise<void> {
+  const [key] = Object.keys(items)
+  return callStorage('set', areaOf(key), key, (storage, done) =>
+    storage.set(items, done)
+  )
+}
+
+/**
  * Remove a stored value
  * @throws StorageError if storage operation fails
  */
@@ -290,13 +301,11 @@ export async function setApiUrl(url: string): Promise<void> {
 }
 
 /**
- * Parse auto-lock timeout string to milliseconds
+ * Parse auto-lock timeout string to milliseconds. Earlier versions stored 'never'
+ * by themselves for users without a PIN: it was never a choice, so it means the
+ * default.
  */
 export function parseAutoLockTimeout(timeout: string): number {
-  if (timeout === 'never') {
-    return Infinity
-  }
-
   const match = timeout.match(/^(\d+)(min|h)$/)
   if (!match) {
     return DEFAULT_AUTO_LOCK_TIMEOUT_MS

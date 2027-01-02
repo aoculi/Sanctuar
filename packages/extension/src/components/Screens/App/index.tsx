@@ -1,4 +1,3 @@
-import { useIsMutating } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
@@ -25,7 +24,7 @@ import {
   UnlockStateProvider,
   useUnlockState
 } from '@/components/hooks/providers/useUnlockStateProvider'
-import { useLockTimerReset } from '@/components/hooks/useLockTimerReset'
+import { useIsUnlocking } from '@/components/hooks/useIsUnlocking'
 import { recoverFocus } from '@/lib/focus'
 
 import BookmarksView from '@/components/parts/BookmarksView'
@@ -62,17 +61,6 @@ function getInitialTags(selectedTag: string | null): string[] {
   return []
 }
 
-/** Sign in, register, PIN unlock or opening the local copy (see hooks/queries) */
-function isUnlockMutation(mutation: { options: { mutationKey?: unknown } }) {
-  const key = mutation.options.mutationKey
-  return (
-    Array.isArray(key) &&
-    (key[0] === 'pin' ||
-      key[0] === 'local-copy' ||
-      (key[0] === 'auth' && (key[1] === 'login' || key[1] === 'register')))
-  )
-}
-
 function AppContent() {
   const { isLoading: authLoading, isAuthenticated } = useAuthSession()
   const { isLocked, isLoading: unlockLoading } = useUnlockState()
@@ -92,9 +80,6 @@ function AppContent() {
     getInitialTags(selectedTag)
   )
 
-  // Reset lock timer on user interaction
-  useLockTimerReset()
-
   // Set here and not only in ThemeToggle, which the lock screen doesn't show
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme)
@@ -109,7 +94,7 @@ function AppContent() {
   // screen (and its progress or error) until there is something to show.
   const needsUnlock = !isAuthenticated || isLocked
   const wasLocked = useRef(false)
-  const isUnlocking = useIsMutating({ predicate: isUnlockMutation }) > 0
+  const isUnlocking = useIsUnlocking()
   const showLockScreen =
     needsUnlock ||
     (wasLocked.current && (isUnlocking || (!manifest && !isServerUnreadable)))

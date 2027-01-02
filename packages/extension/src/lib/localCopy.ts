@@ -34,7 +34,7 @@ import { askAboutSession } from '@/lib/sessionCheck'
 import { getSessionEnd, markSessionUnknown } from '@/lib/sessionEnd'
 import { getStorageItem } from '@/lib/storage'
 import type { ManifestV1 } from '@/lib/types'
-import { resetLockTimer, unlock, unwrapMasterKey } from '@/lib/unlock'
+import { unlock, unwrapMasterKey } from '@/lib/unlock'
 import { lockVault } from '@/lib/vaultLock'
 
 export const LOCAL_COPY_ERRORS = {
@@ -78,8 +78,6 @@ export async function openLocalCopy(
     password,
     base64ToUint8Array(kdf.salt)
   )
-  // First, or the next check of the idle time could lock the vault right away
-  await resetLockTimer()
   try {
     // The vault id is the user id, as in useQueryAuth
     await unlock({ uek, userId, vaultId: userId, kdf, wrappedMk })
@@ -156,13 +154,10 @@ export async function openVaultData(
   server: EncryptedManifest | null
 ): Promise<OpenedVault> {
   const copy = await getCopy()
-  const fromCopy = async (
-    isServerUnreadable = false
-  ): Promise<OpenedVault> => ({
-    data: await openCopy(copy),
-    isStored: true,
-    isServerUnreadable
-  })
+  const fromCopy = async (isServerUnreadable = false): Promise<OpenedVault> => {
+    const data = await openCopy(copy)
+    return { data, isStored: data !== null, isServerUnreadable }
+  }
   if (!server) return fromCopy()
   if (copy && !hasCopy(server, copy)) {
     const opened = await fromCopy()
