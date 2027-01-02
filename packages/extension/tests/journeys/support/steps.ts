@@ -4,7 +4,13 @@ import userEvent from '@testing-library/user-event'
 import { expect } from 'vitest'
 
 import { moveClock } from '../../../../api/tests/journeys/clock'
-import { currentBrowser, dialog, openBrowser, type Page } from './browser'
+import {
+  currentBrowser,
+  dialog,
+  openBrowser,
+  type Browser,
+  type Page
+} from './browser'
 import { server } from './server'
 
 export const LOGIN = 'sam@example.com'
@@ -219,6 +225,29 @@ export async function onAnotherDevice(form?: Form, where: Where = 'library') {
   await signIn(page, form)
   await expectOpen(page)
   return Object.assign(page, { browser })
+}
+
+/** Put the computer with this browser in front, and leave the other as it is */
+export async function switchTo(browser: Browser) {
+  await currentBrowser().settle()
+  return browser.use()
+}
+
+/** Import a file in the settings, and read what the app says about it */
+export async function importFile(
+  content: string,
+  message: Name,
+  name = 'bookmarks.html'
+) {
+  const settings = await openSettings('Import')
+  await settings.view.findByText('No file selected')
+  await user.upload(
+    settings.element.querySelector<HTMLInputElement>('input[type=file]')!,
+    new File([content], name)
+  )
+  await press(settings.view, 'Import Bookmarks')
+  await expectMessage(message)
+  return settings
 }
 
 /** Answer the question in the dialog */

@@ -97,7 +97,9 @@ export class ChromeStorage {
       remove(keys: string | string[], callback?: () => void) {
         const present = [keys].flat().filter((key) => store.has(key))
         notify(
-          Object.fromEntries(present.map((key) => [key, change(key, undefined)]))
+          Object.fromEntries(
+            present.map((key) => [key, change(key, undefined)])
+          )
         )
         return answer(undefined, callback)
       }

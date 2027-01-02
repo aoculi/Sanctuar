@@ -129,7 +129,9 @@ it('keeps the bookmark when it cannot be deleted', async () => {
   sam.trouble('PUT /vault/manifest', 'offline', Infinity)
   await press(library.view, 'Delete Chess')
   await answer('Delete this bookmark?', 'Delete bookmark')
-  await expectMessage(/^The server did not answer, so this may or may not be saved/)
+  await expectMessage(
+    /^The server did not answer, so this may or may not be saved/
+  )
   sam.repair()
   const other = await onAnotherDevice({ login })
   await expectListed(other, 'Chess')

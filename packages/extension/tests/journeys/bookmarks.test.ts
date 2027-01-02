@@ -48,7 +48,10 @@ const search = (text: string) =>
   fill(library.view, 'Search bookmarks or tags', text)
 
 const sortBy = async (order: string) =>
-  user.selectOptions(await library.view.findByLabelText('Sort bookmarks'), order)
+  user.selectOptions(
+    await library.view.findByLabelText('Sort bookmarks'),
+    order
+  )
 
 describe('Adding a bookmark by hand', () => {
   it('saves everything that was filled in, and a new device shows it', async () => {
@@ -74,13 +77,18 @@ describe('Adding a bookmark by hand', () => {
     sourdough.getByText('weekend')
     await press(other.view, 'Edit Sourdough')
     const edit = await dialog('Edit Bookmark')
-    expect(edit.getByLabelText('URL')).toHaveValue('https://bread.example/sourdough')
+    expect(edit.getByLabelText('URL')).toHaveValue(
+      'https://bread.example/sourdough'
+    )
     expect(edit.getByLabelText('Note')).toHaveValue('For Sunday')
     edit.getByRole('button', { name: 'Flour and water' })
   })
 
   it('sends nothing readable to the server, and contacts no site', async () => {
-    await addBookmark(library, { title: 'Sourdough', url: 'https://bread.example/' })
+    await addBookmark(library, {
+      title: 'Sourdough',
+      url: 'https://bread.example/'
+    })
     await sam.settle()
     expect(sam.sent('PUT /vault/manifest').length).toBeGreaterThan(0)
     expectNeverSent('Sourdough', 'bread.example')
@@ -95,7 +103,9 @@ describe('Adding a bookmark by hand', () => {
     await fill(form, 'Title', 'Sourdough')
     await fill(form, 'URL', 'not an address')
     await press(form, 'Save')
-    await form.findByText('Please enter a valid URL, such as https://example.com')
+    await form.findByText(
+      'Please enter a valid URL, such as https://example.com'
+    )
     await fill(form, 'URL', 'https://bread.example/')
     await press(form, 'Save')
     await expectClosed()
@@ -103,7 +113,10 @@ describe('Adding a bookmark by hand', () => {
   })
 
   it('asks before saving the same page twice', async () => {
-    await addBookmark(library, { title: 'Sourdough', url: 'https://bread.example/a' })
+    await addBookmark(library, {
+      title: 'Sourdough',
+      url: 'https://bread.example/a'
+    })
     await press(library.view, 'Add bookmark')
     const form = await dialog('Add Bookmark')
     await fill(form, 'Title', 'Bread again')
@@ -152,7 +165,9 @@ describe('Changing a bookmark', () => {
     await reopen()
     await (await row(library, 'Rye bread')).findByText('rye.example')
     await press(library.view, 'Edit Rye bread')
-    expect((await dialog('Edit Bookmark')).getByLabelText('Note')).toHaveValue('Darker')
+    expect((await dialog('Edit Bookmark')).getByLabelText('Note')).toHaveValue(
+      'Darker'
+    )
   })
 
   it('asks before throwing away what was typed', async () => {
@@ -161,7 +176,9 @@ describe('Changing a bookmark', () => {
     await fill(form, 'Title', 'Rye bread')
     await press(form, 'Cancel')
     await press(await dialog('Discard your changes?'), 'Keep editing')
-    expect((await dialog('Edit Bookmark')).getByLabelText('Title')).toHaveValue('Rye bread')
+    expect((await dialog('Edit Bookmark')).getByLabelText('Title')).toHaveValue(
+      'Rye bread'
+    )
 
     await press(await dialog('Edit Bookmark'), 'Cancel')
     await answer('Discard your changes?', 'Discard')
@@ -175,7 +192,9 @@ describe('Changing a bookmark', () => {
     await fill(form, 'Title', 'Rye bread')
     sam.trouble('PUT /vault/manifest', 'offline', Infinity)
     await press(form, 'Save')
-    await expectMessage(/^The server did not answer, so this may or may not be saved/)
+    await expectMessage(
+      /^The server did not answer, so this may or may not be saved/
+    )
     expect(form.getByLabelText('Title')).toHaveValue('Rye bread')
 
     sam.repair()
@@ -212,7 +231,9 @@ describe('Changing a bookmark', () => {
 
     await press(library.view, 'Add tags to Sourdough')
     const again = await dialog('Add Tags to Bookmark')
-    await user.click(await again.findByRole('button', { name: 'baking', pressed: true }))
+    await user.click(
+      await again.findByRole('button', { name: 'baking', pressed: true })
+    )
     await user.keyboard('{Escape}')
     await expectClosed()
     const sourdough = await row(library, 'Sourdough')
@@ -235,9 +256,9 @@ describe('Moving bookmarks', () => {
         return [...data.keys()]
       }
     }
-    const from = (await library.view.findByLabelText('Select Sourdough')).closest(
-      '[data-bookmark-row]'
-    )!
+    const from = (
+      await library.view.findByLabelText('Select Sourdough')
+    ).closest('[data-bookmark-row]')!
     const to = library.view.getByRole('button', {
       name: collectionNamed('Kitchen', 0)
     }).parentElement!
@@ -245,7 +266,9 @@ describe('Moving bookmarks', () => {
     fireEvent.dragOver(to, { dataTransfer })
     fireEvent.drop(to, { dataTransfer })
     await expectMessage('Moved 1 bookmark to "Kitchen"')
-    await library.view.findByRole('button', { name: collectionNamed('Kitchen', 1) })
+    await library.view.findByRole('button', {
+      name: collectionNamed('Kitchen', 1)
+    })
 
     await openCollection(library, 'Kitchen')
     await expectList(library, ['Sourdough'])
@@ -259,7 +282,9 @@ describe('Moving bookmarks', () => {
     await press(library.view, 'Move')
     const move = await dialog('Move 2 bookmarks')
     await press(move, 'Collection: No collection')
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Kitchen' }))
+    await user.click(
+      await screen.findByRole('menuitemradio', { name: 'Kitchen' })
+    )
     await press(move, 'Move')
     await expectClosed()
 
@@ -271,7 +296,12 @@ describe('Moving bookmarks', () => {
 
 describe('Working on several bookmarks at once', () => {
   beforeEach(() =>
-    addBookmark(library, { title: 'Sourdough' }, { title: 'Chess' }, { title: 'Maps' })
+    addBookmark(
+      library,
+      { title: 'Sourdough' },
+      { title: 'Chess' },
+      { title: 'Maps' }
+    )
   )
 
   it('tags them', async () => {
@@ -304,7 +334,9 @@ describe('Working on several bookmarks at once', () => {
     await press(library.view, 'Show')
     await expectMessage('1 bookmark visible')
     await user.click(await library.view.findByTitle('Hide hidden items'))
-    await waitFor(() => expect(titles(library).sort()).toEqual(['Chess', 'Sourdough']))
+    await waitFor(() =>
+      expect(titles(library).sort()).toEqual(['Chess', 'Sourdough'])
+    )
   })
 
   it('deletes everything that is shown', async () => {
@@ -344,7 +376,9 @@ describe('Finding a bookmark', () => {
 
   it('by its tag', async () => {
     await search('bak')
-    await user.click(await library.view.findByRole('option', { name: 'baking' }))
+    await user.click(
+      await library.view.findByRole('option', { name: 'baking' })
+    )
     await expectList(library, ['Sourdough'])
     await press(library.view, 'Remove baking tag')
     await expectListed(library, 'Sourdough', 'Chess', 'Atlas')

@@ -61,7 +61,9 @@ describe.each(WHERE)('Without a PIN, in the %s', (where) => {
     await expectOpen(page, 1)
     await stayIdle(19 * MINUTE)
     await expectOpen(page, 1)
-    expect(page.view.queryByRole('heading', { name: 'Unlock your vault' })).toBeNull()
+    expect(
+      page.view.queryByRole('heading', { name: 'Unlock your vault' })
+    ).toBeNull()
 
     await stayIdle(2 * MINUTE)
     await expectLocked(page)
@@ -94,7 +96,9 @@ it('Using the vault keeps it open', async () => {
   await expectOpen(library, 1)
   for (let i = 0; i < 4; i++) {
     await wait(15 * MINUTE)
-    await user.click(await library.view.findByLabelText('Search bookmarks or tags'))
+    await user.click(
+      await library.view.findByLabelText('Search bookmarks or tags')
+    )
     sam.ringAlarm()
   }
   await expectOpen(library, 1)

@@ -72,17 +72,23 @@ describe('Collections', () => {
     await press(library.view, 'Rename Garden')
     await fill(library.view, 'Collection name', 'Kitchen')
     await user.keyboard('{Enter}')
-    await expectMessage(/A collection with this name already exists at this level/)
+    await expectMessage(
+      /A collection with this name already exists at this level/
+    )
 
     await user.keyboard('{Escape}')
     await press(library.view, 'Rename Garden')
     await fill(library.view, 'Collection name', 'Plants')
     await user.keyboard('{Enter}')
-    await library.view.findByRole('button', { name: collectionNamed('Plants', 0) })
+    await library.view.findByRole('button', {
+      name: collectionNamed('Plants', 0)
+    })
     await expectNoCollection(library, 'Garden')
 
     const other = await onAnotherDevice({ login })
-    await other.view.findByRole('button', { name: collectionNamed('Plants', 0) })
+    await other.view.findByRole('button', {
+      name: collectionNamed('Plants', 0)
+    })
   })
 
   it('can be deleted without its bookmarks', async () => {
@@ -100,7 +106,9 @@ describe('Collections', () => {
     await press(library.view, 'Delete collection')
     await answer('Delete the "Kitchen" collection?', 'Move to trash')
     await expectMessage('Collection deleted, with 1 bookmark')
-    await library.view.findByRole('button', { name: collectionNamed('Trash', 1) })
+    await library.view.findByRole('button', {
+      name: collectionNamed('Trash', 1)
+    })
 
     await press(library.view, 'Undo')
     await expectMessage('Collection restored')
@@ -108,7 +116,9 @@ describe('Collections', () => {
     await expectList(library, ['Sourdough'])
     library.close()
     const other = await onAnotherDevice({ login })
-    await other.view.findByRole('button', { name: collectionNamed('Kitchen', 1) })
+    await other.view.findByRole('button', {
+      name: collectionNamed('Kitchen', 1)
+    })
   })
 
   it('opens all pages of one in new tabs, and asks first when they are many', async () => {

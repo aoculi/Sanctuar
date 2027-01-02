@@ -94,7 +94,9 @@ describe('Saving the page in front', () => {
     let popup = await openPage('popup')
     await expectOpen(popup)
     await press(popup.view, 'Collection: No collection')
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Kitchen' }))
+    await user.click(
+      await screen.findByRole('menuitemradio', { name: 'Kitchen' })
+    )
     await press(popup.view, 'Create')
     await popup.view.findByText('in Kitchen')
 
@@ -118,7 +120,9 @@ describe('Saving the page in front', () => {
     let popup = await openPage('popup')
     await expectOpen(popup)
     await press(popup.view, 'Collection: No collection')
-    await user.click(await screen.findByRole('menuitemradio', { name: 'Kitchen' }))
+    await user.click(
+      await screen.findByRole('menuitemradio', { name: 'Kitchen' })
+    )
     await press(popup.view, 'Create')
     await popup.view.findByText('Bookmark saved')
     sam.visit({ url: 'https://chess.example/', title: 'Chess' })
@@ -174,7 +178,9 @@ describe('Saving the page in front', () => {
 
   it('a double click on "Create" saves it once', async () => {
     const popup = await inPopup()
-    await user.dblClick(await popup.view.findByRole('button', { name: 'Create' }))
+    await user.dblClick(
+      await popup.view.findByRole('button', { name: 'Create' })
+    )
     await popup.view.findByText('Bookmark saved')
     await sam.settle()
     popup.close()
@@ -186,7 +192,9 @@ describe('Saving the page in front', () => {
     await fill(popup.view, 'Note', 'For Sunday')
     sam.trouble('PUT /vault/manifest', 'offline', Infinity)
     await press(popup.view, 'Create')
-    await expectMessage(/^The server did not answer, so this may or may not be saved/)
+    await expectMessage(
+      /^The server did not answer, so this may or may not be saved/
+    )
     expect(popup.view.getByLabelText('Note')).toHaveValue('For Sunday')
     sam.repair()
     await press(popup.view, 'Create')
@@ -279,7 +287,9 @@ describe('From the menu of the popup', () => {
     const popup = await inPopup()
     for (const title of ['Chess', 'Maps']) {
       await choose(popup, 'New blank bookmark')
-      await waitFor(() => expect(popup.view.getByLabelText('URL')).toHaveValue(''))
+      await waitFor(() =>
+        expect(popup.view.getByLabelText('URL')).toHaveValue('')
+      )
       expect(popup.view.getByLabelText('Title')).toHaveValue('')
       await fill(popup.view, 'Title', title)
       await fill(popup.view, 'URL', `https://${title}.example/`)
@@ -305,7 +315,10 @@ describe('From the menu of the popup', () => {
 
   it('reads the title again from the page that is open', async () => {
     const library = await createAccount('library', { login })
-    await addBookmark(library, { title: 'Old title', url: 'https://bread.example/new' })
+    await addBookmark(library, {
+      title: 'Old title',
+      url: 'https://bread.example/new'
+    })
     library.close()
     sam.visit({ url: 'https://bread.example/new', title: 'Rye &amp; co' })
     const popup = await openPage('popup')

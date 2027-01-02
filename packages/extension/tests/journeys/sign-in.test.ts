@@ -86,7 +86,9 @@ describe.each(WHERE)('Signing in and out in the %s', (where) => {
 
     await wait(30 * SECOND)
     await press(page.view, 'Unlock Vault')
-    await page.view.findByText(/^Too many tries\. Try again in (29|30) seconds\.$/)
+    await page.view.findByText(
+      /^Too many tries\. Try again in (29|30) seconds\.$/
+    )
 
     await wait(30 * SECOND)
     await press(page.view, 'Unlock Vault')

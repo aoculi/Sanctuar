@@ -64,7 +64,7 @@ export async function browserFetch(
   { address, userAgent }: { address: string; userAgent: string }
 ): Promise<Response> {
   const method = init.method ?? 'GET'
-  const own = init.headers as Record<string, string>
+  const own = (init.headers ?? {}) as Record<string, string>
   const device = {
     Origin: ORIGIN,
     'User-Agent': userAgent,
@@ -87,7 +87,11 @@ export async function browserFetch(
   if (preflight.status >= 300 || !isAllowedBy(preflight)) {
     throw blocked('origin')
   }
-  if (!list(allowed['access-control-allow-methods']).includes(method.toLowerCase()))
+  if (
+    !list(allowed['access-control-allow-methods']).includes(
+      method.toLowerCase()
+    )
+  )
     throw blocked('method')
   const allowedHeaders = list(allowed['access-control-allow-headers'])
   if (!asked.every((name) => allowedHeaders.includes(name.toLowerCase())))

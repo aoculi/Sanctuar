@@ -48,10 +48,7 @@ describe.each(WHERE)('Creating an account in the %s', (where) => {
     expectNeverSent(PASSWORD)
 
     // The other page is open too, without signing in again
-    await expectOpen(
-      await openPage(where === 'popup' ? 'library' : 'popup'),
-      0
-    )
+    await expectOpen(await openPage(where === 'popup' ? 'library' : 'popup'), 0)
   })
 
   it('works right after four wrong sign-ins', async () => {

@@ -302,7 +302,9 @@ export class Browser {
     const html = this.sites[address]
     if (html === undefined) {
       // Above all not the API that a developer runs on the default port
-      throw new TypeError(`Failed to fetch: no such site in this test: ${address}`)
+      throw new TypeError(
+        `Failed to fetch: no such site in this test: ${address}`
+      )
     }
     const response = new Response(html, {
       headers: { 'Content-Type': 'text/html; charset=utf-8' }
