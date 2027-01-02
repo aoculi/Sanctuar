@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { expect } from 'vitest'
 
 import { moveClock } from '../../../../api/tests/journeys/clock'
-import { currentBrowser, dialog, type Page } from './browser'
+import { currentBrowser, dialog, openBrowser, type Page } from './browser'
 import { server } from './server'
 
 export const LOGIN = 'sam@example.com'
@@ -80,6 +80,12 @@ export async function signIn(
   await fill(page.view, 'Email or username', login)
   await fill(page.view, 'Password', password)
   await press(page.view, 'Unlock Vault')
+}
+
+/** With the password, after the vault was locked */
+export async function unlock(page: Page, password = PASSWORD) {
+  await fill(page.view, 'Password', password)
+  await press(page.view, 'Unlock')
 }
 
 /** The vault is open, and shows this many bookmarks */
@@ -161,18 +167,18 @@ export async function addBookmark(page: Page, ...bookmarks: BookmarkInput[]) {
     await fill(form, 'Title', bookmark.title)
     await fill(form, 'URL', webAddress(bookmark))
     await press(form, 'Save')
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await expectClosed()
     await expectListed(page, bookmark.title)
   }
 }
 
-/** Titles in the list in front, in order */
+/** Titles in the list in front, in order. Each row has a checkbox with its title */
 export const titles = (page: Page) =>
   [
     ...page.element.querySelectorAll(
-      '[data-bookmark-row] a, [data-trash-row] a'
+      '[data-bookmark-row] [aria-label^="Select "], [data-trash-row] [aria-label^="Select "]'
     )
-  ].map((link) => link.querySelector('span')?.textContent ?? link.textContent)
+  ].map((box) => box.getAttribute('aria-label')!.slice('Select '.length))
 
 export const expectListed = (page: Page, ...wanted: string[]) =>
   waitFor(() => expect(titles(page)).toEqual(expect.arrayContaining(wanted)))
@@ -181,10 +187,44 @@ export const expectListed = (page: Page, ...wanted: string[]) =>
 export const expectList = (page: Page, wanted: string[]) =>
   waitFor(() => expect(titles(page)).toEqual(wanted))
 
+/** The row of a bookmark, in the list or in the trash */
+export async function row(page: Page, title: string) {
+  const box = await page.view.findByLabelText(`Select ${title}`)
+  return within(
+    box.closest<HTMLElement>('[data-bookmark-row], [data-trash-row]')!
+  )
+}
+
+export const select = async (page: Page, ...wanted: string[]) => {
+  for (const title of wanted) {
+    await user.click(await page.view.findByLabelText(`Select ${title}`))
+  }
+}
+
+/** No dialog is open any more, so what it did is saved */
+export const expectClosed = () =>
+  waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+/** A short message at the bottom of the page, also while a dialog is open */
+export const expectMessage = (text: Name) => screen.findByText(text)
+
+/**
+ * The same account on a browser that never saw it: what it shows comes from the
+ * server, and not from a copy on the device. It is in front from now on
+ */
+export async function onAnotherDevice(form?: Form, where: Where = 'library') {
+  await currentBrowser().settle()
+  const browser = await openBrowser()
+  const page = await openPage(where)
+  await signIn(page, form)
+  await expectOpen(page)
+  return Object.assign(page, { browser })
+}
+
 /** Answer the question in the dialog */
 export async function answer(question: Name, button: Name) {
   await press(await dialog(question), button)
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await expectClosed()
 }
 
 export async function deleteBookmark(page: Page, title: string) {
@@ -195,6 +235,25 @@ export async function deleteBookmark(page: Page, title: string) {
 
 export const openCollection = async (page: Page, name: string) =>
   press(page.view, collectionNamed(name))
+
+export async function createCollection(page: Page, name: string) {
+  await press(page.view, 'New collection')
+  await user.type(
+    await page.view.findByLabelText('Collection name'),
+    `${name}{Enter}`
+  )
+  await page.view.findByRole('button', { name: collectionNamed(name) })
+}
+
+/** Add tags in the form of a bookmark, which creates those that do not exist */
+export async function fillTags(form: View, ...tags: string[]) {
+  for (const tag of tags) {
+    const field = form.getByPlaceholderText('Add or create tags…')
+    await waitFor(() => expect(field).toBeEnabled())
+    await user.type(field, `${tag}{Enter}`)
+    await form.findByTitle(`Remove ${tag}`)
+  }
+}
 
 /** A new account, signed in on the browser in front, and its open page */
 export async function createAccount(where: Where = 'library', form?: Form) {

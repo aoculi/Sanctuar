@@ -97,6 +97,8 @@ export class Browser {
   allowsSites = true
   /** Web pages, for the extension to read: address -> HTML */
   sites: Record<string, string> = {}
+  /** Addresses that the extension itself contacted, other than the API */
+  contacted: string[] = []
 
   isOnline = true
   private troubles: { name: string; how: Trouble; left: number }[] = []
@@ -118,8 +120,37 @@ export class Browser {
     vi.stubGlobal('chrome', this.chrome)
     vi.stubGlobal('browser', undefined)
     vi.stubGlobal('fetch', this.fetch)
+    // What a popup does when it is done
+    vi.stubGlobal('close', () =>
+      setTimeout(() => this.pages.findLast(({ isOpen }) => isOpen)?.close())
+    )
+    document.onclick = this.followLink
+    this.catchDownloads()
     installLocks()
     return this
+  }
+
+  /** A click on a link, or the app clicking its own link to download a file */
+  private followLink = (event: Event) => {
+    const link = (event.target as Element).closest?.('a')
+    if (!link || event.defaultPrevented) return
+    event.preventDefault()
+    if (link.hasAttribute('download')) {
+      const content = this.files.get(link.href)
+      if (!content) throw new Error(`Nothing to download at ${link.href}`)
+      this.downloads.push({ name: link.download, content })
+    } else {
+      this.opened.push(link.href)
+    }
+  }
+
+  private files = new Map<string, Blob>()
+  private catchDownloads() {
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((content) => {
+      const address = `blob:${this.files.size}`
+      this.files.set(address, content as Blob)
+      return address
+    })
   }
 
   /** Start the background script, as the browser does when it starts */
@@ -267,6 +298,7 @@ export class Browser {
   }
 
   private fetchSite(address: string): Response {
+    this.contacted.push(address)
     const html = this.sites[address]
     if (html === undefined) {
       // Above all not the API that a developer runs on the default port
