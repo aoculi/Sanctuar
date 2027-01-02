@@ -7,6 +7,7 @@ import {
   sessions,
   users
 } from '../database/schema'
+import { getOldestSessionStart } from '../libs/jwt'
 
 /**
  * Find a session by JWT ID (jti)
@@ -57,9 +58,13 @@ export function createSession(
   )
 }
 
-/** Sessions that can still be used: neither ended nor expired */
+/** Sessions that can still be used: neither ended, nor expired, nor too old */
 const isActive = () =>
-  and(isNull(sessions.revokedAt), gte(sessions.expiresAt, Date.now()))
+  and(
+    isNull(sessions.revokedAt),
+    gte(sessions.expiresAt, Date.now()),
+    gte(sessions.createdAt, getOldestSessionStart())
+  )
 
 /**
  * List the active sessions of a user, last used first
@@ -81,53 +86,57 @@ export async function findActiveSessionsByUserId(userId: string) {
 }
 
 /**
- * Revoke one active session of a user
+ * Revoke other sessions of a user, if the credentials checked for it are still the
+ * stored ones and the session that asks has not ended meanwhile: a stolen session
+ * that the owner has just ended must not end theirs.
  * @param userId - The user ID: sessions of others are never touched
- * @param sessionId - The session ID to revoke
- * @returns True if there was such a session
+ * @param authHash - The user's auth_hash that the login key was checked against
+ * @param currentJwtId - JWT ID of the session that asks, which stays
+ * @param sessionId - The only session to revoke. All others if undefined
+ * @returns How many sessions were revoked, or undefined if nothing was allowed
  */
-export async function revokeUserSession(
+export function revokeOtherSessions(
   userId: string,
-  sessionId: string
-): Promise<boolean> {
-  const revoked = await db
-    .update(sessions)
-    .set({ revokedAt: Date.now() })
-    .where(
-      and(
-        eq(sessions.userId, userId),
-        eq(sessions.sessionId, sessionId),
-        isActive()
-      )
-    )
-    .returning({ sessionId: sessions.sessionId })
+  authHash: string,
+  currentJwtId: string,
+  sessionId?: string
+): number | undefined {
+  // Transactions are synchronous in bun:sqlite: nothing in here may be async
+  return db.transaction(
+    (tx) => {
+      const allowed = tx
+        .select({ userId: users.userId })
+        .from(users)
+        .innerJoin(sessions, eq(sessions.userId, users.userId))
+        .where(
+          and(
+            eq(users.userId, userId),
+            eq(users.authHash, authHash),
+            eq(sessions.jwtId, currentJwtId),
+            isActive()
+          )
+        )
+        .get()
+      if (!allowed) return undefined
 
-  return revoked.length > 0
-}
-
-/**
- * Revoke all active sessions of a user but one
- * @param userId - The user ID: sessions of others are never touched
- * @param keepJwtId - JWT ID of the session to keep
- * @returns How many sessions were revoked
- */
-export async function revokeOtherUserSessions(
-  userId: string,
-  keepJwtId: string
-): Promise<number> {
-  const revoked = await db
-    .update(sessions)
-    .set({ revokedAt: Date.now() })
-    .where(
-      and(
-        eq(sessions.userId, userId),
-        ne(sessions.jwtId, keepJwtId),
-        isActive()
-      )
-    )
-    .returning({ sessionId: sessions.sessionId })
-
-  return revoked.length
+      return tx
+        .update(sessions)
+        .set({ revokedAt: Date.now() })
+        .where(
+          and(
+            eq(sessions.userId, userId),
+            ne(sessions.jwtId, currentJwtId),
+            sessionId === undefined
+              ? undefined
+              : eq(sessions.sessionId, sessionId),
+            isActive()
+          )
+        )
+        .returning({ sessionId: sessions.sessionId })
+        .all().length
+    },
+    { behavior: 'immediate' }
+  )
 }
 
 /**
@@ -148,8 +157,14 @@ export async function revokeSessionByJwtId(jwtId: string): Promise<void> {
  * @param beforeTimestamp - Delete sessions expired before this timestamp
  * @returns Number of deleted sessions
  */
-async function deleteExpiredSessions(beforeTimestamp: number): Promise<void> {
-  await db.delete(sessions).where(lt(sessions.expiresAt, beforeTimestamp))
+export async function deleteExpiredSessions(
+  beforeTimestamp: number
+): Promise<number> {
+  const deleted = await db
+    .delete(sessions)
+    .where(lt(sessions.expiresAt, beforeTimestamp))
+    .returning({ sessionId: sessions.sessionId })
+  return deleted.length
 }
 
 /**

@@ -75,6 +75,20 @@ describe('withHashingMemory', () => {
     expect(await withHashingMemory(100, async () => 'ok')).toBe('ok')
   })
 
+  it('lets only a few of the jobs that run alone wait', async () => {
+    config.argon2.concurrency.maxQueuedAlone = 1
+    const jobs = [makeJob(1000), makeJob(1000)]
+    await expect(withHashingMemory(1000, async () => {})).rejects.toMatchObject(
+      { name: ERROR_NAMES.BUSY }
+    )
+    // Everyone else can still wait
+    jobs.push(makeJob(100))
+
+    jobs.forEach((job) => job.release())
+    await Promise.all(jobs.map((job) => job.done))
+    expect(await withHashingMemory(1000, async () => 'ok')).toBe('ok')
+  })
+
   it('frees the memory of a job that fails', async () => {
     for (let i = 0; i < 5; i++) {
       await expect(

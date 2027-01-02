@@ -23,7 +23,7 @@ import { STORAGE_KEYS } from '@/lib/constants'
 import { deriveLoginKey, zeroize } from '@/lib/crypto'
 import { openVaultData, protectLocalCopy } from '@/lib/localCopy'
 import { createEmptyManifest, encryptManifest } from '@/lib/manifest'
-import { storeWrappedMk } from '@/lib/sessionBootstrap'
+import { updateSession } from '@/lib/sessionBootstrap'
 import {
   registerAccount,
   signIn,
@@ -67,6 +67,7 @@ export const useQueryAuth = () => {
       setPhase('fetching')
       let encryptedManifest: VaultManifestResponse | null = null
       let hasNoManifest = false
+      let fetchError: unknown
       try {
         encryptedManifest = await fetchVaultManifest(token).catch(() => null)
 
@@ -75,10 +76,16 @@ export const useQueryAuth = () => {
           await fetchVault(token)
           encryptedManifest = await fetchVaultManifest(token).catch((error) => {
             hasNoManifest = (error as ApiError)?.status === 404
+            if (!hasNoManifest) fetchError = error
             return null
           })
         }
-        await protectLocalCopy({ loginData, uek, encryptedManifest })
+        await protectLocalCopy({
+          loginData,
+          uek,
+          encryptedManifest,
+          fetchError
+        })
       } catch (error) {
         fetchLogout(token).catch(() => {})
         throw error
@@ -90,7 +97,7 @@ export const useQueryAuth = () => {
       if (previous?.userId && previous.userId !== loginData.user_id) {
         await clearStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST)
       }
-      await setSession(loginData)
+      await setSession(loginData, { hasLoginKey: !needsSwitch })
 
       // Signing in again after a browser restart, without a PIN: the session
       // from before is no longer used
@@ -108,11 +115,14 @@ export const useQueryAuth = () => {
         kdf: loginData.kdf,
         wrappedMk: loginData.wrapped_mk
       })
-      if (newWrappedMk) await storeWrappedMk(newWrappedMk)
+      if (newWrappedMk) await updateSession({ wrappedMk: newWrappedMk })
 
       // Only now: opening the vault proved that this login key is right
-      if (loginKey) {
-        await switchToLoginKey(credentials, loginData.token, loginKey)
+      if (
+        loginKey &&
+        (await switchToLoginKey(credentials, loginData.token, loginKey))
+      ) {
+        await updateSession({ hasLoginKey: true })
       }
 
       // Phase 4: Decrypt the manifest, or create an empty one. Accounts can

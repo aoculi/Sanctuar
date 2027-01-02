@@ -40,6 +40,13 @@ export const users = sqliteTable(
     wmkCiphertext: blob('wmk_ciphertext', { mode: 'buffer' }),
     wmkLabel: text('wmk_label').notNull().default('wmk_v1'),
 
+    // Names the vault key, once a password change has replaced the first one.
+    // The manifest is then only accepted from a client that has this key
+    keyId: text('key_id'),
+    // The keys before it, encrypted with it. The history needs them: losing this
+    // makes versions from before the change unreadable for good
+    oldKeys: text('old_keys'),
+
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull()
   },
@@ -198,6 +205,10 @@ export const manifestLineage = sqliteTable(
   ]
 )
 
+// bookmarks, tags and bookmark_tags are unused: the vault is one encrypted
+// manifest, and no extension ever wrote here. Their routes are gone. The tables
+// stay: taking them out of this file makes the next migration drop them, and an
+// older version of the API, after a rollback, needs them to delete an account
 export const bookmarks = sqliteTable('bookmarks', {
   itemId: text('item_id').primaryKey(),
   vaultId: text('vault_id')

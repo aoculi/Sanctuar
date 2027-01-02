@@ -1,7 +1,11 @@
 // Authentication middleware - verifies JWT tokens and attaches user info to context
 import { Context, Next } from 'hono'
 import { ERROR_MESSAGES, logError, SESSION_ERROR_CODES } from '../libs/errors'
-import { verifyToken, verifyTokenForRefresh } from '../libs/jwt'
+import {
+  getOldestSessionStart,
+  verifyToken,
+  verifyTokenForRefresh
+} from '../libs/jwt'
 import * as sessionRepository from '../repositories/session.repository'
 import * as userRepository from '../repositories/user.repository'
 
@@ -62,6 +66,18 @@ function requireSession(verify: typeof verifyToken) {
           {
             error: ERROR_MESSAGES.SESSION_EXPIRED,
             code: SESSION_ERROR_CODES.SESSION_EXPIRED
+          },
+          401
+        )
+      }
+
+      // After the check above: a device that nobody has used for a month may be
+      // lost, and has to erase its copy of the vault however old the session is
+      if (session.createdAt < getOldestSessionStart()) {
+        return c.json(
+          {
+            error: ERROR_MESSAGES.SESSION_TOO_OLD,
+            code: SESSION_ERROR_CODES.SESSION_TOO_OLD
           },
           401
         )

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
+import { addPasswordAccount } from '../../helpers/auth'
 import { testUsers, testWmk } from '../../helpers/fixtures'
 import { clearDatabase, createTestDatabase } from '../../helpers/setup'
 import { generateHeaders } from '../../helpers/utils'
@@ -28,7 +29,7 @@ describe('POST /user/wmk', () => {
     clearDatabase(sqlite)
     clearRateLimits()
     // Register and login to get token
-    await client.auth.register.$post({ json: testUsers.alice })
+    await addPasswordAccount(sqlite, testUsers.alice)
     const loginRes = await client.auth.login.$post({
       json: testUsers.alice
     })
@@ -266,7 +267,7 @@ describe('POST /user/wmk', () => {
     )
 
     // Register and login as Bob
-    await client.auth.register.$post({ json: testUsers.bob })
+    await addPasswordAccount(sqlite, testUsers.bob)
     const bobLoginRes = await client.auth.login.$post({
       json: testUsers.bob
     })
@@ -305,7 +306,7 @@ describe('POST /user/wmk', () => {
 
   it('should return null wrapped_mk before upload', async () => {
     // Register new user
-    await client.auth.register.$post({ json: testUsers.charlie })
+    await addPasswordAccount(sqlite, testUsers.charlie)
 
     // Login without uploading WMK
     const loginRes = await client.auth.login.$post({

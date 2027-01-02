@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
 import {
+  addPasswordAccount,
   expireDbSession,
   getJwtId,
   signExpiredAccessToken
@@ -31,7 +32,7 @@ describe('POST /auth/logout', () => {
     clearDatabase(sqlite)
     clearRateLimits()
     // Register and login
-    await client.auth.register.$post({ json: testUsers.alice })
+    await addPasswordAccount(sqlite, testUsers.alice)
     const loginRes = await client.auth.login.$post({
       json: testUsers.alice
     })
@@ -131,7 +132,10 @@ describe('POST /auth/logout', () => {
   it('should revoke the session with an expired access token', async () => {
     const expiredToken = await signExpiredAccessToken(userId, getJwtId(token))
 
-    const res = await client.auth.logout.$post({}, generateHeaders(expiredToken))
+    const res = await client.auth.logout.$post(
+      {},
+      generateHeaders(expiredToken)
+    )
     expect(res.status).toBe(200)
 
     // Neither the expired token nor the original one can revive the session

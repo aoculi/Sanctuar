@@ -37,15 +37,20 @@ import Text from '@/components/ui/Text'
 
 import styles from './styles.module.css'
 
-type AutoLockTimeout =
-  | '1min'
-  | '2min'
-  | '5min'
-  | '10min'
-  | '20min'
-  | '30min'
-  | '1h'
-  | 'never'
+const AUTO_LOCK_TIMEOUTS = {
+  '1min': '1 minute',
+  '2min': '2 minutes',
+  '5min': '5 minutes',
+  '10min': '10 minutes',
+  '20min': '20 minutes',
+  '30min': '30 minutes',
+  '1h': '1 hour'
+}
+type AutoLockTimeout = keyof typeof AUTO_LOCK_TIMEOUTS
+
+/** Earlier versions stored 'never' by themselves: see parseAutoLockTimeout() */
+const toAutoLockTimeout = (stored: string): AutoLockTimeout =>
+  stored in AUTO_LOCK_TIMEOUTS ? (stored as AutoLockTimeout) : '20min'
 
 interface SettingsFields {
   apiUrl: string
@@ -132,17 +137,14 @@ export default function Settings() {
           if (settings.useCodePin && !hasPinStore) {
             await updateSettings({
               ...settings,
-              useCodePin: false,
-              autoLockTimeout: 'never'
+              useCodePin: false
             })
           }
 
           // Load user-specific settings when authenticated
           const loadedFields: SettingsFields = {
             apiUrl: apiUrl,
-            autoLockTimeout: actualUseCodePin
-              ? (settings.autoLockTimeout as AutoLockTimeout) || '20min'
-              : 'never',
+            autoLockTimeout: toAutoLockTimeout(settings.autoLockTimeout),
             useCodePin: actualUseCodePin
           }
           setFields(loadedFields)
@@ -217,22 +219,14 @@ export default function Settings() {
       // Create PIN store (setupPin now stores internally with user-specific key)
       await setupPin(pin, keystoreData, session.userId, vaultId)
 
-      // Adjust auto-lock timeout if needed
-      const newTimeout =
-        fields.autoLockTimeout === 'never' ? '20min' : fields.autoLockTimeout
-
       // Update fields state
-      const updatedFields = {
-        ...fields,
-        useCodePin: true,
-        autoLockTimeout: newTimeout
-      }
+      const updatedFields = { ...fields, useCodePin: true }
       setFields(updatedFields)
 
       // Save settings using current settings from context, not fields state
       const settingsToSave = {
         showHiddenBookmarks: settings.showHiddenBookmarks,
-        autoLockTimeout: newTimeout,
+        autoLockTimeout: fields.autoLockTimeout,
         useCodePin: true
       }
 
@@ -262,11 +256,7 @@ export default function Settings() {
     }
 
     // PIN is valid, disable PIN mode
-    const newFields = {
-      ...fields,
-      useCodePin: false,
-      autoLockTimeout: 'never' as AutoLockTimeout
-    }
+    const newFields = { ...fields, useCodePin: false }
     setFields(newFields)
 
     await removePin(session.userId)
@@ -274,7 +264,7 @@ export default function Settings() {
     // Save settings - only pass Settings properties, not fields (which includes apiUrl)
     await updateSettings({
       showHiddenBookmarks: settings.showHiddenBookmarks,
-      autoLockTimeout: 'never',
+      autoLockTimeout: fields.autoLockTimeout,
       useCodePin: false
     })
 
@@ -319,7 +309,8 @@ export default function Settings() {
       // Use current settings from context for all values to ensure consistency
       const settingsToSave = {
         showHiddenBookmarks: settings.showHiddenBookmarks,
-        autoLockTimeout: autoLockTimeout || settings.autoLockTimeout || '20min',
+        autoLockTimeout:
+          autoLockTimeout || toAutoLockTimeout(settings.autoLockTimeout),
         useCodePin:
           useCodePin !== undefined ? useCodePin : settings.useCodePin || false
       }
@@ -554,37 +545,36 @@ export default function Settings() {
                   <Text size='2' color='light'>
                     {fields.useCodePin
                       ? 'Unlocks the vault after an auto-lock or a browser restart.'
-                      : 'Without a PIN, your password is needed after each browser restart.'}
+                      : 'Without a PIN, your password is needed after an auto-lock or a browser restart.'}
                   </Text>
                 </div>
 
-                {fields.useCodePin && (
-                  <div className={styles.field}>
-                    <Text as='label' size='3' weight='medium'>
-                      Auto-lock Timeout
-                    </Text>
-                    <Select
-                      value={fields.autoLockTimeout}
-                      onChange={(e) =>
-                        handleAutoLockTimeoutChange(
-                          e.target.value as AutoLockTimeout
-                        )
-                      }
-                      disabled={isSavingSecurity}
-                    >
-                      <option value='1min'>1 minute</option>
-                      <option value='2min'>2 minutes</option>
-                      <option value='5min'>5 minutes</option>
-                      <option value='10min'>10 minutes</option>
-                      <option value='20min'>20 minutes</option>
-                      <option value='30min'>30 minutes</option>
-                      <option value='1h'>1 hour</option>
-                    </Select>
-                    <Text size='2' color='light'>
-                      Automatically lock the vault after inactivity
-                    </Text>
-                  </div>
-                )}
+                <div className={styles.field}>
+                  <Text as='label' size='3' weight='medium'>
+                    Auto-lock Timeout
+                  </Text>
+                  <Select
+                    aria-label='Auto-lock Timeout'
+                    value={fields.autoLockTimeout}
+                    onChange={(e) =>
+                      handleAutoLockTimeoutChange(
+                        e.target.value as AutoLockTimeout
+                      )
+                    }
+                    disabled={isSavingSecurity}
+                  >
+                    {Object.entries(AUTO_LOCK_TIMEOUTS).map(
+                      ([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      )
+                    )}
+                  </Select>
+                  <Text size='2' color='light'>
+                    Automatically lock the vault after inactivity
+                  </Text>
+                </div>
 
                 <ActiveSessions />
 

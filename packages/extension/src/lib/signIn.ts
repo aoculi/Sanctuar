@@ -144,17 +144,20 @@ export async function signIn(input: Credentials): Promise<SignInResult> {
  *
  * A failure is not reported: the account still works, and the next sign-in
  * tries again, or finds out that only the answer got lost.
+ * @returns Whether the account is known to be switched
  */
 export async function switchToLoginKey(
   { login, password }: Credentials,
   token: string,
   loginKey: string
-): Promise<void> {
+): Promise<boolean> {
   try {
     await fetchUpgrade(token, { password, auth_key: loginKey })
     await rememberLoginKeyAccount(login)
+    return true
   } catch (error) {
     console.warn('Failed to switch the account to a login key:', error)
+    return false
   }
 }
 

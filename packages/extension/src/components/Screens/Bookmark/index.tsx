@@ -17,7 +17,12 @@ import { useConfirmDuplicate } from '@/components/hooks/useConfirmDuplicate'
 import { useCollections } from '@/components/hooks/useCollections'
 import usePopupSize from '@/components/hooks/usePopupSize'
 import { describeFailure } from '@/lib/errors'
-import { captureCurrentPage, refreshBookmarkMetadata } from '@/lib/pageCapture'
+import {
+  captureCurrentPage,
+  refreshBookmarkMetadata,
+  type MetadataResponse
+} from '@/lib/pageCapture'
+import { requestSiteAccess, SITE_ACCESS_REFUSED } from '@/lib/siteAccess'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { getStorageItem, setStorageItem } from '@/lib/storage'
 import { openExtensionPage } from '@/lib/tabs'
@@ -112,6 +117,8 @@ export default function Bookmark() {
   const hasLoadedRef = useRef(false)
   /** What the form creates gets this id, however often it has to be sent */
   const newIdRef = useRef(generateId())
+  /** Normalized address of the page the popup was opened on, once captured */
+  const currentPageRef = useRef<string | null>(null)
 
   // Find the bookmark being edited (by selectedBookmark ID or by URL match)
   let bookmark =
@@ -179,6 +186,7 @@ export default function Bookmark() {
         // Check if this page is already saved (ignoring tracking params,
         // www., trailing slash, #fragment, http vs https)
         const normalized = normalizeUrl(result.bookmark.url)
+        currentPageRef.current = normalized
         const existing = bookmarks.find(
           (b) => normalizeUrl(b.url) === normalized
         )
@@ -233,16 +241,30 @@ export default function Bookmark() {
     loadCurrentPage()
   }, [selectedBookmark, toast, bookmarks, manifestLoading, settingsLoading])
 
-  const handleRefreshMetadata = async () => {
-    if (!initialFormData.url?.trim()) {
-      return
+  /** From the page itself if it is open here, which needs no permission */
+  const readMetadata = async (url: string): Promise<MetadataResponse> => {
+    if (normalizeUrl(url) !== currentPageRef.current) {
+      // First: the browser only asks right after the click
+      return (await requestSiteAccess())
+        ? refreshBookmarkMetadata(url)
+        : { ok: false, error: SITE_ACCESS_REFUSED }
     }
+    const page = await captureCurrentPage()
+    if (!page.ok) return page
+    const { title, picture, description = '' } = page.bookmark
+    return { ok: true, title, favicon: picture, description }
+  }
 
+  const handleRefreshMetadata = async () => {
+    const url = initialFormData.url?.trim()
+    if (!url) return
+
+    const reading = readMetadata(url)
     setIsRefreshing(true)
     toast.clear()
 
     try {
-      const result = await refreshBookmarkMetadata(initialFormData.url.trim())
+      const result = await reading
       if (result.ok) {
         setInitialFormData((prev) => ({
           ...prev,

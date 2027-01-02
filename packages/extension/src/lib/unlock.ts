@@ -10,11 +10,17 @@
 import type { KdfParams } from '@/api/auth-api'
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { apiClient, createApiError, type ApiError } from '@/lib/api'
-import { AAD_LABELS, AEAD, constructAadWmk, STORAGE_KEYS } from '@/lib/constants'
+import {
+  AAD_LABELS,
+  AEAD,
+  constructAadWmk,
+  STORAGE_KEYS
+} from '@/lib/constants'
 import {
   base64ToUint8Array,
   zeroize as cryptoZeroize,
   decryptAEAD,
+  deriveKeyId,
   deriveSubKeys,
   encryptAEAD,
   uint8ArrayToBase64
@@ -30,31 +36,13 @@ import {
   openMakWithPin,
   PIN_ERRORS,
   PinRevokedError,
+  removePin,
   setupPin,
   WrongPinError
 } from '@/lib/pin'
 import { withSessionLock } from '@/lib/sessionLock'
-import {
-  getPinStore,
-  getStorageItem,
-  setStorageItem,
-  type AadContext
-} from '@/lib/storage'
-
-/**
- * Reset the auto-lock timer by updating session.createdAt to current time
- */
-export function resetLockTimer(): Promise<void> {
-  return withSessionLock(async () => {
-    const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-    if (session?.userId && session?.token) {
-      await setStorageItem(STORAGE_KEYS.SESSION, {
-        ...session,
-        createdAt: Date.now()
-      })
-    }
-  })
-}
+import { getPinStore, getStorageItem, type AadContext } from '@/lib/storage'
+import { OutdatedKeyError, storeVaultKey } from '@/lib/vaultLock'
 
 /**
  * Vault key, in chrome.storage.session while the vault is unlocked
@@ -202,7 +190,8 @@ export async function unlock(input: UnlockInput): Promise<UnlockResult> {
       mak: uint8ArrayToBase64(mak),
       aadContext
     }
-    await setStorageItem(STORAGE_KEYS.KEYSTORE, keystoreData)
+    const keyId = deriveKeyId(mak)
+    await withSessionLock(() => storeVaultKey(keystoreData, keyId))
 
     // Lift the PIN lockout. A PIN that needs the server's half stays locked out
     // until renewPin() has set a new one.
@@ -273,6 +262,7 @@ export async function unlockWithPin(pin: string): Promise<UnlockResult> {
     aadContext: pinStore.aadContext
   }
 
+  const { userId } = session
   await withSessionLock(async () => {
     // Logged out in another page meanwhile: the key must not come back
     const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
@@ -281,12 +271,14 @@ export async function unlockWithPin(pin: string): Promise<UnlockResult> {
       cryptoZeroize(mak)
       throw new Error('No session found')
     }
-    // The idle timer first, or the next check could lock the vault right away
-    await setStorageItem(STORAGE_KEYS.SESSION, {
-      ...current,
-      createdAt: Date.now()
-    })
-    await setStorageItem(STORAGE_KEYS.KEYSTORE, keystoreData)
+    try {
+      await storeVaultKey(keystoreData, deriveKeyId(mak))
+    } catch (error) {
+      cryptoZeroize(mak)
+      // It can only ever open the key from before
+      if (error instanceof OutdatedKeyError) await removePin(userId)
+      throw error
+    }
   })
   await resetLockState(session.userId)
 

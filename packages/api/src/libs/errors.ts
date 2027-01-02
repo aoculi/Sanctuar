@@ -11,6 +11,9 @@ export const ERROR_MESSAGES = {
   UPGRADE_REQUIRED: 'Upgrade this account to a login key first',
   VAULT_NOT_INITIALIZED: 'Unlock the vault once before changing the login',
   WMK_NOT_REWRAPPED: 'Wrapped master key must be made with the new password',
+  VAULT_KEY_CHANGED:
+    'The key of this vault changed with the password. Update the extension, then log out and sign in again.',
+  VAULT_CHANGED: 'The vault was changed by another request at the same time',
   WMK_EXISTS: 'Wrapped master key already set',
   SERVER_BUSY: 'Server is busy. Please try again in a moment.',
   BODY_TOO_LARGE: 'Request body too large',
@@ -18,7 +21,11 @@ export const ERROR_MESSAGES = {
   INVALID_SESSION: 'Invalid session',
   SESSION_REVOKED: 'Session has been revoked',
   SESSION_EXPIRED: 'Session has expired',
-  SESSION_NOT_FOUND: 'No such active session',
+  SESSION_TOO_OLD: 'Sign in again: this session has reached its maximum length',
+  UPDATE_TO_SIGN_UP:
+    'Creating an account needs a newer version of the extension. Please update it.',
+  UPDATE_TO_SIGN_OUT:
+    'Signing out other devices now needs your password. Update the extension.',
   USE_LOGOUT: 'Use POST /auth/logout to end the current session',
   ACCOUNT_DELETED: 'This account was deleted',
   INVALID_TOKEN: 'Invalid or expired token',
@@ -29,12 +36,15 @@ export const ERROR_MESSAGES = {
  * Sent as `code` along with a 401, for what the device has to do next:
  * - token_invalid: refresh the access token
  * - session_revoked, session_expired: sign in again
+ * - session_too_old: in use, but started too long ago. Keep the copy of the vault,
+ *   and sign in again
  * - account_deleted: erase everything about the account
  */
 export const SESSION_ERROR_CODES = {
   TOKEN_INVALID: 'token_invalid',
   SESSION_REVOKED: 'session_revoked',
   SESSION_EXPIRED: 'session_expired',
+  SESSION_TOO_OLD: 'session_too_old',
   ACCOUNT_DELETED: 'account_deleted'
 } as const
 

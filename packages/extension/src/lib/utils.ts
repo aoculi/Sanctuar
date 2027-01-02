@@ -71,7 +71,10 @@ export function normalizeUrl(url: string): string {
 /**
  * "3 weeks ago", "yesterday"… for a past epoch-ms timestamp
  */
-export function formatRelativeTime(timestamp: number, now = Date.now()): string {
+export function formatRelativeTime(
+  timestamp: number,
+  now = Date.now()
+): string {
   const seconds = Math.round((timestamp - now) / 1000)
   // English like the text around it, whatever the language of the browser
   const rtf = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
@@ -94,17 +97,6 @@ export function formatRelativeTime(timestamp: number, now = Date.now()): string 
 /** "1 bookmark", "2 bookmarks" */
 export const countOf = (count: number, noun: string) =>
   `${count} ${noun}${count === 1 ? '' : 's'}`
-
-/**
- * Icon stored with a bookmark (captured from the tab), or null if it has none.
- * Nothing is guessed from the bookmark's URL, not even the site's own
- * /favicon.ico: loading those while the library is displayed would tell every
- * such site, and the network, what is in the vault. A stored icon that is a
- * remote URL rather than a data: URL is still loaded from there.
- */
-export function getFaviconUrl(picture?: string): string | null {
-  return picture?.trim() || null
-}
 
 /**
  * Generate a unique ID for bookmarks and tags

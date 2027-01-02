@@ -15,7 +15,7 @@ export type PendingSave = {
   sentAt: number
 }
 
-/** Longer than a save can take, retry included: see getSaveTimeout */
+/** Longer than a save can take, retry included: see getUploadTime */
 const MAX_AGE_MS = 60 * 60 * 1000
 
 export async function rememberSave(

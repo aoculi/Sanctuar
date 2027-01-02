@@ -4,7 +4,8 @@ import { useMemo } from 'react'
 import { setDraggedBookmarks } from '@/lib/bookmarkDrag'
 import { createTagMap, getTagNameFromMap } from '@/lib/bookmarkUtils'
 import type { Bookmark, Tag } from '@/lib/types'
-import { getFaviconUrl, getHostname } from '@/lib/utils'
+import { getIconUrl } from '@/lib/icons'
+import { getHostname } from '@/lib/utils'
 import { isBookmarklet, isWebUrl } from '@/lib/validation'
 
 import TagItem from '@/components/parts/Tags/TagItem'
@@ -42,7 +43,6 @@ export default function BookmarkRow({
 }: BookmarkRowProps) {
   const tagMap = useMemo(() => createTagMap(tags), [tags])
   const hostname = getHostname(bookmark.url)
-  const faviconUrl = getFaviconUrl(bookmark.picture)
 
   const bookmarkTags = useMemo(() => {
     return bookmark.tags
@@ -64,6 +64,7 @@ export default function BookmarkRow({
   const isBlocked = !isWebUrl(bookmark.url)
   // Without a link, the checkbox and buttons are all that Tab can reach
   const isLight = isFar && !isBlocked
+  const faviconUrl = isLight ? null : getIconUrl(bookmark.picture, bookmark.url)
 
   const content = (
     <>

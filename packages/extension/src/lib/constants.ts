@@ -101,7 +101,9 @@ export const KEY_DERIVATION = {
   auth_info: 'VAULT/AUTH v1',
   pin_proof_info: 'VAULT/PIN-PROOF v1',
   pin_key_info: 'VAULT/PIN-KEY v1',
-  pin_seal_info: 'VAULT/PIN-SEAL v1'
+  pin_seal_info: 'VAULT/PIN-SEAL v1',
+  key_id_info: 'VAULT/KEY-ID v1',
+  old_keys_info: 'VAULT/OLD-KEYS v1'
 }
 
 // Storage keys. All in chrome.storage.local, on disk, except SESSION_AREA_KEYS
@@ -110,6 +112,7 @@ export const STORAGE_KEYS = {
   SESSION: 'session',
   KEYSTORE: 'keystore', // The vault key. Present = unlocked
   PIN_SHARE: 'pin_share', // The server's half of the PIN unlock, for auto-locks while offline (see lib/pin)
+  LAST_ACTIVITY: 'last_activity', // When the unlocked vault was last used (see lib/idleLock)
   ENCRYPTED_MANIFEST: 'encrypted_manifest', // The only local copy of the manifest
   PENDING_SAVE: 'pending_save', // The last save, until it is known how it ended (see lib/pendingSave)
   API_URL: 'api_url', // Global API URL setting (not user-specific)
@@ -125,7 +128,8 @@ export const STORAGE_KEYS = {
  */
 export const SESSION_AREA_KEYS: readonly string[] = [
   STORAGE_KEYS.KEYSTORE,
-  STORAGE_KEYS.PIN_SHARE
+  STORAGE_KEYS.PIN_SHARE,
+  STORAGE_KEYS.LAST_ACTIVITY
 ]
 
 /**

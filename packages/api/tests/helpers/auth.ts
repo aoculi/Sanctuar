@@ -1,7 +1,10 @@
+import { randomBytes } from 'node:crypto'
 import { decodeJwt, SignJWT } from 'jose'
+import { nanoid } from 'nanoid'
 import type { Database } from 'bun:sqlite'
 import { expect } from 'bun:test'
 import { config } from '../../src/config'
+import { hashPassword } from '../../src/libs/crypto'
 import { parseExpirationToMs } from '../../src/libs/jwt'
 
 export type LoginResult = {
@@ -20,22 +23,46 @@ export type RefreshResult = {
 }
 
 /**
- * Register (ignores 409 if already exists) and login; returns login payload.
+ * An account from before login keys, which still logs in with its password. They
+ * can no longer be made through the API.
  */
-export async function registerAndLogin(
+export async function addPasswordAccount(
+  sqlite: Database,
+  { login, password }: { login: string; password: string }
+): Promise<string> {
+  const userId = `u_${nanoid(21)}`
+  const { memoryCost, timeCost, parallelism } = config.argon2.kdf
+  sqlite.run(
+    `INSERT INTO users (user_id, login, auth_scheme, auth_hash, kdf_algo,
+       kdf_salt, kdf_m, kdf_t, kdf_p, hkdf_salt, created_at, updated_at)
+     VALUES (?, ?, 1, ?, 'argon2id', ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      userId,
+      login,
+      await hashPassword(password),
+      randomBytes(32),
+      memoryCost,
+      timeCost,
+      parallelism,
+      randomBytes(16),
+      Date.now(),
+      Date.now()
+    ]
+  )
+  return userId
+}
+
+/** Add an account from before login keys and login; returns login payload. */
+export async function addAccountAndLogin(
+  sqlite: Database,
   client: {
     auth: {
-      register: { $post: (args: { json: unknown }) => Promise<Response> }
       login: { $post: (args: { json: unknown }) => Promise<Response> }
     }
   },
   credentials: { login: string; password: string }
 ): Promise<LoginResult> {
-  const registerRes = await client.auth.register.$post({ json: credentials })
-  if (registerRes.status !== 201 && registerRes.status !== 409) {
-    throw new Error(`Unexpected register status: ${registerRes.status}`)
-  }
-
+  await addPasswordAccount(sqlite, credentials)
   const loginRes = await client.auth.login.$post({ json: credentials })
   expect(loginRes.status).toBe(200)
   return (await loginRes.json()) as LoginResult
@@ -83,9 +110,10 @@ export function getDbSessionExpiresAt(
   jwtId: string
 ): number | undefined {
   const row = sqlite
-    .query<{ expires_at: number }, [string]>(
-      'SELECT expires_at FROM sessions WHERE jwt_id = ?'
-    )
+    .query<
+      { expires_at: number },
+      [string]
+    >('SELECT expires_at FROM sessions WHERE jwt_id = ?')
     .get(jwtId)
   return row?.expires_at
 }

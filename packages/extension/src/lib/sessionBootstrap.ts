@@ -84,7 +84,8 @@ export async function bootstrapAuthSession(
     const updatedSession: AuthSession = {
       ...session,
       token: refreshResponse.token,
-      expiresAt: refreshResponse.expires_at
+      expiresAt: refreshResponse.expires_at,
+      createdAt: now
     }
     return {
       kind: 'ready',
@@ -124,11 +125,12 @@ export function storeRefreshedToken(
     if (!current?.token) return null
     if (current.token !== refreshedFrom) return current
 
-    const { unknownToServer: _, ...known } = current
+    const { unknownToServer: _, isTooOld: __, ...known } = current
     const updated: AuthSession = {
       ...known,
       token: refreshed.token,
-      expiresAt: refreshed.expires_at
+      expiresAt: refreshed.expires_at,
+      createdAt: Date.now()
     }
     await setStorageItem(STORAGE_KEYS.SESSION, updated)
     return updated
@@ -136,24 +138,32 @@ export function storeRefreshedToken(
 }
 
 /**
- * A first unlock makes the wrapped master key after the login answer: keep it,
- * as changing the password needs it
+ * For what a sign-in finds out after the login answer: the wrapped master key that
+ * a first unlock makes, and that the account was switched to a login key
  */
-export function storeWrappedMk(wrappedMk: string): Promise<void> {
+export function updateSession(
+  changes: Partial<Pick<AuthSession, 'wrappedMk' | 'hasLoginKey'>>
+): Promise<void> {
   return withSessionLock(async () => {
     const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
     if (!current?.token) return
-    await setStorageItem(STORAGE_KEYS.SESSION, { ...current, wrappedMk })
+    await setStorageItem(STORAGE_KEYS.SESSION, { ...current, ...changes })
   })
 }
 
-export function loginResponseToSession(response: LoginResponse): AuthSession {
+export function loginResponseToSession(
+  response: LoginResponse,
+  { hasLoginKey }: { hasLoginKey: boolean }
+): AuthSession {
   return {
     userId: response.user_id,
     token: response.token,
     expiresAt: response.expires_at,
-    createdAt: response.created_at,
+    // Not the time of the server: it is compared with the clock of this device
+    createdAt: Date.now(),
     kdf: response.kdf,
-    wrappedMk: response.wrapped_mk
+    wrappedMk: response.wrapped_mk,
+    ...(response.key_id ? { keyId: response.key_id } : {}),
+    hasLoginKey
   }
 }

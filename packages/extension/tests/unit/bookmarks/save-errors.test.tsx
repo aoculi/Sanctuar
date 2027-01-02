@@ -30,9 +30,6 @@ vi.mock('@/components/hooks/providers/useUnlockStateProvider', () => ({
     isLoading: false
   })
 }))
-vi.mock('@/components/hooks/useLockTimerReset', () => ({
-  useLockTimerReset: () => {}
-}))
 vi.mock('@/components/parts/SmartHeader', () => ({ default: () => null }))
 
 const renderApp = () =>

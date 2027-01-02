@@ -62,7 +62,7 @@ Effort: **S** < half a day, **M** = 1–2 days, **L** = more. Paths are relative
 ### Medium impact
 
 **M1. "Already saved" badge on the toolbar icon.** _(M)_
-- **What:** on tab activation or URL change, the background checks the URL against the unlocked vault's URL set (in memory only, nothing stored in plain text) and shows a small ✓ badge. Off by default, or tied to an unlocked session, because it needs tab URL access, which Sanctuar already has through `tabs` + `<all_urls>`.
+- **What:** on tab activation or URL change, the background checks the URL against the unlocked vault's URL set (in memory only, nothing stored in plain text) and shows a small ✓ badge. Off by default, or tied to an unlocked session, because it needs tab URL access, which Sanctuar already has through `tabs`.
 - **Why:** Raindrop offers exactly this. It answers "did I already save this?" without opening the popup.
 - **Files:** `entrypoints/background.ts`, a message from the popup/app to keep the URL set current, a Settings toggle. Watch out: the background must not keep decrypted data after auto-lock.
 

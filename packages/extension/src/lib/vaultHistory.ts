@@ -7,8 +7,10 @@
  * server never knows that it was a restore.
  */
 
-import type { VaultHistoryEntry } from '@/api/vault-api'
+import type { VaultHistoryEntry, VaultKeysResponse } from '@/api/vault-api'
 import type { StoredManifestData } from '@/components/hooks/providers/useManifestProvider'
+import { STORAGE_KEYS } from '@/lib/constants'
+import { base64ToUint8Array, zeroize } from '@/lib/crypto'
 import { UnconfirmedSaveError } from '@/lib/errors'
 import { includesRevision } from '@/lib/lineage'
 import {
@@ -22,11 +24,16 @@ import {
   type SaveManifestApi,
   type SaveManifestResult
 } from '@/lib/manifest'
+import { findOldKey, openOldKeys } from '@/lib/oldKeys'
+import { getStorageItem } from '@/lib/storage'
 import type { ManifestV1 } from '@/lib/types'
+import type { KeystoreData } from '@/lib/unlock'
 
 export type HistoryApi = SaveManifestApi & {
   fetchHistory: () => Promise<VaultHistoryEntry[] | null>
   fetchVersion: (version: number) => Promise<EncryptedManifest>
+  /** null if the server cannot change vault keys */
+  fetchKeys: () => Promise<VaultKeysResponse | null>
 }
 
 /** The server has a vault that opens, where this expected one that does not */
@@ -178,7 +185,34 @@ type Target = EncryptedManifest & { manifest: ManifestV1 }
 
 async function openVersion(version: number, api: HistoryApi): Promise<Target> {
   const encrypted = await api.fetchVersion(version)
-  return { ...encrypted, manifest: await decryptManifest(encrypted) }
+  try {
+    return { ...encrypted, manifest: await decryptManifest(encrypted) }
+  } catch (error) {
+    if (!isUnreadable(error)) throw error
+    const oldMak = await findOldMak(version, api)
+    if (!oldMak) throw error
+    return { ...encrypted, manifest: await decryptManifest(encrypted, oldMak) }
+  }
+}
+
+/** The key of a version from before a password change, if it is from before one */
+async function findOldMak(
+  version: number,
+  api: HistoryApi
+): Promise<string | undefined> {
+  const keystore = await getStorageItem<KeystoreData>(STORAGE_KEYS.KEYSTORE)
+  const keys = await api.fetchKeys()
+  if (!keystore || !keys) return undefined
+  const mak = base64ToUint8Array(keystore.mak)
+  try {
+    const old = openOldKeys(keys, mak, keystore.aadContext.userId)
+    return findOldKey(old, version)?.mak
+  } catch (error) {
+    console.warn('The earlier vault keys do not open:', error)
+    return undefined
+  } finally {
+    zeroize(mak)
+  }
 }
 
 /** @returns null if there is none, or if the server keeps no history */

@@ -4,6 +4,7 @@ import { Algorithm, hash } from '@node-rs/argon2'
 import { Hono } from 'hono'
 import { config } from '../../src/config'
 import { needsRehash, verifyPassword } from '../../src/libs/crypto'
+import { addPasswordAccount } from '../helpers/auth'
 import { testUsers } from '../helpers/fixtures'
 import { clearDatabase, createTestDatabase } from '../helpers/setup'
 
@@ -46,7 +47,7 @@ describe('password hashes', () => {
   beforeEach(async () => {
     clearDatabase(sqlite)
     clearRateLimits()
-    await post('/auth/register', alice)
+    await addPasswordAccount(sqlite, alice)
   })
 
   afterEach(() => {

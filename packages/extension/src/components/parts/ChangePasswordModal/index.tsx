@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 
+import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useCloseGuard } from '@/components/hooks/useCloseGuard'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { changePassword } from '@/lib/changePassword'
@@ -24,6 +25,7 @@ type ChangePasswordModalProps = {
 /** Its own component, so closing the dialog forgets what was typed */
 function ChangePasswordForm({ onDone }: { onDone: () => void }) {
   const toast = useToast()
+  const { updateSettings } = useSettings()
   const queryClient = useQueryClient()
   const strengthId = useId()
   const [fields, setFields] = useState({
@@ -76,8 +78,19 @@ function ChangePasswordForm({ onDone }: { onDone: () => void }) {
     try {
       // Show the progress first: deriving the keys blocks the page
       await new Promise((resolve) => setTimeout(resolve, 50))
-      await changePassword(fields.currentPassword, fields.password)
-      toast.success('Password changed. Sign in again on your other devices.')
+      const { isKeyChanged, isPinRemoved } = await changePassword(
+        fields.currentPassword,
+        fields.password
+      )
+      // The PIN toggle of the settings follows
+      if (isPinRemoved) await updateSettings({ useCodePin: false })
+      toast.success(
+        'Password changed. Sign in again on your other devices.' +
+          (isPinRemoved ? ' Your PIN was removed: set a new one here.' : '') +
+          (isKeyChanged
+            ? ''
+            : ' The key of your vault stays the same: someone who already had it can still use it.')
+      )
       // The change ended all sessions but this one
       void queryClient.invalidateQueries({ queryKey: ACTIVE_SESSIONS_KEY })
       onDone()

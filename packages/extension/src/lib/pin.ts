@@ -24,6 +24,7 @@ import {
   base64ToUint8Array,
   decryptAEAD,
   deriveKey,
+  deriveKeyId,
   encryptAEAD,
   uint8ArrayToBase64,
   zeroize
@@ -44,6 +45,7 @@ import {
   type PinStoreV2
 } from '@/lib/storage'
 import type { KeystoreData } from '@/lib/unlock'
+import { OutdatedKeyError } from '@/lib/vaultLock'
 import { argon2id } from 'hash-wasm'
 
 // PIN-specific KDF parameters (lighter than password since PIN is shorter)
@@ -63,7 +65,7 @@ export const PIN_ERRORS = {
   offline: 'No connection to the server.',
   signedOut: 'You were signed out. Please sign in again.',
   unknownSession:
-    'The server does not know this session, so the PIN does not work now. Use your password.'
+    'The server does not accept this session, so the PIN does not work now. Use your password.'
 }
 
 /** A wrong PIN. `attemptsLeft` is missing if the server did not count it */
@@ -165,6 +167,7 @@ async function storePin(
     version: 2
   }
   zeroize(makKey, sealKey)
+  const keyId = deriveKeyId(mak)
 
   await putPinShare(pinId, { proof: deriveProof(pinKey), share })
   await withSessionLock(async () => {
@@ -172,6 +175,8 @@ async function storePin(
     // nothing about it may be written
     const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
     if (session?.userId !== store.userId) throw new Error(PIN_ERRORS.signedOut)
+    // The password was changed meanwhile: this PIN would open the key from before
+    if (session.keyId && session.keyId !== keyId) throw new OutdatedKeyError()
     await setPinStore(pinStore, store.userId)
     await holdShare({ pinId, share })
     await clearUserLockState(store.userId)
@@ -228,7 +233,8 @@ export async function setupPin(
 
 /**
  * Make the PIN usable again after a password login: the server may have deleted
- * its half. Does nothing without a PIN, or with one of an earlier version.
+ * its half. Does nothing without a PIN, or with one of an earlier version. Removes a
+ * PIN that belongs to another vault key: the password was changed on another device.
  */
 export async function renewPin(
   userId: string,
@@ -241,7 +247,12 @@ export async function renewPin(
   const mak = base64ToUint8Array(keystoreData.mak)
   let pinKey: Uint8Array | undefined
   try {
-    pinKey = openPinKey(pinStore, mak)
+    try {
+      pinKey = openPinKey(pinStore, mak)
+    } catch {
+      await removePin(userId)
+      return
+    }
     await storePin(pinKey, mak, {
       salt: pinStore.salt,
       aadContext: pinStore.aadContext,

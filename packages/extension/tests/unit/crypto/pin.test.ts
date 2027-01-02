@@ -188,8 +188,7 @@ describe('PIN unlock', () => {
     })
 
     expect(stored(STORAGE_KEYS.KEYSTORE)).toEqual(makeKeystore())
-    const session = stored(STORAGE_KEYS.SESSION) as { createdAt: number }
-    expect(session.createdAt).toBeGreaterThanOrEqual(before)
+    expect(stored(STORAGE_KEYS.LAST_ACTIVITY)).toBeGreaterThanOrEqual(before)
   })
 
   it('works offline after an auto-lock', async () => {

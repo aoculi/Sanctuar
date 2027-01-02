@@ -109,4 +109,14 @@ The built extension ran in Firefox 162 against a local API with a test vault of 
 
 - The 106 sites are well-known ones that I chose, not the user's bookmarks. Real vaults may differ.
 - Not tested: Firefox with a visible window, Firefox on other systems, and Chrome.
-- Icons stored as `http(s)` URLs by "Refresh" are still loaded from the site each time they are shown. Shrinking does not change that.
+- Icons stored as `http(s)` URLs by "Refresh" are still loaded from the site each time they are shown. Shrinking does not change that. _Fixed on 2027-01-02, see below._
+
+## Chrome, and addresses instead of images (2027-01-02)
+
+In Chrome, `tab.favIconUrl` is the icon's address, not the image. It was stored as it was, so opening the library loaded every such icon from its site. Now:
+
+- An address in `picture` is never loaded. Older bookmarks keep it in the vault, where it does nothing.
+- When saving from Chrome, the image comes from `_favicon/`, Chrome's own store of icons, which makes no request. Chrome's globe for unknown pages is not stored.
+- Chrome also shows the icon from there for bookmarks without a stored image. Firefox has nothing like it and shows the app's globe.
+- "Refresh" downloads the icon and stores the image, up to 1 MB before shrinking.
+- The content security policy of the extension's pages only allows images from the extension itself.

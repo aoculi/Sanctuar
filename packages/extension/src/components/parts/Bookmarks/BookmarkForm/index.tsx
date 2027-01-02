@@ -5,7 +5,7 @@ import { useCloseGuard } from '@/components/hooks/useCloseGuard'
 import { useCollections } from '@/components/hooks/useCollections'
 import { useTags } from '@/components/hooks/useTags'
 import type { Bookmark } from '@/lib/types'
-import { getFaviconUrl } from '@/lib/utils'
+import { getIconUrl } from '@/lib/icons'
 import {
   MAX_DESCRIPTION_LENGTH,
   MAX_TAGS_PER_ITEM,
@@ -141,7 +141,7 @@ export default function BookmarkForm({
   }, [form, initialData])
   const leave = useCloseGuard({ hasChanges, isSaving: isSubmitting })
 
-  const faviconUrl = getFaviconUrl(form.picture)
+  const faviconUrl = getIconUrl(form.picture, form.url)
 
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {}

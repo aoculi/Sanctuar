@@ -168,7 +168,7 @@ export async function apiClient<T = unknown>(
         console.error('Failed to sign out:', endError)
       })
     } else if (isUnexplainedRefusal(refusal) && path === REFRESH_PATH) {
-      await markSessionUnknown(token).catch((markError) => {
+      await markSessionUnknown(token, refusal).catch((markError) => {
         console.error('Failed to mark the session:', markError)
       })
     }

@@ -94,6 +94,8 @@ let server: FakeAuthServer
 beforeEach(async () => {
   onClose.mockReset()
   server = new FakeAuthServer().install()
+  // With a server that can, the vault key changes too: see rekey.test.tsx
+  server.canRekey = false
   await authenticate('register', OLD)
 })
 
@@ -104,7 +106,9 @@ describe('changing the password', () => {
     const { kdfSalt, wrappedMk } = { ...server.accounts.get('sam')! }
 
     await change(OLD)
-    expect(await screen.findByText(/Password changed/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Password changed.*The key of your vault stays/)
+    ).toBeInTheDocument()
     expect(onClose).toHaveBeenCalledOnce()
 
     const account = server.accounts.get('sam')!

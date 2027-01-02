@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
 import { config } from '../../../src/config'
-import { invalidCredentials, testUsers } from '../../helpers/fixtures'
+import { testUsers } from '../../helpers/fixtures'
+import { newAccount } from '../../helpers/login-key-client'
 import { clearDatabase, createTestDatabase } from '../../helpers/setup'
 
 // Create test database
@@ -16,159 +17,64 @@ const authRoutes = (await import('../../../src/routes/auth.routes')).default
 const { clearRateLimits } =
   await import('../../../src/middleware/rate-limit.middleware')
 
+// Keys and salts that are malformed: login-key.test.ts
 describe('POST /auth/register', () => {
   const app = new Hono().route('/auth', authRoutes)
   const client = testClient(app) as any
+  const register = (json: unknown) => client.auth.register.$post({ json })
+  const { login } = testUsers.alice
 
   beforeEach(() => {
     clearDatabase(sqlite)
     clearRateLimits()
   })
 
-  afterEach(() => {
-    clearDatabase(sqlite)
-    clearRateLimits()
-  })
-
-  it('should register a new user successfully', async () => {
-    const res = await client.auth.register.$post({
-      json: testUsers.alice
-    })
+  it('registers a new user with the salts of the client', async () => {
+    const account = newAccount(login)
+    const res = await register(account)
 
     expect(res.status).toBe(201)
     const data: any = await res.json()
-    expect(data).toHaveProperty('user_id')
     expect(data.user_id).toMatch(/^u_/)
-    expect(data).toHaveProperty('kdf')
-    expect(data.kdf.algo).toBe('argon2id')
-    // Check for actual test config values
-    expect(data.kdf.m).toBe(config.argon2.kdf.memoryCost)
-    expect(data.kdf.t).toBe(config.argon2.kdf.timeCost)
-    expect(data.kdf.p).toBe(config.argon2.kdf.parallelism)
-    expect(data.kdf.salt).toBeTruthy()
+    expect(data.auth_scheme).toBe(2)
+    expect(data.kdf).toEqual({
+      algo: 'argon2id',
+      salt: account.kdf_salt,
+      hkdf_salt: account.hkdf_salt,
+      m: config.argon2.kdf.memoryCost,
+      t: config.argon2.kdf.timeCost,
+      p: config.argon2.kdf.parallelism
+    })
   })
 
-  it('should return 409 when login already exists', async () => {
-    // Register first user
-    await client.auth.register.$post({ json: testUsers.alice })
-
-    // Try to register again with same login
-    const res = await client.auth.register.$post({
-      json: testUsers.alice
-    })
-
+  it('returns 409 when the login already exists', async () => {
+    await register(newAccount(login))
+    const res = await register(newAccount(login))
     expect(res.status).toBe(409)
-    const data: any = await res.json()
-    expect(data.error).toBe('Login already exists')
+    expect((await res.json()).error).toBe('Login already exists')
   })
 
-  it('should return 400 for short login (< 3 characters)', async () => {
-    const res = await client.auth.register.$post({
-      json: invalidCredentials.shortLogin as any
-    })
-
+  it.each([
+    ['too short', 'ab', '3 characters'],
+    ['too long', 'a'.repeat(256), '255 characters'],
+    ['missing', undefined, '']
+  ])('returns 400 for a login that is %s', async (_name, value, message) => {
+    const res = await register({ ...newAccount(login), login: value })
     expect(res.status).toBe(400)
     const data: any = await res.json()
     expect(data.error).toBe('Invalid input')
-    expect(data.details.login).toBeDefined()
-    expect(data.details.login[0]).toContain('3 characters')
+    expect(data.details.login[0]).toContain(message)
   })
 
-  it('should return 400 for long login (> 255 characters)', async () => {
-    const res = await client.auth.register.$post({
-      json: invalidCredentials.longLogin as any
-    })
-
-    expect(res.status).toBe(400)
-    const data: any = await res.json()
-    expect(data.error).toBe('Invalid input')
-    expect(data.details.login).toBeDefined()
+  it('trims whitespace from the login', async () => {
+    expect((await register(newAccount(`  ${login}  `))).status).toBe(201)
+    expect((await register(newAccount(login))).status).toBe(409)
   })
 
-  it('should return 400 for short password (< 8 characters)', async () => {
-    const res = await client.auth.register.$post({
-      json: invalidCredentials.shortPassword as any
-    })
-
-    expect(res.status).toBe(400)
-    const data: any = await res.json()
-    expect(data.error).toBe('Invalid input')
-    expect(data.details.password).toBeDefined()
-    expect(data.details.password[0]).toContain('8 characters')
-  })
-
-  it('should return 400 for long password (> 128 characters)', async () => {
-    const res = await client.auth.register.$post({
-      json: invalidCredentials.longPassword as any
-    })
-
-    expect(res.status).toBe(400)
-    const data: any = await res.json()
-    expect(data.error).toBe('Invalid input')
-    expect(data.details.password).toBeDefined()
-  })
-
-  it('should return 400 for missing login field', async () => {
-    const res = await client.auth.register.$post({
-      json: invalidCredentials.missingLogin as any
-    })
-
-    expect(res.status).toBe(400)
-    const data: any = await res.json()
-    expect(data.error).toBe('Invalid input')
-    expect(data.details.login).toBeDefined()
-  })
-
-  it('should return 400 for missing password field', async () => {
-    const res = await client.auth.register.$post({
-      json: invalidCredentials.missingPassword as any
-    })
-
-    expect(res.status).toBe(400)
-    const data: any = await res.json()
-    expect(data.error).toBe('Invalid input')
-    expect(data.details.password).toBeDefined()
-  })
-
-  it('should trim whitespace from login', async () => {
-    const res = await client.auth.register.$post({
-      json: {
-        login: '  trimmed@example.com  ',
-        password: 'ValidPass123!'
-      }
-    })
-
-    expect(res.status).toBe(201)
-    const data: any = await res.json()
-    expect(data.user_id).toBeDefined()
-
-    // Try to register with same login (should fail due to trim)
-    const res2 = await client.auth.register.$post({
-      json: {
-        login: 'trimmed@example.com',
-        password: 'ValidPass123!'
-      }
-    })
-    expect(res2.status).toBe(409)
-  })
-
-  it('should generate unique user IDs for different users', async () => {
-    const res1 = await client.auth.register.$post({ json: testUsers.alice })
-    const data1: any = await res1.json()
-
-    const res2 = await client.auth.register.$post({ json: testUsers.bob })
-    const data2: any = await res2.json()
-
-    expect(data1.user_id).not.toBe(data2.user_id)
-  })
-
-  it('should generate unique KDF salts for different users', async () => {
-    const res1 = await client.auth.register.$post({ json: testUsers.alice })
-    const data1: any = await res1.json()
-
-    const res2 = await client.auth.register.$post({ json: testUsers.bob })
-    const data2: any = await res2.json()
-
-    expect(data1.kdf.salt).not.toBe(data2.kdf.salt)
+  it('generates unique user IDs', async () => {
+    const first: any = await (await register(newAccount(login))).json()
+    const other = newAccount(testUsers.bob.login)
+    const second: any = await (await register(other)).json()
+    expect(first.user_id).not.toBe(second.user_id)
   })
 })

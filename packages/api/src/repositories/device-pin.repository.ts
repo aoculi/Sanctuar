@@ -4,6 +4,7 @@ import { config } from '../config'
 import { db } from '../database/db'
 import { devicePins, type NewDevicePin, users } from '../database/schema'
 import { hashLoginKey, verifyLoginKey } from '../libs/login-key'
+import type { Transaction } from './vault.repository'
 
 const isPin = (userId: string, pinId: string) =>
   and(eq(devicePins.userId, userId), eq(devicePins.pinId, pinId))
@@ -110,4 +111,9 @@ export function openDevicePin(
 
 export function deleteDevicePin(userId: string, pinId: string): void {
   db.delete(devicePins).where(isPin(userId, pinId)).run()
+}
+
+/** Delete the server's half of every PIN of a user, as part of a transaction */
+export function deleteDevicePinsIn(tx: Transaction, userId: string): void {
+  tx.delete(devicePins).where(eq(devicePins.userId, userId)).run()
 }

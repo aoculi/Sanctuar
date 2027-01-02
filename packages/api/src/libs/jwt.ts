@@ -114,6 +114,11 @@ export function getSessionExpirationTimestamp(): number {
   return Date.now() + parseExpirationToMs(config.jwt.sessionExpiresIn)
 }
 
+/** Sessions created before this have to sign in again, however much they are used */
+export function getOldestSessionStart(): number {
+  return Date.now() - parseExpirationToMs(config.jwt.sessionMaxAge)
+}
+
 /**
  * @deprecated Use getAccessTokenExpirationTimestamp or getSessionExpirationTimestamp
  */

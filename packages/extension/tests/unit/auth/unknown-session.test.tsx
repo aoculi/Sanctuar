@@ -114,6 +114,12 @@ function emptyServer() {
   server.idOf = (login) => `u_${login}_again`
 }
 
+/** As an earlier version stored the session */
+async function forgetLoginKey() {
+  const { hasLoginKey: _, ...old } = session()
+  await setStorageItem(STORAGE_KEYS.SESSION, old)
+}
+
 const openPage = (where: 'library' | 'popup' = 'library') =>
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -218,7 +224,7 @@ describe('without a PIN', () => {
 
     original.install()
     openPage()
-    expect(await button('Unlock Vault')).toBeInTheDocument()
+    expect(await button('Unlock')).toBeInTheDocument()
     expect(session().unknownToServer).toBeUndefined()
     expect(copy()).toBeDefined()
   })
@@ -288,14 +294,14 @@ describe('with a PIN', () => {
     await openWithPassword()
     await button('Export bookmarks')
 
-    const { checkAndApplyAutoLock } =
-      await import('@/components/hooks/providers/useUnlockStateProvider')
-    await checkAndApplyAutoLock()
+    const { lockIfIdle } = await import('@/lib/idleLock')
+    await lockIfIdle()
     expect(stored(STORAGE_KEYS.KEYSTORE)).toBeDefined()
   })
 })
 
 describe('a server that fell behind but still knows the session', () => {
+  /** After a restart of the browser. Sessions of earlier versions need the full form */
   const signIn = async () => {
     await user.type(await screen.findByLabelText('Email or username'), 'sam')
     await user.type(screen.getByLabelText('Password'), `${PASSWORD}{Enter}`)
@@ -309,6 +315,7 @@ describe('a server that fell behind but still knows the session', () => {
     ['lost the vault', () => server.manifests.clear()]
   ])('a sign-in goes on with the copy if it %s', async (_name, fallBehind) => {
     closeBrowser()
+    await forgetLoginKey()
     fallBehind()
     const before = copy()
     const uploaded = new Map(server.manifests)
@@ -318,6 +325,31 @@ describe('a server that fell behind but still knows the session', () => {
     expect(copy()).toEqual(before)
     expect(server.manifests).toEqual(uploaded)
   })
+
+  it.each([
+    [
+      'has an older version',
+      () => (server.manifests.get('u_sam')!.version = 2)
+    ],
+    ['lost the vault', () => server.manifests.clear()]
+  ])(
+    'unlocking with the password does too if it %s',
+    async (_n, fallBehind) => {
+      await lockVault()
+      fallBehind()
+      const before = copy()
+      const uploaded = new Map(server.manifests)
+      openPage()
+      await user.type(
+        await screen.findByLabelText('Password'),
+        `${PASSWORD}{Enter}`
+      )
+      expect(await screen.findByText('Private title')).toBeInTheDocument()
+      expect(copy()).toEqual(before)
+      expect(server.manifests).toEqual(uploaded)
+      expect(server.received(PASSWORD)).toBe(false)
+    }
+  )
 
   it.each([
     [
@@ -340,6 +372,7 @@ describe('a server that fell behind but still knows the session', () => {
 
   it('a sign-in stops if the account lost its vault key', async () => {
     closeBrowser()
+    await forgetLoginKey()
     server.accounts.get('sam')!.wrappedMk = null
     server.manifests.clear()
     const before = copy()
@@ -468,4 +501,95 @@ describe.each([true, false])('an answer with a code (open: %s)', (isOpen) => {
       expect(screen.queryByText(KEPT)).toBeNull()
     }
   )
+})
+
+describe('a session that reached its maximum length', () => {
+  const NOTICE = /signed in on this device for a long time/
+  const tooOld = () => server.endSessions(() => true, 'session_too_old')
+  const fillForm = async (login: string) => {
+    await user.type(await screen.findByLabelText('Email or username'), login)
+    await user.type(screen.getByLabelText('Password'), `${PASSWORD}{Enter}`)
+  }
+
+  it.each(['library', 'popup'] as const)(
+    'keeps what is open, and goes on after a sign-in (%s)',
+    async (where) => {
+      const opened = where === 'library' ? 'Private title' : 'Popup is open'
+      tooOld()
+      const before = copy()
+      openPage(where)
+      await waitFor(() => {
+        expect(screen.getByText(NOTICE)).toBeInTheDocument()
+        expect(screen.getByText(opened)).toBeInTheDocument()
+      })
+      expect(copy()).toEqual(before)
+
+      // The form, not the offer to export the last copy
+      await user.click(await button('Sign in again'))
+      await fillForm('sam')
+      await waitFor(() => expect(session().unknownToServer).toBeUndefined())
+      expect(await screen.findByText(opened)).toBeInTheDocument()
+      expect(screen.queryByText(NOTICE)).toBeNull()
+      expect(session().isTooOld).toBeUndefined()
+      expect(copy().version).toBe(before.version)
+    }
+  )
+
+  it.each(['library', 'popup'] as const)(
+    'leads to the sign-in form with a PIN too (%s)',
+    async (where) => {
+      const { userId } = session()
+      const keystore = stored<KeystoreData>(STORAGE_KEYS.KEYSTORE)
+      await setupPin(PIN, keystore, userId!, userId!)
+      await setSettings({ useCodePin: true } as never, userId)
+      tooOld()
+      openPage(where)
+      await user.click(await button('Sign in again'))
+      await fillForm('sam')
+      await waitFor(() => expect(session().unknownToServer).toBeUndefined())
+    }
+  )
+
+  it('does not claim that the bookmarks are missing if it could not look', async () => {
+    tooOld()
+    closeBrowser()
+    const before = copy()
+    openPage()
+    server.override = (path) =>
+      path === '/vault/manifest' ? { status: 500, body: {} } : undefined
+    await fillForm('sam')
+    await waitFor(() => expect(server.paths()).toContain('/auth/logout'))
+    expect(screen.queryByText(/Sign-in stopped/)).toBeNull()
+    expect(copy()).toEqual(before)
+    server.override = () => undefined
+  })
+
+  it('keeps a change that only this device has', async () => {
+    // Saved here last, while the server was restored from a backup
+    server.manifests.get('u_sam')!.version = 2
+    tooOld()
+    closeBrowser()
+    openPage()
+    await fillForm('sam')
+    // Not replaced without asking: it can be opened and exported first
+    expect(await screen.findByText(KEPT)).toBeInTheDocument()
+    expect(screen.getByText(/Sign-in stopped/)).toBeInTheDocument()
+    await openWithPassword()
+    expect(await screen.findByText('Private title')).toBeInTheDocument()
+  })
+
+  it('does not let another account replace the copy', async () => {
+    await register('kim')
+    await saveBookmark()
+    await expireToken()
+    tooOld()
+    closeBrowser()
+    const before = copy()
+    openPage()
+    await fillForm('sam')
+    expect(
+      await screen.findByText(/bookmarks of another account/)
+    ).toBeInTheDocument()
+    expect(copy()).toEqual(before)
+  })
 })

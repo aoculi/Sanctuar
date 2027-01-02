@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { config } from '../../src/config'
 import { testUsers } from '../helpers/fixtures'
 import { clearDatabase, createTestDatabase } from '../helpers/setup'
+import { addPasswordAccount } from '../helpers/auth'
 
 const { db, sqlite } = createTestDatabase()
 mock.module('../../src/database/db', () => ({ db }))
@@ -28,7 +29,7 @@ function request(method: string, path: string, token?: string, body?: unknown) {
 
 async function newSession(credentials: { login: string; password: string }) {
   clearRateLimits()
-  await request('POST', '/auth/register', undefined, credentials)
+  await addPasswordAccount(sqlite, credentials)
   const res = await request('POST', '/auth/login', undefined, credentials)
   return ((await res.json()) as { token: string }).token
 }

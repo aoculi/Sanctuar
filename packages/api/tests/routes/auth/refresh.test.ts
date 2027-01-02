@@ -6,7 +6,7 @@ import {
   expireDbSession,
   getDbSessionExpiresAt,
   getJwtId,
-  registerAndLogin,
+  addAccountAndLogin,
   SESSION_TTL_MS,
   signExpiredAccessToken
 } from '../../helpers/auth'
@@ -37,10 +37,13 @@ describe('POST /auth/refresh', () => {
   })
 
   it('should refresh with a valid access token', async () => {
-    const login = await registerAndLogin(client, testUsers.alice)
+    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
     const before = Date.now()
 
-    const res = await client.auth.refresh.$post({}, generateHeaders(login.token))
+    const res = await client.auth.refresh.$post(
+      {},
+      generateHeaders(login.token)
+    )
     expect(res.status).toBe(200)
 
     const data = (await res.json()) as {
@@ -65,7 +68,7 @@ describe('POST /auth/refresh', () => {
   })
 
   it('should refresh with an expired access token while DB session is valid', async () => {
-    const login = await registerAndLogin(client, testUsers.alice)
+    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
     const jwtId = getJwtId(login.token)
     const expiredToken = await signExpiredAccessToken(login.user_id, jwtId)
 
@@ -89,7 +92,7 @@ describe('POST /auth/refresh', () => {
   })
 
   it('should extend DB session expiry on refresh', async () => {
-    const login = await registerAndLogin(client, testUsers.alice)
+    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
     const jwtId = getJwtId(login.token)
     const sessionBefore = getDbSessionExpiresAt(sqlite, jwtId)
     expect(sessionBefore).toBeDefined()
@@ -102,7 +105,7 @@ describe('POST /auth/refresh', () => {
   })
 
   it('should return access token expiry shorter than DB session expiry after login', async () => {
-    const login = await registerAndLogin(client, testUsers.alice)
+    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
     const jwtId = getJwtId(login.token)
     const dbExpires = getDbSessionExpiresAt(sqlite, jwtId)
 
@@ -117,7 +120,7 @@ describe('POST /auth/refresh', () => {
   })
 
   it('should return 401 when DB session has expired', async () => {
-    const login = await registerAndLogin(client, testUsers.alice)
+    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
     const jwtId = getJwtId(login.token)
     expireDbSession(sqlite, jwtId)
 
@@ -133,10 +136,13 @@ describe('POST /auth/refresh', () => {
   })
 
   it('should return 401 for revoked session', async () => {
-    const login = await registerAndLogin(client, testUsers.alice)
+    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
     await client.auth.logout.$post({}, generateHeaders(login.token))
 
-    const res = await client.auth.refresh.$post({}, generateHeaders(login.token))
+    const res = await client.auth.refresh.$post(
+      {},
+      generateHeaders(login.token)
+    )
     expect(res.status).toBe(401)
     const data = (await res.json()) as { error: string }
     expect(data.error).toBe('Session has been revoked')
@@ -156,7 +162,7 @@ describe('POST /auth/refresh', () => {
   })
 
   it('should keep the same jwtId (jti) across refresh', async () => {
-    const login = await registerAndLogin(client, testUsers.alice)
+    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
     const jwtIdBefore = getJwtId(login.token)
 
     const refreshRes = await client.auth.refresh.$post(

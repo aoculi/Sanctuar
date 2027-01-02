@@ -13,14 +13,10 @@ import { useTags } from '@/components/hooks/useTags'
 import { useTrash } from '@/components/hooks/useTrash'
 import { describeFailure } from '@/lib/errors'
 import { recoverFocus } from '@/lib/focus'
+import { getIconUrl } from '@/lib/icons'
 import { getDaysLeft, TRASH_DAYS } from '@/lib/trash'
 import type { TrashedBookmark } from '@/lib/types'
-import {
-  formatRelativeTime,
-  getFaviconUrl,
-  getHostname,
-  normalizeUrl
-} from '@/lib/utils'
+import { formatRelativeTime, getHostname, normalizeUrl } from '@/lib/utils'
 import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
 import ActionBtn from '@/components/ui/ActionBtn'
@@ -103,10 +99,7 @@ export default function TrashView({
       toast.success(done, { group: TRASH_TOASTS })
       focusRow(index)
     } catch (error) {
-      toast.error(
-        describeFailure(failed, error),
-        { group: TRASH_TOASTS }
-      )
+      toast.error(describeFailure(failed, error), { group: TRASH_TOASTS })
     }
   }
 
@@ -253,7 +246,9 @@ export default function TrashView({
             {shownRows.map((entry, index) => {
               const isLight = !isNear(index)
               const title = entry.title || '(Untitled)'
-              const faviconUrl = getFaviconUrl(entry.picture)
+              const faviconUrl = isLight
+                ? null
+                : getIconUrl(entry.picture, entry.url)
               const daysLeft = getDaysLeft(entry, now)
               return (
                 <div

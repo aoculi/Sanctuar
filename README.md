@@ -73,22 +73,16 @@ See `packages/extension/README.md` for production builds and ZIP packaging comma
 - Register a new account (provides KDF params and wraps your master key), then log in.
 - Add bookmarks/tags in the extension; the vault manifest is stored as encrypted blobs in SQLite with concurrency protection via ETags.
 
-Want to poke the API directly? Example (register with a password, as older extensions do; the extension switches such an account to a login key at its next sign-in):
-
-```bash
-curl -X POST http://127.0.0.1:3500/auth/register \
-  -H "content-type: application/json" \
-  -d '{"login":"alice","password":"correct horse battery staple"}'
-```
+Want to poke the API directly? See “Example usage” in `packages/api/README.md`.
 
 ## Security at a glance
 
 - **Client-side encryption**: Argon2id KDF (512 MiB, 3 iterations) + XChaCha20-Poly1305 + HKDF-SHA-256; master key is wrapped with the derived UEK
-- **Server storage** (`packages/api/src/database/schema.ts`): login key hashes (Argon2id password hashes for accounts not switched yet), KDF/HKDF salts, wrapped master key blob, encrypted manifest/items, and metadata—no plaintext
+- **Server storage** (`packages/api/src/database/schema.ts`): login key hashes (Argon2id password hashes for accounts not switched yet), KDF/HKDF salts, wrapped master key blob, encrypted manifest, and metadata—no plaintext
 - **Authentication**: JWT sessions (HS256, 1h default) checked against a sessions table; tokens require non-revoked, non-expired sessions (`auth.middleware.ts`)
 - **Rate limiting**: auth endpoints limited to 5 attempts/min per IP and per login; refresh limited to 30 per 5 minutes (`rate-limit.middleware.ts`)
 - **Network**: binds to `127.0.0.1` by default; set `HOST`/`PORT` in `packages/api/.env` to change
-- **Limits**: manifest capped at 5 MB, items capped at 64 KB; base64 validation and optimistic concurrency via ETags (`vault.service.ts`)
+- **Limits**: manifest capped at 5 MB; base64 validation and optimistic concurrency via ETags (`vault.service.ts`)
 
 ## More docs
 
