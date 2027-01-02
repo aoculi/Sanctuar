@@ -78,7 +78,7 @@ function ChangePasswordForm({
     try {
       // Show the progress first: deriving the keys blocks the page
       await new Promise((resolve) => setTimeout(resolve, 50))
-      const { isPinRemoved } = await changePassword(
+      const { isKeyChanged, isPinRemoved } = await changePassword(
         fields.currentPassword,
         fields.password
       )
@@ -86,7 +86,10 @@ function ChangePasswordForm({
       if (isPinRemoved) await updateSettings({ useCodePin: false })
       toast.success(
         'Password changed. Sign in again on your other devices.' +
-          (isPinRemoved ? ' Your PIN was removed: set it again here.' : '')
+          (isPinRemoved ? ' Your PIN was removed: set a new one here.' : '') +
+          (isKeyChanged
+            ? ''
+            : ' The key of your vault stays the same: someone who already had it can still use it.')
       )
       // The change ended all sessions but this one
       void queryClient.invalidateQueries({ queryKey: ACTIVE_SESSIONS_KEY })

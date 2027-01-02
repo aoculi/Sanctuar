@@ -50,7 +50,7 @@ import { whenCryptoReady } from '@/lib/cryptoEnv'
 import { mergeLocalCopy } from '@/lib/localCopy'
 import { hasStatus } from '@/lib/manifest'
 import { openOldKeys, sealOldKeys, type OldKey } from '@/lib/oldKeys'
-import { activateNewPin, forgetShare, makePinForNewKey } from '@/lib/pin'
+import { removePin } from '@/lib/pin'
 import { loginResponseToSession } from '@/lib/sessionBootstrap'
 import { endSession, getSessionEnd } from '@/lib/sessionEnd'
 import { withSessionLock } from '@/lib/sessionLock'
@@ -59,8 +59,7 @@ import {
   getPinStore,
   getStorageItem,
   setStorageItem,
-  setStorageItems,
-  type PinStoreData
+  setStorageItems
 } from '@/lib/storage'
 import { unwrapMasterKey, wrapMasterKey } from '@/lib/unlock'
 import { lockVault, replaceVaultKey } from '@/lib/vaultLock'
@@ -121,10 +120,14 @@ type OpenVault = {
 async function openServerVault(
   token: string,
   mak: Uint8Array,
-  userId: string
+  { userId, keyId }: { userId: string; keyId?: string | null }
 ): Promise<OpenVault | null> {
   const keys = await fetchVaultKeys(token)
   if (!keys) return null
+  // The server has lost them, or does not tell
+  if (keyId && keys.key_id !== keyId) {
+    throw new Error('The earlier vault keys are missing')
+  }
   const encrypted = await fetchVaultManifest(token).catch((error: ApiError) => {
     if (error.status === 404) return null
     throw error
@@ -161,10 +164,13 @@ function assertOpens(actual: Uint8Array, expected: Uint8Array): void {
   if (!isSame) throw new Error('Could not change the password')
 }
 
-const noPin = { hadPin: false, newPin: null }
-
 export type PasswordChange = {
-  /** The PIN opened the old vault key, and could not be taken over */
+  /** False with an older server, or a vault that does not open */
+  isKeyChanged: boolean
+  /**
+   * The PIN opened the old key. It is not taken over to the new one: the old key
+   * also reveals the PIN to who has an old copy of the browser profile
+   */
   isPinRemoved: boolean
 }
 
@@ -246,7 +252,10 @@ export async function changePassword(
 
     /** @returns null if the vault key cannot be changed */
     const rekey = async (token: string): Promise<Changed | null> => {
-      const vault = await openServerVault(token, mak, userId).catch((error) => {
+      const vault = await openServerVault(token, mak, {
+        userId,
+        keyId: session.keyId
+      }).catch((error) => {
         // Kept as it is, to find out below whether the session is over
         throw hasStatus(error, 401) ? error : toPrepareError(error)
       })
@@ -313,7 +322,7 @@ export async function changePassword(
 
     // The change ends the session this browser is using. With the lock, another
     // page that notices does not sign out before the new session is stored.
-    const { hadPin, newPin } = await withSessionLock(async () => {
+    return await withSessionLock(async () => {
       const current = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
       const token = current?.token
       if (!token || current.wrappedMk !== wrappedMk) {
@@ -347,16 +356,17 @@ export async function changePassword(
         fetchLogout(response.token).catch(() => {})
         return false
       }
-      if (!(await isSignedIn())) return noPin
+      const result = { isKeyChanged: !!manifest, isPinRemoved: false }
+      if (!(await isSignedIn())) return result
       if (!manifest) {
         await setStorageItem(
           STORAGE_KEYS.SESSION,
           loginResponseToSession(response, { hasLoginKey: true })
         )
-        return noPin
+        return result
       }
 
-      const pinStore = await getPinStore(userId)
+      const hadPin = !!(await getPinStore(userId))
       // First, as the old key must never be there along with the new session. If the
       // page closes before that is stored, the session left here is over: the next
       // request says so, and the new password opens the vault.
@@ -371,36 +381,27 @@ export async function changePassword(
       }).catch(lockVault)
       if (!(await isSignedIn())) {
         await lockVault()
-        return noPin
+        return result
       }
-      const newPin = makePinForNewKey(pinStore, mak, newMak)
-      await storeWithNewKey(
-        response,
-        { ...manifest, key_id: newKeyId },
-        newPin?.pinStore ?? null
-      )
-      return { hadPin: !!pinStore, newPin }
+      await storeWithNewKey(response, { ...manifest, key_id: newKeyId })
+      return { ...result, isPinRemoved: hadPin }
     })
-
-    const isPinKept = newPin ? await activateNewPin(newPin) : !hadPin
-    return { isPinRemoved: !isPinKept }
   } finally {
     zeroize(...secrets)
   }
 }
 
-/** Store the new session, vault and PIN at once: the PIN from before opens the old key */
+/** Store the new session and vault, and drop the PIN, which opens the old key */
 async function storeWithNewKey(
   response: LoginResponse & { manifest_etag?: string },
-  manifest: Omit<StoredEncryptedManifest, 'etag'>,
-  pinStore: PinStoreData | null
+  manifest: Omit<StoredEncryptedManifest, 'etag'>
 ): Promise<void> {
   const userId = response.user_id
-  const items: { [key: string]: AuthSession | PinStoreData | null } = {
+  const items: { [key: string]: AuthSession | null } = {
     [STORAGE_KEYS.SESSION]: loginResponseToSession(response, {
       hasLoginKey: true
     }),
-    [getPinStoreKey(userId)]: pinStore
+    [getPinStoreKey(userId)]: null
   }
   const copy: StoredEncryptedManifest = {
     ...manifest,
@@ -415,6 +416,6 @@ async function storeWithNewKey(
     await clearStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST)
     await setStorageItems(items)
   }
-  // That of the PIN from before
-  await forgetShare()
+  // What else there is of it
+  await removePin(userId).catch(() => {})
 }

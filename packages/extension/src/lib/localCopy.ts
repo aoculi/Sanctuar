@@ -5,6 +5,7 @@
 
 import type { LoginResponse } from '@/api/auth-api'
 import {
+  fetchVaultKeys,
   fetchVaultManifest,
   fetchVersionEtag,
   putVaultManifest
@@ -31,6 +32,7 @@ import {
   saveManifest,
   type EncryptedManifest
 } from '@/lib/manifest'
+import { findOldKey, openOldKeys } from '@/lib/oldKeys'
 import { askAboutSession } from '@/lib/sessionCheck'
 import { getSessionEnd, markSessionUnknown } from '@/lib/sessionEnd'
 import { getStorageItem } from '@/lib/storage'
@@ -250,34 +252,70 @@ export async function mergeLocalCopy(): Promise<StoredManifestData | null> {
   return local && mergeWithServer(local)
 }
 
-/** Does the vault key of the new sign-in open this copy? */
-function opensCopy(
-  { loginData, uek }: NewSignIn,
-  copy: StoredEncryptedManifest
+/** Does this key open the copy? */
+function opensWith(
+  mak: Uint8Array,
+  copy: StoredEncryptedManifest,
+  userId: string
 ): boolean {
-  const { user_id: userId, kdf, wrapped_mk: wrappedMk } = loginData
-  if (!wrappedMk) return false
-
-  const secrets: Uint8Array[] = []
   try {
-    const mk = unwrapMasterKey(wrappedMk, uek, userId, userId)
-    secrets.push(mk)
-    const { kek, mak } = deriveSubKeys(
-      mk,
-      base64ToUint8Array(kdf.hkdf_salt || kdf.salt)
-    )
-    secrets.push(kek, mak)
-    secrets.push(
+    const aad = new TextEncoder().encode(constructAadManifest(userId, userId))
+    zeroize(
       decryptAEAD(
         base64ToUint8Array(copy.ciphertext),
         base64ToUint8Array(copy.nonce),
         mak,
-        new TextEncoder().encode(constructAadManifest(userId, userId))
+        aad
       )
     )
     return true
   } catch {
     return false
+  }
+}
+
+/**
+ * Does the vault key of the new sign-in open this copy? `old` if only one from before
+ * a password change on another device does.
+ * @throws if the server could not be asked for the old ones
+ */
+async function opensCopy(
+  { loginData, uek }: NewSignIn,
+  copy: StoredEncryptedManifest
+): Promise<'current' | 'old' | false> {
+  const { user_id: userId, kdf, wrapped_mk: wrappedMk, token } = loginData
+  if (!wrappedMk) return false
+
+  const secrets: Uint8Array[] = []
+  try {
+    let mak: Uint8Array
+    try {
+      const mk = unwrapMasterKey(wrappedMk, uek, userId, userId)
+      secrets.push(mk)
+      const keys = deriveSubKeys(
+        mk,
+        base64ToUint8Array(kdf.hkdf_salt || kdf.salt)
+      )
+      secrets.push(keys.kek, keys.mak)
+      mak = keys.mak
+    } catch {
+      return false
+    }
+    if (opensWith(mak, copy, userId)) return 'current'
+    if (!loginData.key_id) return false
+
+    const keys = await fetchVaultKeys(token)
+    let old: string | null | undefined
+    try {
+      old =
+        keys && findOldKey(openOldKeys(keys, mak, userId), copy.version)?.mak
+    } catch {
+      return false
+    }
+    if (!old) return false
+    const oldMak = base64ToUint8Array(old)
+    secrets.push(oldMak)
+    return opensWith(oldMak, copy, userId) && 'old'
   } finally {
     zeroize(...secrets)
   }
@@ -298,8 +336,10 @@ export async function protectLocalCopy(signIn?: NewSignIn): Promise<void> {
   const isSameUser = signIn?.loginData.user_id === session.userId
   if (signIn && isSameUser) {
     await whenCryptoReady()
-    isOtherVault = !opensCopy(signIn, copy)
-    if (!isOtherVault && hasCopy(signIn.encryptedManifest, copy)) return
+    const opens = await opensCopy(signIn, copy)
+    if (opens && hasCopy(signIn.encryptedManifest, copy)) return
+    // One from before a password change cannot be merged, so it counts as another
+    isOtherVault = opens !== 'current'
   }
 
   if (!session.unknownToServer) {

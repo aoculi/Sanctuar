@@ -106,7 +106,9 @@ describe('changing the password', () => {
     const { kdfSalt, wrappedMk } = { ...server.accounts.get('sam')! }
 
     await change(OLD)
-    expect(await screen.findByText(/Password changed/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Password changed.*The key of your vault stays/)
+    ).toBeInTheDocument()
     expect(onClose).toHaveBeenCalledOnce()
 
     const account = server.accounts.get('sam')!

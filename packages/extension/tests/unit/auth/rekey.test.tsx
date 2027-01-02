@@ -112,7 +112,10 @@ beforeEach(async () => {
 
 it('gives the vault a new key, and opens with the new password only', async () => {
   const before = { keystore: keystore(), version: serverVault().version }
-  expect(await changePassword(OLD, NEW)).toEqual({ isPinRemoved: false })
+  expect(await changePassword(OLD, NEW)).toEqual({
+    isKeyChanged: true,
+    isPinRemoved: false
+  })
 
   expect(keystore().mak).not.toBe(before.keystore.mak)
   expect(serverVault().version).toBe(before.version + 1)
@@ -175,23 +178,22 @@ it('does not open a later version with an old key', async () => {
 })
 
 describe('the PIN', () => {
-  it('goes on to open the vault', async () => {
+  it('is removed, as the old key reveals it', async () => {
     await setPin()
-    expect(await changePassword(OLD, NEW)).toEqual({ isPinRemoved: false })
+    expect(await changePassword(OLD, NEW)).toEqual({
+      isKeyChanged: true,
+      isPinRemoved: true
+    })
+    expect(stored(getPinStoreKey(session().userId!))).toBeUndefined()
+    expect(stored(STORAGE_KEYS.PIN_SHARE)).toBeUndefined()
+    expect(server.pins.size).toBe(0)
+
+    // A new one works
+    await setPin()
     const { mak } = keystore()
     closeBrowser()
     await unlockWithPin(PIN)
     expect(keystore().mak).toBe(mak)
-    expect(await ids()).toEqual(['a'])
-  })
-
-  it('is removed if it cannot be taken over', async () => {
-    await setPin()
-    server.override = (path) =>
-      path.startsWith('/pin/') ? 'offline' : undefined
-    expect(await changePassword(OLD, NEW)).toEqual({ isPinRemoved: true })
-    expect(stored(getPinStoreKey(session().userId!))).toBeFalsy()
-    expect(await ids()).toEqual(['a'])
   })
 
   it('of another device is removed at the next sign-in there', async () => {
@@ -383,9 +385,22 @@ describe('when something goes wrong', () => {
       nonce: serverVault().nonce,
       ciphertext: btoa('x'.repeat(99))
     })
-    await changePassword(OLD, NEW)
+    expect((await changePassword(OLD, NEW)).isKeyChanged).toBe(false)
     expect(count('/auth/password')).toBe(1)
     expect(keystore().mak).toBe(mak)
+  })
+
+  it('does not replace earlier keys that the server does not tell', async () => {
+    await changePassword(OLD, NEW)
+    server.requests = []
+    server.override = (path) =>
+      path === '/vault/keys'
+        ? { status: 200, body: { key_id: null, old_keys: null } }
+        : undefined
+    await expect(changePassword(NEW, 'a third password')).rejects.toThrow(
+      CHANGE_PASSWORD_ERRORS.notPrepared
+    )
+    expect(count('/auth/rekey')).toBe(0)
   })
 
   it('first gives a restored server what only this device has', async () => {
@@ -396,6 +411,39 @@ describe('when something goes wrong', () => {
     await changePassword(OLD, NEW)
     expect(count('/auth/rekey')).toBe(1)
     expect(await ids()).toEqual(['a', 'mine'])
+  })
+})
+
+describe('a device that kept a copy from before the change', () => {
+  /** The server has forgotten the session of this device, which then comes back */
+  async function comeBack() {
+    const before = getChromeStorageSnapshot()
+    await changePassword(OLD, NEW)
+    server.ended.clear()
+    await clearVaultStorage()
+    seedChromeStorage({
+      ...before,
+      [STORAGE_KEYS.SESSION]: {
+        ...(before[STORAGE_KEYS.SESSION] as AuthSession),
+        unknownToServer: true
+      }
+    })
+    closeBrowser()
+  }
+
+  it('signs in if the server has what is in it', async () => {
+    await comeBack()
+    await authenticate('login', NEW)
+    expect(await ids()).toEqual(['a'])
+    expect(session().keyId).toBe(account().keyId)
+  })
+
+  it('keeps it otherwise', async () => {
+    await comeBack()
+    const ahead = { ...copy(), version: 99 }
+    seedChromeStorage({ [STORAGE_KEYS.ENCRYPTED_MANIFEST]: ahead })
+    await expect(authenticate('login', NEW)).rejects.toThrow('Sign-in stopped')
+    expect(copy()).toEqual(ahead)
   })
 })
 
