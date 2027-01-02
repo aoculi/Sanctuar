@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { createValidationErrorHandler } from '../libs/validation'
 import { requireAuth } from '../middleware/auth.middleware'
 import { rateLimitSaves } from '../middleware/rate-limit.middleware'
+import { allowSlowBody } from '../middleware/slow-body.middleware'
 import {
   getHistory,
   getHistoryVersion,
@@ -202,6 +203,7 @@ vault.put(
   '/manifest',
   requireAuth,
   rateLimitSaves,
+  allowSlowBody,
   zValidator('json', manifestSchema, createValidationErrorHandler()),
   async (c) => {
     try {

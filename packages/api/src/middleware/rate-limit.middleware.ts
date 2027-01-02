@@ -11,6 +11,7 @@ import {
 import { findUserByLogin } from '../repositories/user.repository'
 import { requireAuth } from './auth.middleware'
 import { limitBody } from './body-limit.middleware'
+import { allowSlowBody } from './slow-body.middleware'
 
 /**
  * Rate limit entry tracking attempts and reset time
@@ -213,7 +214,10 @@ export const requireAuthForCredentials = protectCredentials(
 )
 
 /** The same, for a request that also holds the whole vault */
-export const requireAuthForRekey = protectCredentials(config.bodyLimit.default)
+export const requireAuthForRekey = every(
+  protectCredentials(config.bodyLimit.default),
+  allowSlowBody
+)
 
 /**
  * Limit saves of the manifest. Per session, so that a stolen one cannot keep the
