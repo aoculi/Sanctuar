@@ -19,13 +19,10 @@ const wmkSchema = z.object({
     .max(1024, 'Wrapped master key is too long') // 96 characters in practice
     .refine(
       (val) => {
-        try {
-          const buffer = Buffer.from(val, 'base64')
-          // Minimum: 24 bytes nonce + 16 bytes auth tag
-          return buffer.length >= 40
-        } catch {
-          return false
-        }
+        const buffer = Buffer.from(val, 'base64')
+        // Minimum: 24 bytes nonce + 16 bytes auth tag. Buffer skips what is not
+        // base64, so compare: a broken key would stay, as none is ever replaced
+        return buffer.length >= 40 && buffer.toString('base64') === val
       },
       { message: 'Invalid base64 or wrapped master key too short' }
     ),
