@@ -77,7 +77,7 @@ export default function Bookmark() {
   const { selectedBookmark } = useNavigation()
   const toast = useToast()
   const confirmDuplicate = useConfirmDuplicate()
-  const { isSaving, isLoading: manifestLoading } = useManifest()
+  const { isSaving, isLoading: manifestLoading, reload } = useManifest()
   const { settings, isLoading: settingsLoading } = useSettings()
   const {
     addBookmark,
@@ -303,6 +303,11 @@ export default function Bookmark() {
         },
         newIdRef.current
       )
+      if (!created) {
+        await reload()
+        toast.error('Your bookmarks could not be loaded. Please try again.')
+        return false
+      }
       // After "Undo", it would be a new one
       newIdRef.current = generateId()
       // Pre-select this collection next time (also remembers "No collection")
@@ -310,8 +315,8 @@ export default function Bookmark() {
         STORAGE_KEYS.LAST_COLLECTION,
         data.collectionId ?? null
       ).catch(() => {})
-      if (created) setOutcome({ kind: 'created', bookmark: created })
-      return !!created
+      setOutcome({ kind: 'created', bookmark: created })
+      return true
     } catch (error) {
       toast.error(describeFailure('Failed to save bookmark', error))
       return false
