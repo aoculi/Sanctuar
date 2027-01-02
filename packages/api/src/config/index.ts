@@ -19,6 +19,14 @@ export const config = {
     auth: 16 * 1024
   },
 
+  // How long a request that holds the whole vault may take to arrive (see
+  // middleware/slow-body.middleware.ts). The extension gives a save 30 seconds plus
+  // its size at 10 KB/s: more than that here, so that it is the one that gives up
+  slowBody: {
+    baseSeconds: 60,
+    bytesPerSecond: 8_000
+  },
+
   // Database
   database: {
     url: process.env.DATABASE_URL || 'sqlite.db'

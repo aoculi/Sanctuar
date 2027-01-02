@@ -291,6 +291,7 @@ All data is base64-validated and size-bounded (manifest 5 MB).
 - **Login keys**: accounts on scheme 2 never send their password (see [Login keys](#login-keys)). Accounts on scheme 1 send it until the extension switches them, which it does automatically at their next login
 - **Wrapped master key**: `POST /user/wmk` can set it once. Only a password change replaces it, together with the salt and login key it belongs to
 - **Body limits**: 16 KB on `/auth` endpoints with a body, 8 MB elsewhere, checked before parsing
+- **Slow lines**: with a session, a request that holds the whole vault has 60 seconds plus its size at 8 KB/s to arrive. Bun closes all others after 10 seconds if they arrive at less than about 16 KB/s
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side
 - **Transport**: Loopback by default; adjust `HOST`/`PORT` to expose
 - **Rate limiting**: Per IP (5/min) on register and login, and per IP on prelogin; per login on login (30/min from all IPs together); per session on refresh, on saving the vault (120/min), and on upgrade, password change and account deletion together, so that a stolen session cannot use up what its owner needs to end it
