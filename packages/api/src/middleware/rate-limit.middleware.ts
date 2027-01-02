@@ -3,6 +3,12 @@ import type { Context, Next } from 'hono'
 import { every } from 'hono/combine'
 import { config } from '../config'
 import { getClientKey } from '../libs/client-ip'
+import {
+  forgetAllAddresses,
+  forgetOutdatedAddresses,
+  isKnownAddress
+} from '../libs/known-addresses'
+import { findUserByLogin } from '../repositories/user.repository'
 import { requireAuth } from './auth.middleware'
 import { limitBody } from './body-limit.middleware'
 
@@ -18,7 +24,7 @@ interface RateLimitEntry {
  * In-memory storage for rate limiting
  * - ipLimits: Track attempts per IP address
  * - loginLimits: Track attempts per login identifier
- * - refreshLimits: Track refresh attempts per user ID
+ * - refreshLimits: Track refresh attempts per session
  * - preloginLimits: Track salt lookups per IP address
  * - credentialLimits: Track login upgrades, password changes and account
  *   deletions per session
@@ -33,12 +39,20 @@ const rateLimitStore = {
   saveLimits: new Map<string, RateLimitEntry>()
 }
 
+const CLEANUP_INTERVAL_MS = 10 * 1000
+let lastCleanup = 0
+
 /**
  * Cleanup old entries from the rate limit store
- * Removes entries that have expired (past their reset time)
+ * Removes entries that have expired (past their reset time). Not at each request, as
+ * it goes through all of them: many addresses at once would make that slow
  */
 function cleanupExpiredEntries() {
   const now = Date.now()
+  // Also if the clock was set back
+  if (Math.abs(now - lastCleanup) < CLEANUP_INTERVAL_MS) return
+  lastCleanup = now
+  forgetOutdatedAddresses()
 
   for (const limits of Object.values(rateLimitStore)) {
     for (const [key, entry] of limits.entries()) {
@@ -50,7 +64,7 @@ function cleanupExpiredEntries() {
 /**
  * Check and update rate limit for a given key
  * @param store - Map to check/update
- * @param key - Identifier (IP, login or user ID)
+ * @param key - Identifier (IP, login or session)
  * @param limits - Attempts allowed per window
  * @returns Object with isLimited flag and secondsUntilReset
  */
@@ -95,80 +109,69 @@ async function rateLimitByIp(c: Context, next: Next) {
   // Check IP-based rate limit
   const ipLimit = checkRateLimit(rateLimitStore.ipLimits, getClientKey(c))
   if (ipLimit.isLimited) {
-    return c.json(
-      {
-        error: 'Too many requests. Please try again later.'
-      },
-      429,
-      {
-        'Retry-After': ipLimit.secondsUntilReset.toString(),
-        'X-RateLimit-Limit': config.rateLimit.auth.maxAttempts.toString(),
-        'X-RateLimit-Remaining': '0',
-        'X-RateLimit-Reset': ipLimit.secondsUntilReset.toString()
-      }
-    )
+    return tooManyRequests(c, config.rateLimit.auth.maxAttempts, ipLimit)
   }
 
   await next()
 }
 
-/**
- * Limit authentication requests per login (if one is provided in the body)
- */
-async function rateLimitByLogin(c: Context, next: Next) {
-  // We need to clone the request to peek at the body without consuming it
+/** The login in the body, without consuming it. null if there is no valid one */
+async function peekLogin(c: Context): Promise<string | null> {
   try {
     // Clone the request so we can read the body
-    const clonedReq = c.req.raw.clone()
-    const body = await clonedReq.json()
-
+    const body = await c.req.raw.clone().json()
+    const login = (body as { login?: unknown } | null)?.login
     // Logins that are too long are left to the validator, which rejects them,
     // rather than kept in memory as keys
-    const rawLogin = (body as { login?: unknown } | null)?.login
-    if (
-      typeof rawLogin === 'string' &&
-      rawLogin.length <= config.validation.login.maxLength
-    ) {
-      const login = rawLogin.toLowerCase().trim()
-      const loginLimit = checkRateLimit(rateLimitStore.loginLimits, login)
+    return typeof login === 'string' &&
+      login.length <= config.validation.login.maxLength
+      ? login
+      : null
+  } catch {
+    // The actual request handler will handle the invalid JSON
+    return null
+  }
+}
 
-      if (loginLimit.isLimited) {
-        return c.json(
-          {
-            error: 'Too many requests for this account. Please try again later.'
-          },
-          429,
-          {
-            'Retry-After': loginLimit.secondsUntilReset.toString(),
-            'X-RateLimit-Limit': config.rateLimit.auth.maxAttempts.toString(),
-            'X-RateLimit-Remaining': '0',
-            'X-RateLimit-Reset': loginLimit.secondsUntilReset.toString()
-          }
+/**
+ * Limit sign-ins per login, except from an address that the owner uses: anyone can
+ * send wrong passwords for a login, and would otherwise lock its owner out.
+ */
+async function rateLimitByLogin(c: Context, next: Next) {
+  const login = (await peekLogin(c))?.trim()
+  if (login !== undefined) {
+    const limits = config.rateLimit.login
+    const key = login.toLowerCase()
+    const limit = checkRateLimit(rateLimitStore.loginLimits, key, limits)
+
+    if (limit.isLimited) {
+      const user = await findUserByLogin(login)
+      if (!user || !isKnownAddress(user.userId, getClientKey(c))) {
+        return tooManyRequests(
+          c,
+          limits.maxAttempts,
+          limit,
+          'Too many requests for this account. Please try again later.'
         )
       }
     }
-  } catch (error) {
-    // If body parsing fails, just continue with IP-based limiting
-    // The actual request handler will handle the invalid JSON
   }
 
   await next()
 }
 
 /**
- * Protection for the authentication endpoints, in this order: limit per IP,
- * body size limit (so that nothing oversized is parsed), limit per login
- * Returns 429 Too Many Requests with Retry-After header when limits exceeded
- *
- * Configuration:
- * - 5 attempts per minute per IP (per /64 for IPv6)
- * - 5 attempts per minute per login key
+ * Protection for the sign-up, in this order: limit per IP (per /64 for IPv6), body
+ * size limit (so that nothing oversized is parsed). Not per login: a sign-up guesses
+ * no password, and must not use up the sign-ins of an account that exists.
  */
-export const rateLimitAuth = every(
+export const rateLimitRegister = every(
   rateLimitByIp,
-  limitBody(config.bodyLimit.auth),
-  rateLimitByLogin
+  limitBody(config.bodyLimit.auth)
 )
+
+/** Protection for the sign-in: the same, then the limit per login */
+export const rateLimitLogin = every(rateLimitRegister, rateLimitByLogin)
 
 /**
  * Protection for the salt lookup before a login: limit per IP, then body size
@@ -228,9 +231,10 @@ export async function rateLimitSaves(c: Context, next: Next) {
 function tooManyRequests(
   c: Context,
   maxAttempts: number,
-  { secondsUntilReset }: { secondsUntilReset: number }
+  { secondsUntilReset }: { secondsUntilReset: number },
+  error = 'Too many requests. Please try again later.'
 ) {
-  return c.json({ error: 'Too many requests. Please try again later.' }, 429, {
+  return c.json({ error }, 429, {
     'Retry-After': secondsUntilReset.toString(),
     'X-RateLimit-Limit': maxAttempts.toString(),
     'X-RateLimit-Remaining': '0',
@@ -243,6 +247,8 @@ function tooManyRequests(
  */
 export function clearRateLimits() {
   for (const limits of Object.values(rateLimitStore)) limits.clear()
+  forgetAllAddresses()
+  lastCleanup = 0
 }
 
 /**
@@ -257,65 +263,21 @@ export function getRateLimitStats() {
 }
 
 /**
- * Rate limiting middleware for token refresh endpoint
- * More lenient than auth endpoints since refresh is called frequently
- * Tracks requests by user ID (from JWT)
- * Returns 429 Too Many Requests with Retry-After header when limits exceeded
- *
- * Configuration:
- * - 30 attempts per 5 minutes per user
- *
- * @returns Hono middleware function
+ * Limit token refreshes. Per session, so that a stolen one cannot use up those of the
+ * owner's other devices. Use it after requireAuthForRefresh
  */
 export async function rateLimitRefresh(c: Context, next: Next) {
-  // Cleanup expired entries periodically
   cleanupExpiredEntries()
-
-  // Get user ID from authenticated context (set by requireAuth middleware)
-  const userId = (c.req.raw as any).userId as string
-  if (!userId) {
-    // If no userId, something went wrong with auth - let requireAuth handle it
-    await next()
-    return
-  }
-
-  // Use a separate store for refresh rate limiting
-  // More lenient: 30 attempts per 5 minutes
-  const maxAttempts = 30
-  const windowMs = 5 * 60 * 1000 // 5 minutes
-
-  const entry = rateLimitStore.refreshLimits.get(userId)
-  const now = Date.now()
-
-  // No entry or expired - create new entry
-  if (!entry || now >= entry.resetAt) {
-    rateLimitStore.refreshLimits.set(userId, {
-      attempts: 1,
-      resetAt: now + windowMs
-    })
-    await next()
-    return
-  }
-
-  // Entry exists and is still valid
-  entry.attempts += 1
-
-  // Check if limit exceeded
-  if (entry.attempts > maxAttempts) {
-    const secondsUntilReset = Math.ceil((entry.resetAt - now) / 1000)
-    return c.json(
-      {
-        error: 'Too many refresh requests. Please try again later.'
-      },
-      429,
-      {
-        'Retry-After': secondsUntilReset.toString(),
-        'X-RateLimit-Limit': maxAttempts.toString(),
-        'X-RateLimit-Remaining': '0',
-        'X-RateLimit-Reset': secondsUntilReset.toString()
-      }
+  const limits = config.rateLimit.refresh
+  const jwtId = (c.req.raw as any).jwtId as string
+  const limit = checkRateLimit(rateLimitStore.refreshLimits, jwtId, limits)
+  if (limit.isLimited) {
+    return tooManyRequests(
+      c,
+      limits.maxAttempts,
+      limit,
+      'Too many refresh requests. Please try again later.'
     )
   }
-
   await next()
 }

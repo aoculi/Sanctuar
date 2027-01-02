@@ -7,7 +7,7 @@ Local-only, encrypted bookmarks backend. Stores only ciphertext in SQLite via Dr
 - **Local-only**: Binds to `127.0.0.1:3500` by default
 - **Dual session model**: Short-lived access tokens (JWT) + long-lived server sessions (PIN unlock after offline)
 - **JWT sessions**: Revocation support; refresh extends server session
-- **Rate limiting**: 5 auth attempts/min per IP and per login; refresh limited per user
+- **Rate limiting**: 5 auth attempts/min per IP; sign-ins also limited per login, except from addresses the owner uses; refresh limited per session
 - **Optimistic concurrency**: ETags/If-Match on manifests and items
 - **Vault history**: earlier versions of the vault are kept for up to 31 days, [encrypted](#vault-history)
 - **Encrypted storage**: Bookmarks and the master key are stored encrypted. Accounts with a [login key](#login-keys) never send their password. Older accounts do until they are switched, and the password can unwrap the master key
@@ -293,7 +293,8 @@ All data is base64-validated and size-bounded (manifest 5 MB).
 - **Body limits**: 16 KB on `/auth` endpoints with a body, 8 MB elsewhere, checked before parsing
 - **Client KDF**: Argon2id (512 MiB, 3 iters) → UEK; master key wrapped client-side
 - **Transport**: Loopback by default; adjust `HOST`/`PORT` to expose
-- **Rate limiting**: Per IP and per login on register/login; per IP on prelogin; per user on refresh; per session on saving the vault (120/min), and on upgrade, password change and account deletion together, so that a stolen session cannot use up what its owner needs to end it
+- **Rate limiting**: Per IP (5/min) on register and login, and per IP on prelogin; per login on login (30/min from all IPs together); per session on refresh, on saving the vault (120/min), and on upgrade, password change and account deletion together, so that a stolen session cannot use up what its owner needs to end it
+- **Known addresses**: an IP (a /64 for IPv6) where an account signed in or refreshed a token in the last 30 days is exempt from its limit per login, so that somebody else's wrong passwords cannot keep the owner out. The limit per IP still applies. At most 8 per account are kept, in memory only. A password change and signing out all other devices leave only the current one. From a new address the owner can still be blocked by someone who uses six or more IPs, and after a restart from any, until a device of the owner next refreshes its token or signs in from there. Someone who shares the owner's IP can find out that the account is used from there
 - **JWT**: HS256; access tokens verified strictly; refresh allows expired access tokens within server session window
 
 ## Example usage (manual)
