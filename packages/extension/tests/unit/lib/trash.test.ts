@@ -126,7 +126,13 @@ describe('merging', () => {
     ['restored here', inTrash(), live(), inTrash(), 'a |'],
     ['restored here, gone for good there', inTrash(), live(), gone, 'a |'],
     ['restored on both', inTrash(), live(), live(), 'a |'],
-    ['restored here, deleted again there', inTrash(20), live(), inTrash(30), 'a |'],
+    [
+      'restored here, deleted again there',
+      inTrash(20),
+      live(),
+      inTrash(30),
+      'a |'
+    ],
     ['gone for good here', inTrash(), gone, inTrash(), '|'],
     ['gone for good on both', inTrash(), gone, gone, '|']
   ])('%s', (_, base, local, remote, expected) => {
@@ -194,7 +200,9 @@ describe('merging', () => {
     })
     expect(places(undoRollback(known, backup))).toBe('restored | a')
     // Edited on another device since the backup was restored
-    const edited = manifest({ items: [bookmark('a', { updated_at: T0 + 900 })] })
+    const edited = manifest({
+      items: [bookmark('a', { updated_at: T0 + 900 })]
+    })
     expect(places(undoRollback(known, edited))).toBe('a restored |')
   })
 
@@ -226,7 +234,16 @@ describe('merging', () => {
         const entry = pick(base.trash ?? [])
         let local = base
         let target: string | undefined
-        let action = pick(['add', 'edit', 'delete', 'delete', 'restore', 'purge', 'empty', 'unlink'])
+        let action = pick([
+          'add',
+          'edit',
+          'delete',
+          'delete',
+          'restore',
+          'purge',
+          'empty',
+          'unlink'
+        ])
         if (action === 'add') {
           target = `n${step}`
           local = { ...base, items: [...base.items, bookmark(target)] }
@@ -473,7 +490,9 @@ describe('size', () => {
       )
     })
     const start = performance.now()
-    const deleted = await prepareForSave(moveToTrash(many, ids(many.items), now))
+    const deleted = await prepareForSave(
+      moveToTrash(many, ids(many.items), now)
+    )
     const restored = restoreBookmarks(deleted, deleted.trash!)
     expect(restored.items).toHaveLength(3_000)
     expect(performance.now() - start).toBeLessThan(2_000)
@@ -495,6 +514,8 @@ describe('on disk', () => {
     })
     expect(loaded.items).toEqual([bookmark('a')])
     expect(loaded.trash).toEqual([good])
-    expect((await roundTrip({ ...manifest(), trash: 'x' })).trash).toBeUndefined()
+    expect(
+      (await roundTrip({ ...manifest(), trash: 'x' })).trash
+    ).toBeUndefined()
   })
 })

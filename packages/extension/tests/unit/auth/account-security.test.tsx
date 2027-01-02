@@ -1,83 +1,39 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, renderHook, screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('hash-wasm', async (importOriginal) => {
-  const { withLightArgon2 } = await import('../../helpers/light-argon2')
-  return withLightArgon2(await importOriginal<typeof import('hash-wasm')>())
-})
-// Needs browser APIs that the tests do not have
-vi.mock('@/components/parts/SmartHeader', () => ({ default: () => null }))
-
-import {
-  AuthSessionProvider,
-  type AuthSession
-} from '@/components/hooks/providers/useAuthSessionProvider'
-import { ManifestProvider } from '@/components/hooks/providers/useManifestProvider'
-import { NavigationProvider } from '@/components/hooks/providers/useNavigationProvider'
-import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
-import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import App from '@/components/Screens/App'
 import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
 import { DELETE_ACCOUNT_ERRORS } from '@/lib/deleteAccount'
 import { SIGN_OUT_ERRORS } from '@/lib/signOutDevices'
-import { setupPin } from '@/lib/pin'
-import type { KeystoreData } from '@/lib/unlock'
 
+import { authenticate, openPage, PASSWORD, PIN } from '../../helpers/app'
 import {
   getChromeStorageSnapshot,
   seedChromeStorage
 } from '../../helpers/chrome-storage'
+import { addPin, session, stored } from '../../helpers/device'
 import { FakeAuthServer } from '../../helpers/fake-auth-server'
 import { makePinStore } from '../../helpers/fixtures'
 
-const PASSWORD = 'copper violin marsh'
+// Needs browser APIs that the tests do not have
+vi.mock('@/components/parts/SmartHeader', () => ({ default: () => null }))
+
 const NOTICE_DELETED =
   'This account was deleted, and its data was removed from this device.'
 
 /** What this device holds, apart from the time of the last activity */
 function localData() {
-  const { [STORAGE_KEYS.SESSION]: session, ...rest } =
-    getChromeStorageSnapshot()
-  return { ...rest, token: (session as AuthSession | undefined)?.token }
+  const { [STORAGE_KEYS.SESSION]: _, ...rest } = getChromeStorageSnapshot()
+  return { ...rest, token: session()?.token }
 }
-const stored = <T,>(key: string) => getChromeStorageSnapshot()[key] as T
-const session = () => stored<AuthSession>(STORAGE_KEYS.SESSION)
 
 const user = userEvent.setup()
 let server: FakeAuthServer
 
-const signInWrapper = ({ children }: { children: ReactNode }) => (
-  <QueryClientProvider client={new QueryClient()}>
-    <AuthSessionProvider>
-      <ManifestProvider>
-        <ToastProvider>
-          <NavigationProvider>{children}</NavigationProvider>
-        </ToastProvider>
-      </ManifestProvider>
-    </AuthSessionProvider>
-  </QueryClientProvider>
-)
-
-async function register() {
-  const { result, unmount } = renderHook(() => useQueryAuth(), {
-    wrapper: signInWrapper
-  })
-  await act(() =>
-    result.current.register.mutateAsync({ login: 'sam', password: PASSWORD })
-  )
-  unmount()
-}
-
 /** An open library page, on Settings > Security */
 async function openSecurity() {
-  const { container } = render(
-    <QueryClientProvider client={new QueryClient()}>
-      <App initialRoute='/settings' />
-    </QueryClientProvider>
-  )
+  const { container } = openPage(<App initialRoute='/settings' />)
   const page = within(container)
   // Radix switches tabs on mouse down
   await user.click(await page.findByRole('tab', { name: 'Security' }))
@@ -87,14 +43,8 @@ async function openSecurity() {
 
 beforeEach(async () => {
   server = new FakeAuthServer().install()
-  await register()
-  const { userId } = session()
-  await setupPin(
-    '493817',
-    stored<KeystoreData>(STORAGE_KEYS.KEYSTORE),
-    userId!,
-    userId!
-  )
+  await authenticate('register')
+  await addPin(PIN)
   server.requests = []
 })
 
@@ -117,7 +67,7 @@ describe('deleting the account', () => {
     const otherPage = await openSecurity()
     await submit()
 
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(screen.getAllByText(NOTICE_DELETED)).toHaveLength(2)
     )
     expect(otherPage.getByLabelText('Password')).toBeInTheDocument()
@@ -240,7 +190,7 @@ describe('active sessions', () => {
     await screen.findByText('Chrome on Windows is signed out.')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(server.sessions).toHaveLength(2)
-    await vi.waitFor(() => expect(devices()).toHaveLength(2))
+    await waitFor(() => expect(devices()).toHaveLength(2))
     expect(session()).toBeTruthy()
     expect(server.received(PASSWORD)).toBe(false)
   })
@@ -249,7 +199,7 @@ describe('active sessions', () => {
     await openWithOthers()
     await signOut(ALL)
     await screen.findByText('All other devices are signed out.')
-    await vi.waitFor(() => expect(devices()).toHaveLength(1))
+    await waitFor(() => expect(devices()).toHaveLength(1))
     expect(server.sessions.map((s) => s.token)).toEqual([session().token])
   })
 

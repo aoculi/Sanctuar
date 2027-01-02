@@ -418,9 +418,9 @@ export function handleCollectionDrop(
       ? moveCollectionToParent(collections, draggedId, targetParentId)
       : collections
 
-  // Calculate target index
+  // Calculate target index, without the dragged one: it leaves its place first
   const siblings = sortByOrder(
-    updated.filter((c) => c.parentId === targetParentId)
+    updated.filter((c) => c.parentId === targetParentId && c.id !== draggedId)
   )
   const targetIndex = siblings.findIndex((c) => c.id === targetId)
   const insertIndex = zone === 'below' ? targetIndex + 1 : targetIndex

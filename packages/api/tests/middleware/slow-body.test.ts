@@ -1,17 +1,13 @@
 // Slow requests against a real server, as its time limits are what is tested
-import { afterAll, beforeAll, describe, expect, it, mock } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { connect } from 'node:net'
-import { addPasswordAccount } from '../helpers/auth'
-import { testUsers } from '../helpers/fixtures'
-import { createTestDatabase } from '../helpers/setup'
+import { config } from '../../src/config'
+import { getBodyTime } from '../../src/middleware/slow-body.middleware'
+import { signUp } from '../helpers/accounts'
+import { createTestApi } from '../helpers/api'
+import { catchErrors } from '../helpers/console'
 
-const { db, sqlite } = createTestDatabase()
-mock.module('../../src/database/db', () => ({ db }))
-
-const { app } = await import('../../src/app')
-const { config } = await import('../../src/config')
-const { getBodyTime } =
-  await import('../../src/middleware/slow-body.middleware')
+const api = createTestApi()
 
 const original = { ...config.slowBody }
 // Bun rounds its limits up to a multiple of 4 seconds
@@ -20,14 +16,8 @@ let server: ReturnType<typeof Bun.serve>
 let token: string
 
 beforeAll(async () => {
-  await addPasswordAccount(sqlite, testUsers.alice)
-  server = Bun.serve({ port: 0, idleTimeout: 1, fetch: app.fetch })
-  const login = await fetch(new URL('/auth/login', server.url), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(testUsers.alice)
-  })
-  token = ((await login.json()) as { token: string }).token
+  token = (await signUp(api)).token
+  server = Bun.serve({ port: 0, idleTimeout: 1, fetch: api.app.fetch })
 })
 afterAll(() => {
   server.stop(true)
@@ -87,11 +77,15 @@ describe('a request that arrives slowly', () => {
   }, 30_000)
 
   it('cannot be kept open without a session', async () => {
+    const errors = catchErrors()
     const valid = token
     token = 'nope'
     const { answer, seconds } = await sendSlowly('PUT /vault/manifest')
     token = valid
     expect(answer).toStartWith('HTTP/1.1 401')
+    expect(errors).toEqual([
+      'Token verification failed: Invalid or expired token'
+    ])
     expect(seconds).toBeLessThan(PAUSE_MS / 1000)
   }, 30_000)
 })

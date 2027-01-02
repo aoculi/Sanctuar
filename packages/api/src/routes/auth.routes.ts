@@ -272,7 +272,6 @@ auth.post(
  *   - 413: Request body too large
  *   - 429: Too many requests (rate limited)
  *   - 500: Server error
- *   - 503: Too many password checks in progress
  */
 auth.post(
   '/register',

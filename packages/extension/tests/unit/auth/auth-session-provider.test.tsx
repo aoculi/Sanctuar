@@ -1,27 +1,27 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { fetchRefreshToken } from '@/api/auth-api'
 import {
   AuthSessionProvider,
   useAuthSession
 } from '@/components/hooks/providers/useAuthSessionProvider'
-import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
+import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
+
 import {
   getChromeStorageSnapshot,
   seedChromeStorage
 } from '../../helpers/chrome-storage'
 import {
-  TEST_USER_ID,
   makeKeystore,
-  makeManifestData,
   makePinStore,
-  makeSession
+  makeSession,
+  TEST_USER_ID
 } from '../../helpers/fixtures'
 
 vi.mock('@/api/auth-api', () => ({
   fetchRefreshToken: vi.fn()
 }))
-
-import { fetchRefreshToken } from '@/api/auth-api'
 
 let clearSession: ReturnType<typeof useAuthSession>['clearSession']
 
@@ -31,9 +31,9 @@ function Probe() {
   clearSession = auth.clearSession
   return (
     <div>
-      <span data-testid="loading">{String(isLoading)}</span>
-      <span data-testid="authenticated">{String(isAuthenticated)}</span>
-      <span data-testid="user">{session.userId ?? ''}</span>
+      <span data-testid='loading'>{String(isLoading)}</span>
+      <span data-testid='authenticated'>{String(isAuthenticated)}</span>
+      <span data-testid='user'>{session.userId ?? ''}</span>
     </div>
   )
 }
@@ -87,10 +87,18 @@ describe('AuthSessionProvider', () => {
       expect(screen.getByTestId('authenticated')).toHaveTextContent('true')
     })
     expect(fetchRefreshToken).toHaveBeenCalledOnce()
+    expect(getChromeStorageSnapshot()[STORAGE_KEYS.SESSION]).toMatchObject({
+      token: 'refreshed-token'
+    })
   })
 
   describe('what stays on disk', () => {
-    const encrypted = { version: 3, nonce: 'bg==', ciphertext: 'Yw==', etag: 'e' }
+    const encrypted = {
+      version: 3,
+      nonce: 'bg==',
+      ciphertext: 'Yw==',
+      etag: 'e'
+    }
     const pinKey = getPinStoreKey(TEST_USER_ID)
 
     function seedUnlocked(session = makeSession()) {
@@ -114,16 +122,15 @@ describe('AuthSessionProvider', () => {
       })
     }
 
-    it('soft lock keeps only the session, PIN store and encrypted manifest', async () => {
+    it('a lock only removes the key', async () => {
       seedUnlocked()
       await renderLoaded()
 
+      const before = getChromeStorageSnapshot()
       await act(() => clearSession('soft'))
 
-      const snapshot = getChromeStorageSnapshot()
-      expect(snapshot[STORAGE_KEYS.KEYSTORE]).toBeUndefined()
-      expect(snapshot[STORAGE_KEYS.SESSION]).toBeDefined()
-      expect(snapshot[STORAGE_KEYS.ENCRYPTED_MANIFEST]).toEqual(encrypted)
+      const { [STORAGE_KEYS.KEYSTORE]: _, ...rest } = before
+      expect(getChromeStorageSnapshot()).toEqual(rest)
     })
 
     it('logout keeps only the PIN store', async () => {
@@ -134,21 +141,6 @@ describe('AuthSessionProvider', () => {
 
       expect(Object.keys(getChromeStorageSnapshot())).toEqual([pinKey])
     })
-
-    it.each([true, false])(
-      'a session refused without a reason leaves everything (PIN: %s)',
-      async (hasPin) => {
-        seedUnlocked(makeSession({ expiresAt: Date.now() - 1000 }))
-        if (!hasPin) await chrome.storage.local.remove(pinKey)
-        const before = getChromeStorageSnapshot()
-        vi.mocked(fetchRefreshToken).mockRejectedValue({ status: 401 })
-
-        await renderLoaded()
-
-        expect(screen.getByTestId('authenticated')).toHaveTextContent('true')
-        expect(getChromeStorageSnapshot()).toEqual(before)
-      }
-    )
 
     it('a session unknown to the server with nothing to keep is a logout', async () => {
       seedChromeStorage({

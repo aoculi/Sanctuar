@@ -1,17 +1,14 @@
 // Checks that need the whole app behind a real server: client address and
 // body limits
-import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import path from 'node:path'
 import { config } from '../src/config'
-import { addPasswordAccount } from './helpers/auth'
-import { testUsers } from './helpers/fixtures'
-import { clearDatabase, createTestDatabase } from './helpers/setup'
+import { getRateLimitStats } from '../src/middleware/rate-limit.middleware'
+import { signUp } from './helpers/accounts'
+import { createTestApi } from './helpers/api'
 
-const { db, sqlite } = createTestDatabase()
-mock.module('../src/database/db', () => ({ db }))
-
-const { app } = await import('../src/app')
-const { clearRateLimits, getRateLimitStats } =
-  await import('../src/middleware/rate-limit.middleware')
+const api = createTestApi()
+const { app } = api
 
 const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: app.fetch })
 
@@ -45,10 +42,7 @@ function chunked(text: string) {
 }
 
 describe('API server', () => {
-  beforeEach(() => {
-    clearDatabase(sqlite)
-    clearRateLimits()
-  })
+  beforeEach(api.reset)
 
   afterAll(() => {
     server.stop(true)
@@ -57,6 +51,8 @@ describe('API server', () => {
   it.each(['X-Forwarded-For', 'X-Real-IP', 'CF-Connecting-IP'])(
     'does not let %s get around the login rate limit',
     async (header) => {
+      // The warning about it: 'behind a reverse proxy' below
+      spyOn(console, 'warn').mockImplementation(() => {})
       const statuses: number[] = []
       for (let i = 0; i < 7; i++) {
         const res = await post(
@@ -81,12 +77,9 @@ describe('API server', () => {
   })
 
   it('still accepts a chunked login', async () => {
-    await addPasswordAccount(sqlite, testUsers.alice)
-    const res = await post(
-      '/auth/login',
-      chunked(JSON.stringify(testUsers.alice))
-    )
-    expect(res.status).toBe(200)
+    const { login, loginKey } = await signUp(api)
+    const body = JSON.stringify({ login, auth_key: loginKey })
+    expect((await post('/auth/login', chunked(body))).status).toBe(200)
   })
 
   it('refuses a large login body before parsing it', async () => {
@@ -129,30 +122,74 @@ describe('API server', () => {
     expect(getRateLimitStats().loginLimits).toBe(0)
   })
 
-  it('accepts a manifest of the maximum size but nothing much larger', async () => {
-    await addPasswordAccount(sqlite, testUsers.alice)
-    const login = await post('/auth/login', JSON.stringify(testUsers.alice))
-    const { token } = (await login.json()) as { token: string }
-
-    const put = (ciphertext: string, asStream = false) => {
-      const body = JSON.stringify({
-        version: 1,
-        nonce: Buffer.alloc(24, 1).toString('base64'),
-        ciphertext
-      })
-      return fetch(new URL('/vault/manifest', server.url), {
+  // The exact limit of a vault: manifest-put.test.ts
+  it('refuses a body of more than 8 MB, however it is sent', async () => {
+    const { token } = await signUp(api)
+    const body = JSON.stringify({
+      version: 1,
+      nonce: Buffer.alloc(24, 1).toString('base64'),
+      ciphertext: 'A'.repeat(config.bodyLimit.default)
+    })
+    for (const sent of [body, chunked(body)]) {
+      const res = await fetch(new URL('/vault/manifest', server.url), {
         method: 'PUT',
         headers: { ...baseHeaders, Authorization: `Bearer ${token}` },
-        body: asStream ? chunked(body) : body
+        body: sent
       })
+      expect(res.status).toBe(413)
     }
+  })
+})
 
-    const tooLarge = 'A'.repeat(config.bodyLimit.default)
-    expect((await put(tooLarge)).status).toBe(413)
-    expect((await put(tooLarge, true)).status).toBe(413)
+/**
+ * Send 7 logins in a fresh process, which reads TRUSTED_PROXIES when it starts.
+ * Each comes from another client, according to X-Forwarded-For
+ */
+function logInBehindProxy(trustedProxies: string) {
+  const result = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      '-e',
+      `await import('./tests/preload.ts')
+       const { app } = await import('./src/app')
+       const server = Bun.serve({
+         port: 0, hostname: '127.0.0.1', fetch: app.fetch
+       })
+       const statuses = []
+       for (let i = 0; i < 7; i++) {
+         const res = await fetch(new URL('/auth/login', server.url), {
+           method: 'POST',
+           headers: {
+             'Content-Type': 'application/json',
+             'X-Forwarded-For': '198.51.100.' + i
+           },
+           body: '{}'
+         })
+         statuses.push(res.status)
+       }
+       process.stdout.write(JSON.stringify(statuses))
+       process.exit()`
+    ],
+    cwd: path.resolve(import.meta.dir, '..'),
+    env: { PATH: process.env.PATH ?? '', TRUSTED_PROXIES: trustedProxies }
+  })
+  return {
+    statuses: JSON.parse(result.stdout.toString()),
+    warnings: result.stderr.toString().trim().split('\n').filter(Boolean)
+  }
+}
 
-    // The nonce counts towards the limit
-    const largest = Buffer.alloc(config.manifest.maxSize - 24, 2)
-    expect((await put(largest.toString('base64'))).ok).toBe(true)
+describe('behind a reverse proxy', () => {
+  it('limits each client on its own once the proxy is trusted', () => {
+    const { statuses, warnings } = logInBehindProxy('127.0.0.1')
+    expect(statuses).toEqual([400, 400, 400, 400, 400, 400, 400])
+    expect(warnings).toEqual([])
+  })
+
+  it('limits all clients together until then, and warns once', () => {
+    const { statuses, warnings } = logInBehindProxy('')
+    expect(statuses).toEqual([400, 400, 400, 400, 400, 429, 429])
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('add it to TRUSTED_PROXIES')
   })
 })

@@ -23,9 +23,9 @@ describe('isAdaptiveIcon', () => {
 
   it('recognizes an SVG with dark mode colors, encoded either way', () => {
     expect(isAdaptiveIcon(`data:image/svg+xml;base64,${btoa(svg)}`)).toBe(true)
-    expect(isAdaptiveIcon(`data:image/svg+xml,${encodeURIComponent(svg)}`)).toBe(
-      true
-    )
+    expect(
+      isAdaptiveIcon(`data:image/svg+xml,${encodeURIComponent(svg)}`)
+    ).toBe(true)
   })
 
   it('leaves out other icons, very large ones and invalid ones', () => {

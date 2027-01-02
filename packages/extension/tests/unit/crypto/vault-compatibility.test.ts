@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
+import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
 import { base64ToUint8Array, deriveKeyFromPassword } from '@/lib/crypto'
 import { decryptManifest } from '@/lib/manifest'
 import { getPinStore } from '@/lib/storage'
@@ -15,6 +15,8 @@ import {
 import { FakeAuthServer } from '../../helpers/fake-auth-server'
 import { makePinStore, makeSession } from '../../helpers/fixtures'
 import { GOLDEN, GOLDEN_MANIFEST } from '../../helpers/golden-vault'
+
+vi.unmock('hash-wasm')
 
 // Real Argon2id at production cost (512 MiB): keep these few
 const FULL_COST_TIMEOUT = 60_000

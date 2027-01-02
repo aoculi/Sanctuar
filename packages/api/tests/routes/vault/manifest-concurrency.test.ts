@@ -1,41 +1,27 @@
 // PUT /vault/manifest: concurrent and interrupted saves
-import { beforeEach, describe, expect, it, mock } from 'bun:test'
-import { Hono } from 'hono'
-import { testClient } from 'hono/testing'
-import { addPasswordAccount } from '../../helpers/auth'
-import { testUsers } from '../../helpers/fixtures'
-import { clearDatabase, createTestDatabase } from '../../helpers/setup'
-import { generateHeaders } from '../../helpers/utils'
+import { beforeEach, describe, expect, it } from 'bun:test'
+import {
+  getVaultMetadata,
+  upsertManifest
+} from '../../../src/services/vault.service'
+import { signUp } from '../../helpers/accounts'
+import { createTestApi } from '../../helpers/api'
+import { catchErrors } from '../../helpers/console'
+import { manifestBody, saveManifest } from '../../helpers/manifest'
 
-const { db, sqlite } = createTestDatabase()
-
-mock.module('../../../src/database/db', () => ({ db }))
-
-const authRoutes = (await import('../../../src/routes/auth.routes')).default
-const { getVaultMetadata, upsertManifest } =
-  await import('../../../src/services/vault.service')
-const vaultRoutes = (await import('../../../src/routes/vault.routes')).default
-const { clearRateLimits } =
-  await import('../../../src/middleware/rate-limit.middleware')
+const api = createTestApi()
+const { sqlite } = api
 
 describe('PUT /vault/manifest, concurrent and interrupted saves', () => {
-  const app = new Hono().route('/auth', authRoutes).route('/vault', vaultRoutes)
-  const client = testClient(app) as any
   let token: string
   let userId: string
 
   const put = (version: number, content: string, etag?: string) =>
-    client.vault.manifest.$put(
-      {
-        json: input(version, content)
-      },
-      generateHeaders(token, etag ? { 'If-Match': etag } : undefined)
-    ) as Promise<Response>
+    saveManifest(api, token, manifestBody(version, content), etag)
 
   const savedContent = async () => {
-    const res = await client.vault.manifest.$get({}, generateHeaders(token))
-    const data = (await res.json()) as { ciphertext: string }
-    return Buffer.from(data.ciphertext, 'base64').toString()
+    const { body } = await api.request('GET', '/vault/manifest', { token })
+    return Buffer.from(body.ciphertext, 'base64').toString()
   }
 
   const vaultRows = () =>
@@ -51,30 +37,19 @@ describe('PUT /vault/manifest, concurrent and interrupted saves', () => {
 
   beforeEach(async () => {
     sqlite.run('DROP TRIGGER IF EXISTS fail_vault_update')
-    clearDatabase(sqlite)
-    clearRateLimits()
-    await addPasswordAccount(sqlite, testUsers.alice)
-    const login = await client.auth.login.$post({ json: testUsers.alice })
-    const data: any = await login.json()
-    token = data.token
-    userId = data.user_id
-  })
-
-  const input = (version: number, content: string) => ({
-    version,
-    nonce: Buffer.alloc(24, 1).toString('base64'),
-    ciphertext: Buffer.from(content).toString('base64')
+    api.reset()
+    ;({ token, userId } = await signUp(api))
   })
 
   // These call the service directly. Over HTTP in a single process, requests
   // happen not to overlap inside it, which is luck rather than a guarantee.
   it('accepts only one of two saves made from the same version', async () => {
-    const first = await upsertManifest(userId, input(1, 'base'))
+    const first = await upsertManifest(userId, manifestBody(1, 'base'))
 
     const contents = ['from device A', 'from device B']
     const results = await Promise.allSettled(
       contents.map((content) =>
-        upsertManifest(userId, input(2, content), first.output.etag)
+        upsertManifest(userId, manifestBody(2, content), first.output.etag)
       )
     )
 
@@ -91,8 +66,8 @@ describe('PUT /vault/manifest, concurrent and interrupted saves', () => {
 
   it('creates one vault, and accepts one save, for two first saves at once', async () => {
     const results = await Promise.allSettled([
-      upsertManifest(userId, input(1, 'A')),
-      upsertManifest(userId, input(1, 'B'))
+      upsertManifest(userId, manifestBody(1, 'A')),
+      upsertManifest(userId, manifestBody(1, 'B'))
     ])
 
     expect(results.map((r) => r.status).sort()).toEqual([
@@ -112,12 +87,17 @@ describe('PUT /vault/manifest, concurrent and interrupted saves', () => {
   })
 
   it('saves nothing when the vault row cannot be updated', async () => {
-    const first: any = await (await put(1, 'base')).json()
+    const first = (await put(1, 'base')).body
     sqlite.run(
       `CREATE TRIGGER fail_vault_update BEFORE UPDATE ON vaults
        BEGIN SELECT RAISE(ABORT, 'simulated crash'); END`
     )
+    const errors = catchErrors()
     expect((await put(2, 'half saved', first.etag)).status).toBe(500)
+    expect(errors).toEqual([
+      'Upsert manifest failed: simulated crash',
+      'Put manifest error: Failed to save manifest'
+    ])
     sqlite.run('DROP TRIGGER fail_vault_update')
 
     expect(await savedContent()).toBe('base')
@@ -126,8 +106,8 @@ describe('PUT /vault/manifest, concurrent and interrupted saves', () => {
 
   // Left behind by a save interrupted before both rows were written together
   it('accepts the next save when the vault row is one version behind', async () => {
-    const first: any = await (await put(1, 'base')).json()
-    const second: any = await (await put(2, 'second', first.etag)).json()
+    const first = (await put(1, 'base')).body
+    const second = (await put(2, 'second', first.etag)).body
     sqlite.run('UPDATE vaults SET version = 1')
 
     expect((await put(3, 'third', second.etag)).status).toBe(200)

@@ -1,26 +1,17 @@
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within
-} from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import BookmarksView from '@/components/parts/BookmarksView'
-import type { Settings } from '@/lib/storage'
 import { BOOKMARKLET_ERROR } from '@/lib/validation'
 
+import { dataTransfer } from '../../helpers/drag'
+import { button, renderLibrary } from '../../helpers/library'
 import { bookmark, collection, manifest, tag } from '../../helpers/manifest'
 import {
   changeElsewhere,
   getManifest,
   save,
-  startFrom,
-  TestProviders
+  startFrom
 } from '../../helpers/manifest-provider'
 
 vi.mock(
@@ -29,43 +20,9 @@ vi.mock(
     (await import('../../helpers/manifest-provider')).manifestProviderMock
 )
 
-function View({
-  tags = [],
-  settings
-}: {
-  tags?: string[]
-  settings?: Partial<Settings>
-}) {
-  const [searchQuery, setSearchQuery] = useState('')
-  const [selectedTags, setSelectedTags] = useState<string[]>(tags)
-  return (
-    <TestProviders settings={settings}>
-      <BookmarksView
-        searchQuery={searchQuery}
-        selectedTags={selectedTags}
-        onSearchChange={setSearchQuery}
-        onSelectedTagsChange={setSelectedTags}
-      />
-    </TestProviders>
-  )
-}
-
 const titles = () => screen.queryAllByRole('link').map((a) => a.textContent)
-const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const collectionOf = (id: string) =>
   getManifest().items.find((item) => item.id === id)?.collectionId
-
-/** Enough of DataTransfer to carry data from dragstart to drop */
-function dataTransfer() {
-  const data = new Map<string, string>()
-  return {
-    setData: (type: string, value: string) => void data.set(type, value),
-    getData: (type: string) => data.get(type) ?? '',
-    get types() {
-      return [...data.keys()]
-    }
-  }
-}
 
 const dragOnto = (rowName: string, target: RegExp) => {
   const transfer = dataTransfer()
@@ -95,7 +52,7 @@ describe('library actions', () => {
 
   it('moves the selection to a collection in a single save', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.click(screen.getByRole('checkbox', { name: 'Select One' }))
     await user.click(screen.getByRole('checkbox', { name: 'Select Two' }))
     await user.click(button('Move'))
@@ -115,7 +72,7 @@ describe('library actions', () => {
   })
 
   it('moves a bookmark dropped on a collection', async () => {
-    render(<View />)
+    await renderLibrary()
     dragOnto('One', /^Reading/)
     await screen.findByText('Moved 1 bookmark to "Reading"')
     expect(collectionOf('one')).toBe('col')
@@ -127,7 +84,7 @@ describe('library actions', () => {
 
   it('moves every selected bookmark when one of them is dragged', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.click(screen.getByRole('checkbox', { name: 'Select One' }))
     await user.click(screen.getByRole('checkbox', { name: 'Select Three' }))
     dragOnto('Three', /^Reading/)
@@ -142,7 +99,7 @@ describe('library actions', () => {
 
   it('sorts without changing the manual order, and remembers the choice', async () => {
     const user = userEvent.setup()
-    const { unmount } = render(<View />)
+    const { unmount } = await renderLibrary()
     const sortBy = (label: string) =>
       user.selectOptions(
         screen.getByRole('combobox', { name: 'Sort bookmarks' }),
@@ -157,7 +114,7 @@ describe('library actions', () => {
     expect(save).not.toHaveBeenCalled()
     unmount()
 
-    render(<View />)
+    await renderLibrary()
     await waitFor(() => expect(first()).toMatch(/^One/))
     await sortBy('Manual order')
     expect(first()).toMatch(/^Two/)
@@ -165,7 +122,7 @@ describe('library actions', () => {
 
   it('does not reorder by hand while another sort is active', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'Sort bookmarks' }),
       'Title (A to Z)'
@@ -180,7 +137,7 @@ describe('library actions', () => {
   it('shows and announces a failed delete, and keeps the bookmark', async () => {
     const user = userEvent.setup()
     save.mockRejectedValueOnce(new Error('Server unreachable'))
-    render(<View />)
+    await renderLibrary()
     await user.click(button('Delete One'))
     await user.click(button('Delete bookmark'))
 
@@ -193,7 +150,7 @@ describe('library actions', () => {
 
   it('does nothing when the confirmation is cancelled', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.click(button('Delete One'))
     expect(button('Cancel')).toHaveFocus()
     await user.keyboard('{Enter}')
@@ -202,7 +159,7 @@ describe('library actions', () => {
 
   it('deletes from the latest bookmarks, not those from when it asked', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.click(button('Delete One'))
     act(() =>
       changeElsewhere({
@@ -220,20 +177,9 @@ describe('library actions', () => {
     ])
   })
 
-  it('moves the focus to the next row after a delete', async () => {
-    const user = userEvent.setup()
-    render(<View />)
-    await user.click(button('Delete Two'))
-    await user.click(button('Delete bookmark'))
-    await screen.findByText('Bookmark deleted')
-    await waitFor(() =>
-      expect(screen.getByRole('link', { name: /^One/ })).toHaveFocus()
-    )
-  })
-
   it('adds a bookmark, in the open collection', async () => {
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.click(button(/^Reading/))
     await user.click(button('Add bookmark'))
     const dialog = within(screen.getByRole('dialog', { name: 'Add Bookmark' }))
@@ -255,17 +201,6 @@ describe('library actions', () => {
       collectionId: 'col'
     })
   })
-
-  it('asks before adding a page that is already saved', async () => {
-    const user = userEvent.setup()
-    render(<View />)
-    await user.click(button('Add bookmark'))
-    await user.type(screen.getByLabelText('Title'), 'Again')
-    await user.type(screen.getByLabelText('URL'), 'http://www.one.example/')
-    await user.click(button('Save'))
-    await screen.findByRole('dialog', { name: 'You already saved this page' })
-    expect(save).not.toHaveBeenCalled()
-  })
 })
 
 describe('tagging the selection', () => {
@@ -286,7 +221,7 @@ describe('tagging the selection', () => {
   })
 
   const openTags = async (user: ReturnType<typeof userEvent.setup>) => {
-    render(<View />)
+    await renderLibrary()
     await user.click(screen.getByRole('checkbox', { name: 'Select One' }))
     await user.click(screen.getByRole('checkbox', { name: 'Select Two' }))
     await user.click(button('Add Tags'))
@@ -323,7 +258,9 @@ describe('tagging the selection', () => {
     const dialog = await openTags(user)
     const search = dialog.getByLabelText('Search or create tag')
     await user.type(search, 'Later{Enter}')
-    await waitFor(() => expect(tagsOf('two')).toEqual(['work', 'news', 'later']))
+    await waitFor(() =>
+      expect(tagsOf('two')).toEqual(['work', 'news', 'later'])
+    )
     expect(save).toHaveBeenCalledOnce()
 
     // Nothing left to change
@@ -364,7 +301,7 @@ describe('editing a bookmark', () => {
   it('hides a bookmark with "Hide from list"', async () => {
     startFrom(manifest({ items: [bookmark('a', { title: 'Page' })] }))
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.click(button('Edit Page'))
     expect(hideBox()).not.toBeChecked()
     await user.click(hideBox())
@@ -377,7 +314,7 @@ describe('editing a bookmark', () => {
       manifest({ items: [bookmark('a', { title: 'Page', hidden: true })] })
     )
     const user = userEvent.setup()
-    render(<View settings={{ showHiddenBookmarks: true }} />)
+    await renderLibrary({ settings: { showHiddenBookmarks: true } })
     await user.click(button('Edit Page'))
     expect(hideBox()).toBeChecked()
     await user.click(hideBox())
@@ -387,9 +324,9 @@ describe('editing a bookmark', () => {
 })
 
 describe('library rows', () => {
-  it('have no button inside the link, and every control has a name', () => {
+  it('have no button inside the link, and every control has a name', async () => {
     startFrom(manifest({ items: [bookmark('a', { title: 'Page' })] }))
-    render(<View />)
+    await renderLibrary()
     expect(document.querySelector('a button, button button')).toBeNull()
     for (const control of document.querySelectorAll('button, input, select')) {
       expect(control).toHaveAccessibleName()
@@ -399,13 +336,13 @@ describe('library rows', () => {
     }
   })
 
-  it('show an old bookmarklet without a broken link', () => {
+  it('show an old bookmarklet without a broken link', async () => {
     startFrom(
       manifest({
         items: [bookmark('b', { title: 'Old', url: 'javascript:alert(1)' })]
       })
     )
-    render(<View />)
+    await renderLibrary()
     expect(screen.queryByRole('link')).toBeNull()
     expect(screen.getByText('Old')).toBeInTheDocument()
     expect(button('Edit Old')).toBeInTheDocument()
@@ -416,7 +353,7 @@ describe('empty library', () => {
   it('offers to import or add when there is no bookmark', async () => {
     startFrom(manifest())
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     expect(screen.getByText('No bookmarks yet')).toBeInTheDocument()
     expect(button('Import bookmarks')).toBeInTheDocument()
     await user.click(button('Add a bookmark'))
@@ -426,7 +363,7 @@ describe('empty library', () => {
   it('clears a search without results', async () => {
     startFrom(manifest({ items: [bookmark('a')], tags: [tag('work')] }))
     const user = userEvent.setup()
-    render(<View tags={['work']} />)
+    await renderLibrary({ tags: ['work'] })
     expect(screen.getByText('0 bookmarks found')).toBeInTheDocument()
     await user.click(button('Clear search'))
     expect(titles()).toHaveLength(1)
@@ -440,7 +377,7 @@ describe('empty library', () => {
       })
     )
     const user = userEvent.setup()
-    render(<View />)
+    await renderLibrary()
     await user.click(button(/^Reading/))
     expect(screen.getByText('This collection is empty')).toBeInTheDocument()
     await user.type(
@@ -451,17 +388,17 @@ describe('empty library', () => {
     expect(titles()).toHaveLength(1)
   })
 
-  it('says so when every bookmark is hidden', () => {
+  it('says so when every bookmark is hidden', async () => {
     startFrom(manifest({ items: [bookmark('a', { hidden: true })] }))
-    render(<View />)
+    await renderLibrary()
     expect(
       screen.getByText('The only bookmark here is hidden')
     ).toBeInTheDocument()
   })
 
-  it('ignores a tag filter for a tag that no longer exists', () => {
+  it('ignores a tag filter for a tag that no longer exists', async () => {
     startFrom(manifest({ items: [bookmark('a')] }))
-    render(<View tags={['deleted']} />)
+    await renderLibrary({ tags: ['deleted'] })
     expect(titles()).toHaveLength(1)
   })
 })

@@ -38,7 +38,6 @@ describe('bookmarklets', () => {
       'Title is required'
     )
   })
-
 })
 
 describe('other addresses', () => {

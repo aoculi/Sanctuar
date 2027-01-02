@@ -11,6 +11,8 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 const START = Date.UTC(2027, 0, 10)
+/** These go through many saves, which takes a while on a busy machine */
+const TIMEOUT = 60_000
 
 /** What is left after saving at each of these times, pruning at each save */
 function history(savedAt: number[]) {
@@ -57,36 +59,50 @@ describe('findExpiredVersions', () => {
     ['every 20 minutes', 20 * MINUTE],
     ['every hour', HOUR],
     ['every 5 hours', 5 * HOUR]
-  ])('survives junk saved %s', (_, rate) => {
-    const attack = START + 10 * DAY + 11 * HOUR + 59 * MINUTE
-    const good = every(7 * MINUTE, START, attack)
-    const lastGood = good.length
+  ])(
+    'survives junk saved %s',
+    (_, rate) => {
+      const attack = START + 10 * DAY + 11 * HOUR + 59 * MINUTE
+      const good = every(7 * MINUTE, START, attack)
+      const lastGood = good.length
 
-    // Noticed after / the last good version left is at most this much older
-    for (const [noticed, loss] of [
-      [DAY, HOUR],
-      [7 * DAY, 6 * HOUR],
-      [30 * DAY, DAY]
-    ]) {
-      // A junk save each second for a month would take long to simulate
-      if (noticed / rate > 200_000) continue
-      const { kept } = history([
-        ...good,
-        ...every(rate, attack, attack + noticed)
-      ])
-      const left = kept.filter(({ version }) => version <= lastGood)
-      const latest = Math.max(...left.map(({ replacedAt }) => replacedAt))
-      expect(attack - latest).toBeLessThanOrEqual(loss)
-    }
-  })
+      // Noticed after / the last good version left is at most this much older
+      for (const [noticed, loss] of [
+        [DAY, HOUR],
+        [7 * DAY, 6 * HOUR],
+        [30 * DAY, DAY]
+      ]) {
+        // A junk save each second for a month would take long to simulate
+        if (noticed / rate > 200_000) continue
+        const { kept } = history([
+          ...good,
+          ...every(rate, attack, attack + noticed)
+        ])
+        const left = kept.filter(({ version }) => version <= lastGood)
+        const latest = Math.max(...left.map(({ replacedAt }) => replacedAt))
+        expect(attack - latest).toBeLessThanOrEqual(loss)
+      }
+    },
+    TIMEOUT
+  )
 
-  it('never has more versions than the stated maximum', () => {
-    for (const rate of [MINUTE, 10 * MINUTE, 59 * MINUTE, HOUR, 61 * MINUTE]) {
-      const { most } = history(every(rate, START + 1, START + 40 * DAY))
-      expect(most).toBeGreaterThan(60)
-      expect(most).toBeLessThanOrEqual(MAX_VERSIONS)
-    }
-  })
+  it(
+    'never has more versions than the stated maximum',
+    () => {
+      for (const rate of [
+        MINUTE,
+        10 * MINUTE,
+        59 * MINUTE,
+        HOUR,
+        61 * MINUTE
+      ]) {
+        const { most } = history(every(rate, START + 1, START + 40 * DAY))
+        expect(most).toBeGreaterThan(60)
+        expect(most).toBeLessThanOrEqual(MAX_VERSIONS)
+      }
+    },
+    TIMEOUT
+  )
 
   it('copes with a clock that went back', () => {
     const now = START

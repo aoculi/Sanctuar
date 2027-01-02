@@ -1,87 +1,51 @@
-// A password change that changes the vault key too
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, renderHook } from '@testing-library/react'
-import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
-vi.mock('hash-wasm', async (importOriginal) => {
-  const { withLightArgon2 } = await import('../../helpers/light-argon2')
-  return withLightArgon2(await importOriginal<typeof import('hash-wasm')>())
-})
-
-import {
-  AuthSessionProvider,
-  type AuthSession
-} from '@/components/hooks/providers/useAuthSessionProvider'
+import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import {
   loadManifestData,
-  ManifestProvider,
-  saveManifestData,
-  type StoredEncryptedManifest
+  saveManifestData
 } from '@/components/hooks/providers/useManifestProvider'
-import { NavigationProvider } from '@/components/hooks/providers/useNavigationProvider'
-import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
-import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import { manifestApi } from '@/components/hooks/queries/useQueryVault'
 import { CHANGE_PASSWORD_ERRORS, changePassword } from '@/lib/changePassword'
 import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
-import { saveManifest } from '@/lib/manifest'
+import { base64ToUint8Array, deriveKeyFromPassword } from '@/lib/crypto'
+import { encryptManifest, saveManifest } from '@/lib/manifest'
 import { rememberSave } from '@/lib/pendingSave'
 import { setupPin } from '@/lib/pin'
-import { unlock, unlockWithPin, type KeystoreData } from '@/lib/unlock'
+import { unlock, unlockWithPin } from '@/lib/unlock'
+import { inspectVersion, restoreVersion } from '@/lib/vaultHistory'
 import {
   clearVaultStorage,
   lockVault,
   OutdatedKeyError,
   storeVaultKey
 } from '@/lib/vaultLock'
-import { inspectVersion, restoreVersion } from '@/lib/vaultHistory'
-import { base64ToUint8Array, deriveKeyFromPassword } from '@/lib/crypto'
 
+import { authenticate, PASSWORD, PIN } from '../../helpers/app'
 import {
   closeBrowser,
   getChromeStorageSnapshot,
   seedChromeStorage
 } from '../../helpers/chrome-storage'
+import {
+  addPin,
+  keystore,
+  localCopy,
+  session,
+  stored
+} from '../../helpers/device'
 import { FakeAuthServer } from '../../helpers/fake-auth-server'
 import { bookmark, manifest } from '../../helpers/manifest'
 
-const OLD = 'copper violin marsh'
+// A password change that changes the vault key too
+
+const OLD = PASSWORD
 const NEW = 'seven quiet harbours'
-const PIN = '493817'
 
-const wrapper = ({ children }: { children: ReactNode }) => (
-  <QueryClientProvider client={new QueryClient()}>
-    <AuthSessionProvider>
-      <ManifestProvider>
-        <ToastProvider>
-          <NavigationProvider initialRoute='/login'>
-            {children}
-          </NavigationProvider>
-        </ToastProvider>
-      </ManifestProvider>
-    </AuthSessionProvider>
-  </QueryClientProvider>
-)
-
-const stored = <T,>(key: string) => getChromeStorageSnapshot()[key] as T
-const session = () => stored<AuthSession>(STORAGE_KEYS.SESSION)
-const keystore = () => stored<KeystoreData>(STORAGE_KEYS.KEYSTORE)
-const copy = () =>
-  stored<StoredEncryptedManifest>(STORAGE_KEYS.ENCRYPTED_MANIFEST)
 const account = () => server.accounts.get('sam')!
 const serverVault = () => server.manifests.get(account().userId)!
 const count = (path: string) =>
   server.paths().filter((each) => each === path).length
-
-async function authenticate(how: 'register' | 'login', password: string) {
-  const { result, unmount } = renderHook(() => useQueryAuth(), { wrapper })
-  try {
-    await act(() => result.current[how].mutateAsync({ login: 'sam', password }))
-  } finally {
-    unmount()
-  }
-}
 
 /** Save these bookmarks, like a page that is open */
 async function save(...ids: string[]) {
@@ -100,13 +64,12 @@ async function save(...ids: string[]) {
 }
 const ids = async () =>
   (await loadManifestData())!.manifest.items.map(({ id }) => id).sort()
-const setPin = () =>
-  setupPin(PIN, keystore(), session().userId!, session().userId!)
+const setPin = () => addPin(PIN)
 
 let server: FakeAuthServer
 beforeEach(async () => {
   server = new FakeAuthServer().install()
-  await authenticate('register', OLD)
+  await authenticate('register')
   await save('a')
   server.requests = []
 })
@@ -125,7 +88,7 @@ it('gives the vault a new key, and opens with the new password only', async () =
     wrappedMk: account().wrappedMk,
     token: server.sessions[0].token
   })
-  expect(copy()).toMatchObject(serverVault())
+  expect(localCopy()).toMatchObject(serverVault())
   expect(await ids()).toEqual(['a'])
   for (const secret of [OLD, NEW, before.keystore.mak, keystore().mak]) {
     expect(server.received(secret)).toBe(false)
@@ -139,10 +102,10 @@ it('gives the vault a new key, and opens with the new password only', async () =
   seedChromeStorage({ [STORAGE_KEYS.KEYSTORE]: now })
 
   await clearVaultStorage()
-  await expect(authenticate('login', OLD)).rejects.toMatchObject({
+  await expect(authenticate('login')).rejects.toMatchObject({
     status: 401
   })
-  await authenticate('login', NEW)
+  await authenticate('login', { password: NEW })
   expect(await ids()).toEqual(['a', 'b'])
 })
 
@@ -171,10 +134,11 @@ it('does not open a later version with an old key', async () => {
   const now = keystore()
   // Someone with the old key and access to the server puts a vault there
   seedChromeStorage({ [STORAGE_KEYS.KEYSTORE]: old })
-  const { encryptManifest } = await import('@/lib/manifest')
   const forged = await encryptManifest(manifest({ items: [] }), 0)
   seedChromeStorage({ [STORAGE_KEYS.KEYSTORE]: now })
   const { version } = server.overwrite(account().userId, forged)
+  // And another one over it, as the history has no current version
+  server.overwrite(account().userId, { nonce: btoa('x'), ciphertext: 'AAAA' })
   await expect(inspectVersion(version, manifestApi)).rejects.toThrow('decrypt')
 })
 
@@ -204,7 +168,7 @@ describe('the PIN', () => {
     await changePassword(OLD, NEW)
     await clearVaultStorage()
     seedChromeStorage({ [key]: pinStore })
-    await authenticate('login', NEW)
+    await authenticate('login', { password: NEW })
     expect(stored(key)).toBeFalsy()
   })
 
@@ -245,18 +209,16 @@ describe('at the same time', () => {
     expect(keystore()).toEqual(now)
   })
 
-  it('takes what another device saves meanwhile along', async () => {
-    let other: ReturnType<typeof serverVault> | undefined
-    await save('a', 'b')
-    other = { ...serverVault() }
-    await save('a')
+  it('keeps what another device saves during the change', async () => {
+    const items = [bookmark('a'), bookmark('b')]
+    const other = await encryptManifest(
+      manifest({ items }),
+      serverVault().version + 1
+    )
     server.override = (path) => {
-      if (path === '/auth/rekey' && other) {
-        server.overwrite(account().userId, {
-          nonce: other.nonce,
-          ciphertext: other.ciphertext
-        })
-        other = undefined
+      const isFirst = serverVault().nonce !== other.nonce
+      if (path === '/auth/rekey' && isFirst) {
+        server.overwrite(account().userId, other)
       }
       return undefined
     }
@@ -265,7 +227,7 @@ describe('at the same time', () => {
     expect(await ids()).toEqual(['a', 'b'])
   })
 
-  it('gives up without changing anything if that goes on', async () => {
+  it('gives up, and changes nothing, if other devices never stop saving', async () => {
     const before = getChromeStorageSnapshot()
     server.override = (path) =>
       path === '/auth/rekey'
@@ -334,13 +296,13 @@ describe('at the same time', () => {
     }
   )
 
-  it('leaves no save in doubt: what was sent before it is refused', async () => {
-    await rememberSave({ version: copy().version + 1, nonce: 'sent' })
+  it('forgets a save without an answer from before it, as the server refuses that now', async () => {
+    await rememberSave({ version: localCopy().version + 1, nonce: 'sent' })
     await changePassword(OLD, NEW)
     expect(stored(STORAGE_KEYS.PENDING_SAVE)).toBeNull()
   })
 
-  it('a lock stays a lock', async () => {
+  it('does not open a vault that was locked during the change', async () => {
     server.override = (path) => {
       if (path === '/auth/rekey') void lockVault()
       return undefined
@@ -359,7 +321,7 @@ describe('at the same time', () => {
     expect(await ids()).toEqual(['a'])
   })
 
-  it('a logout stays a logout', async () => {
+  it('does not sign in again after a logout during the change', async () => {
     server.override = (path) => {
       if (path === '/auth/rekey') void clearVaultStorage()
       return undefined
@@ -367,7 +329,7 @@ describe('at the same time', () => {
     await changePassword(OLD, NEW)
     expect(session()).toBeUndefined()
     expect(keystore()).toBeUndefined()
-    expect(copy()).toBeUndefined()
+    expect(localCopy()).toBeUndefined()
   })
 })
 
@@ -379,7 +341,7 @@ describe('when something goes wrong', () => {
     )
     server.override = () => undefined
     await clearVaultStorage()
-    await authenticate('login', NEW)
+    await authenticate('login', { password: NEW })
     expect(await ids()).toEqual(['a'])
   })
 
@@ -413,7 +375,7 @@ describe('when something goes wrong', () => {
     } finally {
       chrome.storage.local.set = setItem
     }
-    expect(copy()).toBeUndefined()
+    expect(localCopy()).toBeUndefined()
     expect(session().token).toBe(server.sessions[0].token)
     expect(await ids()).toEqual(['a'])
   })
@@ -472,7 +434,7 @@ describe('a device that kept a copy from before the change', () => {
 
   it('signs in if the server has what is in it', async () => {
     await comeBack()
-    await authenticate('login', NEW)
+    await authenticate('login', { password: NEW })
     expect(await ids()).toEqual(['a'])
     expect(session().keyId).toBe(account().keyId)
   })
@@ -484,19 +446,21 @@ describe('a device that kept a copy from before the change', () => {
     ['has no ETag to compare', { etag: null }]
   ])('keeps a copy that %s', async (_name, change) => {
     await comeBack()
-    const ahead = { ...copy(), ...change }
+    const ahead = { ...localCopy(), ...change }
     seedChromeStorage({ [STORAGE_KEYS.ENCRYPTED_MANIFEST]: ahead })
-    await expect(authenticate('login', NEW)).rejects.toThrow('Sign-in stopped')
-    expect(copy()).toEqual(ahead)
+    await expect(authenticate('login', { password: NEW })).rejects.toThrow(
+      'Sign-in stopped'
+    )
+    expect(localCopy()).toEqual(ahead)
   })
 
   it('keeps it if a repair on another device went without it', async () => {
     await comeBack()
-    const before = copy()
+    const before = localCopy()
     // The other device repairs the vault with the version before this copy
     const mine = getChromeStorageSnapshot()
     await clearVaultStorage()
-    await authenticate('login', NEW)
+    await authenticate('login', { password: NEW })
     const open = (await loadManifestData())!
     await saveManifest(
       {
@@ -511,21 +475,25 @@ describe('a device that kept a copy from before the change', () => {
     )
     await clearVaultStorage()
     seedChromeStorage(mine)
-    await expect(authenticate('login', NEW)).rejects.toThrow('Sign-in stopped')
-    expect(copy()).toEqual(before)
+    await expect(authenticate('login', { password: NEW })).rejects.toThrow(
+      'Sign-in stopped'
+    )
+    expect(localCopy()).toEqual(before)
   })
 
   it.each(['/vault/keys', '/vault/lineage'])(
     'keeps it if %s cannot be read',
     async (failing) => {
       await comeBack()
-      const before = copy()
+      const before = localCopy()
       server.override = (path) =>
         path.startsWith(failing) ? { status: 500, body: {} } : undefined
-      await expect(authenticate('login', NEW)).rejects.toMatchObject({
+      await expect(
+        authenticate('login', { password: NEW })
+      ).rejects.toMatchObject({
         status: 500
       })
-      expect(copy()).toEqual(before)
+      expect(localCopy()).toEqual(before)
     }
   )
 })

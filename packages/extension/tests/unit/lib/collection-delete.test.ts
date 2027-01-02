@@ -142,7 +142,7 @@ describe('while another device changes something', () => {
       )
       for (const merged of bothWays(START, mine, theirs)) {
         expect(places(merged).a).toBe('last')
-        expect(places(merged)).not.toHaveProperty('b', 'gone')
+        expect(places(merged).b).toBe(trashIds.length ? undefined : null)
         expect(tree(merged)).toEqual([
           'first',
           '-inner1',
@@ -156,7 +156,7 @@ describe('while another device changes something', () => {
     }
   )
 
-  it('it comes back if something was added to it, with what was inside', () => {
+  it('the collection comes back, with what was inside, if something was added to it', () => {
     const mine = remove(START, 'gone', ['a', 'b']).manifest
     const theirs = {
       ...START,

@@ -1,12 +1,8 @@
 import type { argon2id } from 'hash-wasm'
 
 /**
- * Real Argon2id at a fraction of the memory, so unlock and PIN tests are fast.
- * The production cost is checked by unit/crypto/vault-compatibility.test.ts.
- *
- *   vi.mock('hash-wasm', async (importOriginal) =>
- *     withLightArgon2(await importOriginal())
- *   )
+ * Real Argon2id at a fraction of the memory, so that tests are fast. The setup
+ * files use it; unit/crypto/vault-compatibility.test.ts checks the real cost.
  */
 export function withLightArgon2<T extends { argon2id: typeof argon2id }>(
   actual: T

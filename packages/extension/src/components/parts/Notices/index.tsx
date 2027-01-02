@@ -51,7 +51,7 @@ export function Notice({
  * does again, if it was lost on the way.
  */
 export function ConnectionNotice() {
-  const { checkLastSave } = useManifest()
+  const { manifest, reload, checkLastSave } = useManifest()
   const { isReachable, isChecking, check } = useConnection()
   const toast = useToast()
 
@@ -63,6 +63,11 @@ export function ConnectionNotice() {
     }
     if (!wasUnreachable.current) return
     wasUnreachable.current = false
+    // Signed in while the bookmarks could not be loaded
+    if (!manifest) {
+      void reload()
+      return
+    }
     const check = checkLastSave().then((outcome) => {
       if (outcome === 'saved') {
         toast.info('Your last change was saved after all.')
@@ -77,7 +82,7 @@ export function ConnectionNotice() {
     check.catch((error) =>
       console.warn('Could not check the last save:', error)
     )
-  }, [isReachable, checkLastSave, toast])
+  }, [isReachable, manifest, reload, checkLastSave, toast])
 
   if (isReachable) return null
 

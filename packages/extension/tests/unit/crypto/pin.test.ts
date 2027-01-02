@@ -1,11 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('hash-wasm', async (importOriginal) => {
-  const { withLightArgon2 } = await import('../../helpers/light-argon2')
-  return withLightArgon2(await importOriginal<typeof import('hash-wasm')>())
-})
-
-import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
+import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
 import { base64ToUint8Array, uint8ArrayToBase64 } from '@/lib/crypto'
 import { getLockState } from '@/lib/lockState'
 import {
@@ -28,9 +23,9 @@ import {
 } from '../../helpers/chrome-storage'
 import { FakeAuthServer } from '../../helpers/fake-auth-server'
 import {
-  TEST_USER_ID,
   makeRealKeystore,
   makeSession,
+  TEST_USER_ID,
   unlockedVaultStorage
 } from '../../helpers/fixtures'
 

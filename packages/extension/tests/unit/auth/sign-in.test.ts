@@ -1,9 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-vi.mock('hash-wasm', async (importOriginal) => {
-  const { withLightArgon2 } = await import('../../helpers/light-argon2')
-  return withLightArgon2(await importOriginal<typeof import('hash-wasm')>())
-})
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { STORAGE_KEYS } from '@/lib/constants'
 import {

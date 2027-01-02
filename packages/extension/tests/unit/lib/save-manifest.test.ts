@@ -2,24 +2,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
-import { base64ToUint8Array, uint8ArrayToBase64 } from '@/lib/crypto'
 import { UnconfirmedSaveError } from '@/lib/errors'
-import {
-  decryptManifest,
-  encryptManifest,
-  saveManifest,
-  type EncryptedManifest,
-  type EncryptedManifestPayload,
-  type SaveManifestApi
-} from '@/lib/manifest'
-import type { ManifestV1 } from '@/lib/types'
+import { saveManifest } from '@/lib/manifest'
 import { getManifestSize, MANIFEST_MAX_SIZE } from '@/lib/vaultSize'
 
 import {
   getChromeStorageSnapshot,
   seedChromeStorage
 } from '../../helpers/chrome-storage'
-import { makeKeystore } from '../../helpers/fixtures'
+import { FakeVault } from '../../helpers/fake-vault'
+import { makeRealKeystore } from '../../helpers/fixtures'
 import { largeIcon, smallIcon, stubShrinkIcon } from '../../helpers/icons'
 import { bookmark, collection, manifest, T0, tag } from '../../helpers/manifest'
 
@@ -27,59 +19,6 @@ vi.mock('@/lib/icons', async (original) => ({
   ...(await original<typeof import('@/lib/icons')>()),
   shrinkIcon: vi.fn()
 }))
-
-/** Same size limit, version and If-Match rules as PUT /vault/manifest */
-function fakeServer() {
-  let stored: EncryptedManifest | null = null
-
-  const put = ({
-    body,
-    headers
-  }: {
-    body: EncryptedManifestPayload
-    headers?: Record<string, string>
-  }) => {
-    if (base64ToUint8Array(body.ciphertext).length > MANIFEST_MAX_SIZE) {
-      throw createApiError(413, 'Manifest exceeds maximum size')
-    }
-    const version = stored?.version ?? 0
-    if (
-      body.version !== version + 1 ||
-      (stored && headers?.['If-Match'] !== stored.etag)
-    ) {
-      throw createApiError(409, 'Version conflict')
-    }
-    stored = {
-      ...body,
-      vault_id: 'v',
-      etag: `etag-${body.version}-${body.nonce}`,
-      updated_at: 0
-    }
-    return stored
-  }
-
-  const api = {
-    save: vi.fn<SaveManifestApi['save']>(async (payload) => put(payload)),
-    fetch: vi.fn<SaveManifestApi['fetch']>(async () => stored!)
-  }
-
-  return {
-    api,
-    current: () => stored!,
-    content: () => decryptManifest(stored!),
-    /** Overwrite the vault, as another device or a restored backup would */
-    set: async (next: ManifestV1, version: number) => {
-      const body = await encryptManifest(next, version)
-      stored = {
-        ...body,
-        vault_id: 'v',
-        etag: `etag-${version}-${body.nonce}`,
-        updated_at: 0
-      }
-      return { manifest: next, etag: stored.etag, serverVersion: version }
-    }
-  }
-}
 
 const ids = (list: { id: string }[] | undefined) => list?.map((x) => x.id)
 
@@ -89,14 +28,12 @@ describe('saveManifest', () => {
   beforeEach(() => {
     stubShrinkIcon()
     seedChromeStorage({
-      [STORAGE_KEYS.KEYSTORE]: makeKeystore({
-        mak: uint8ArrayToBase64(new Uint8Array(32).fill(7))
-      })
+      [STORAGE_KEYS.KEYSTORE]: makeRealKeystore()
     })
   })
 
   it('merges into what another device saved, and stores the result', async () => {
-    const server = fakeServer()
+    const server = new FakeVault()
     const device = await server.set(base, 1)
     await server.set({ ...base, items: [...base.items, bookmark('other')] }, 2)
 
@@ -120,11 +57,11 @@ describe('saveManifest', () => {
   })
 
   it('merges again when yet another save lands before the retry', async () => {
-    const server = fakeServer()
+    const server = new FakeVault()
     const device = await server.set(base, 1)
     await server.set({ ...base, items: [...base.items, bookmark('x')] }, 2)
     server.api.fetch.mockImplementationOnce(async () => {
-      const seen = server.current()
+      const seen = server.current
       await server.set(
         { ...base, items: [...base.items, bookmark('x'), bookmark('y')] },
         3
@@ -141,12 +78,12 @@ describe('saveManifest', () => {
       server.api
     )
 
-    expect(server.current().version).toBe(4)
+    expect(server.current.version).toBe(4)
     expect(ids((await server.content()).items)).toEqual(['a', 'x', 'y'])
   })
 
   it('gives up with the conflict when other devices never stop saving', async () => {
-    const server = fakeServer()
+    const server = new FakeVault()
     const device = await server.set(base, 1)
     server.api.save.mockRejectedValue(createApiError(409, 'ETag mismatch'))
 
@@ -163,7 +100,7 @@ describe('saveManifest', () => {
     ['still behind this device', 3],
     ['caught up with this device', 5]
   ])('deletes nothing when a restored backup is %s', async (_, version) => {
-    const server = fakeServer()
+    const server = new FakeVault()
     const device = await server.set(base, 5)
     await server.set(manifest({ items: [bookmark('a')] }), version)
 
@@ -180,7 +117,7 @@ describe('saveManifest', () => {
   })
 
   it('keeps what the user just did after such a restore', async () => {
-    const server = fakeServer()
+    const server = new FakeVault()
     const before = manifest({
       tags: [tag('t')],
       items: [
@@ -214,12 +151,12 @@ describe('saveManifest', () => {
   })
 
   it('still knows about the restore when it has to merge again', async () => {
-    const server = fakeServer()
+    const server = new FakeVault()
     const device = await server.set(base, 2)
     const backup = manifest({ items: [bookmark('a')] })
     await server.set(backup, 1)
     server.api.fetch.mockImplementationOnce(async () => {
-      const seen = server.current()
+      const seen = server.current
       await server.set(backup, 3)
       return seen
     })
@@ -232,7 +169,7 @@ describe('saveManifest', () => {
   })
 
   it('applies a deletion when the stored data has no etag', async () => {
-    const server = fakeServer()
+    const server = new FakeVault()
     const device = await server.set(base, 4)
 
     await saveManifest(
@@ -249,7 +186,7 @@ describe('saveManifest', () => {
 
   it('explains a 413, with and without a merge', async () => {
     for (const conflictFirst of [false, true]) {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       if (conflictFirst) {
         server.api.save.mockRejectedValueOnce(createApiError(409, 'conflict'))
@@ -273,7 +210,7 @@ describe('saveManifest', () => {
   })
 
   it('cleans up the trash only after the merge', async () => {
-    const server = fakeServer()
+    const server = new FakeVault()
     const expired = (id: string) => ({ ...bookmark(id), deleted_at: T0 })
     const before = { ...base, trash: [expired('x'), expired('y')] }
     const device = await server.set(before, 1)
@@ -299,10 +236,7 @@ describe('saveManifest', () => {
     const pending = () => getChromeStorageSnapshot()[STORAGE_KEYS.PENDING_SAVE]
 
     /** The save arrives, but its answer does not */
-    const loseAnswer = (
-      server: ReturnType<typeof fakeServer>,
-      error = lost()
-    ) => {
+    const loseAnswer = (server: FakeVault, error = lost()) => {
       const put = server.api.save.getMockImplementation()!
       server.api.save.mockImplementationOnce(async (payload) => {
         await put(payload)
@@ -314,21 +248,21 @@ describe('saveManifest', () => {
       ['no connection', lost()],
       ['a gateway error', createApiError(504, 'Gateway timeout')]
     ])('knows that it was saved all the same (%s)', async (_, error) => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       loseAnswer(server, error)
       const result = await saveManifest(
         { ...device, manifest: withNew, baseSnapshot: base },
         server.api
       )
-      expect(result).toMatchObject({ version: 2, etag: server.current().etag })
+      expect(result).toMatchObject({ version: 2, etag: server.current.etag })
       expect(result).not.toHaveProperty('ciphertext')
       expect(server.api.save).toHaveBeenCalledTimes(1)
       expect(ids((await server.content()).items)).toEqual(['a', 'b', 'new'])
     })
 
     it('takes an answer that is not from the server for none', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       server.api.save.mockResolvedValueOnce('<html>Sign in</html>' as never)
       const result = await saveManifest(
@@ -340,7 +274,7 @@ describe('saveManifest', () => {
     })
 
     it('sends the same again if it never arrived', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       server.api.save.mockRejectedValueOnce(lost())
       await saveManifest(
@@ -349,11 +283,11 @@ describe('saveManifest', () => {
       )
       const [first, second] = server.api.save.mock.calls
       expect(second).toEqual(first)
-      expect(server.current().version).toBe(2)
+      expect(server.current.version).toBe(2)
     })
 
     it('saves once if the first one arrives just before the second', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       const put = server.api.save.getMockImplementation()!
       let late: Parameters<typeof put>[0]
@@ -376,7 +310,7 @@ describe('saveManifest', () => {
     it.each([true, false])(
       'merges with what another device saved since (arrived: %s)',
       async (hasArrived) => {
-        const server = fakeServer()
+        const server = new FakeVault()
         const device = await server.set(base, 1)
         server.api.save.mockImplementationOnce(async () => {
           const before = hasArrived ? withNew : base
@@ -400,7 +334,7 @@ describe('saveManifest', () => {
     )
 
     it('never says that it failed if it cannot find out', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       loseAnswer(server)
       server.api.fetch.mockRejectedValueOnce(lost())
@@ -412,12 +346,12 @@ describe('saveManifest', () => {
       ).rejects.toThrow(UnconfirmedSaveError)
       expect(pending()).toMatchObject({
         version: 2,
-        nonce: server.current().nonce
+        nonce: server.current.nonce
       })
     })
 
-    it('nor if it does not get through twice', async () => {
-      const server = fakeServer()
+    it('never says that it failed if it did not get through twice', async () => {
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       server.api.save.mockRejectedValue(lost())
       await expect(
@@ -430,7 +364,7 @@ describe('saveManifest', () => {
     })
 
     it('keeps nothing to find out after a refusal', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       server.api.save.mockRejectedValueOnce(createApiError(400, 'No'))
       await expect(
@@ -442,8 +376,8 @@ describe('saveManifest', () => {
       expect(pending()).toBeUndefined()
     })
 
-    it('leaves it to a caller that has nothing to merge with', async () => {
-      const server = fakeServer()
+    it('reports the conflict to a caller that has nothing to merge with', async () => {
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       server.api.save.mockImplementationOnce(async () => {
         await server.set(base, 2)
@@ -455,7 +389,7 @@ describe('saveManifest', () => {
     })
 
     it('works for the first version', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       server.api.save.mockRejectedValueOnce(lost())
       server.api.fetch.mockRejectedValueOnce(createApiError(404, 'None'))
       const result = await saveManifest(
@@ -473,7 +407,7 @@ describe('saveManifest', () => {
     })
 
     it('stores and returns small copies', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(withIcon, 1)
 
       const result = await saveManifest(
@@ -490,7 +424,7 @@ describe('saveManifest', () => {
     })
 
     it('can save again when the vault was over its limit', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const full = manifest({
         items: Array.from({ length: 600 }, (_, i) =>
           bookmark(`b${i}`, { picture: largeIcon(`n${i}x`, 10_000) })
@@ -511,15 +445,15 @@ describe('saveManifest', () => {
     })
 
     it('can save a page whose own icon is larger than the vault', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       for (const name of ['readable', 'broken']) {
         const picture = largeIcon(name, MANIFEST_MAX_SIZE + 1)
         await saveManifest(
           {
             ...device,
-            etag: server.current().etag,
-            serverVersion: server.current().version,
+            etag: server.current.etag,
+            serverVersion: server.current.version,
             manifest: { ...base, items: [bookmark(name, { picture })] }
           },
           server.api
@@ -529,7 +463,7 @@ describe('saveManifest', () => {
     })
 
     it('saves icons that cannot be converted as they are', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const broken = bookmark('x', { picture: largeIcon('broken') })
       const device = await server.set(base, 1)
       await saveManifest(
@@ -540,7 +474,7 @@ describe('saveManifest', () => {
     })
 
     it('does not bring back a bookmark that another device deleted', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(withIcon, 1)
       await server.set({ ...withIcon, items: [bookmark('b')] }, 2)
 
@@ -549,7 +483,7 @@ describe('saveManifest', () => {
     })
 
     it('deletes a bookmark whose icon another device converted', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(withIcon, 1)
       const other = await saveManifest(
         { ...device, baseSnapshot: withIcon },
@@ -569,7 +503,7 @@ describe('saveManifest', () => {
     })
 
     it('leaves a new icon from another device alone, whoever edited last', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(withIcon, 1)
       const chosen = 'https://a.example/new.png'
       await server.set(
@@ -600,7 +534,7 @@ describe('saveManifest', () => {
     })
 
     it('shrinks what the merge brings in, when that would not fit', async () => {
-      const server = fakeServer()
+      const server = new FakeVault()
       const device = await server.set(base, 1)
       const nearlyFull = Array.from({ length: 480 }, (_, i) =>
         bookmark(`r${i}`, { picture: largeIcon(`r${i}x`, 10_000) })

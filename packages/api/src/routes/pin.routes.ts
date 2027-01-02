@@ -9,6 +9,7 @@
 // with a salt that never leaves the device, so the server cannot try PINs.
 import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { ERROR_MESSAGES, logError } from '../libs/errors'
 import { base64Bytes, createValidationErrorHandler } from '../libs/validation'
@@ -26,6 +27,8 @@ const pin = new Hono()
 // In this order: the body limit replaces the request that the user is attached to
 pin.use('*', limitBody(config.bodyLimit.auth), requireAuth)
 pin.onError((error, c) => {
+  // A request that is not valid, such as a body that is not JSON
+  if (error instanceof HTTPException) return error.getResponse()
   logError('PIN error', error)
   return c.json({ error: ERROR_MESSAGES.INTERNAL_SERVER_ERROR }, 500)
 })

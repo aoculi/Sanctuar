@@ -73,7 +73,11 @@ describe('full page: failed saves', () => {
     renderApp()
     save.mockRejectedValueOnce(new VaultFullError())
 
-    await user.click(await screen.findByText(/new collection|create collection|add collection/i))
+    await user.click(
+      await screen.findByText(
+        /new collection|create collection|add collection/i
+      )
+    )
     await user.keyboard('Recipes{Enter}')
 
     await findAlert(/vault is full/)

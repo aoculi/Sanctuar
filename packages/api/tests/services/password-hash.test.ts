@@ -1,107 +1,109 @@
-// Server-side password hash cost, upgrade at login and timing
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
-import { Algorithm, hash } from '@node-rs/argon2'
-import { Hono } from 'hono'
+// Server-side password hash: its cost, and the upgrade to it at login
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import * as argon2 from '@node-rs/argon2'
 import { config } from '../../src/config'
 import { needsRehash, verifyPassword } from '../../src/libs/crypto'
-import { addPasswordAccount } from '../helpers/auth'
+import { withHashingMemory } from '../../src/libs/hash-limiter'
+import { addPasswordAccount } from '../helpers/accounts'
+import { createTestApi } from '../helpers/api'
 import { testUsers } from '../helpers/fixtures'
-import { clearDatabase, createTestDatabase } from '../helpers/setup'
 
-const { db, sqlite } = createTestDatabase()
-mock.module('../../src/database/db', () => ({ db }))
+const api = createTestApi()
+const { alice } = testUsers
+const wrongPassword = { ...alice, password: 'WrongPass1!' }
+const concurrency = { ...config.argon2.concurrency }
 
-const authRoutes = (await import('../../src/routes/auth.routes')).default
-const { clearRateLimits } =
-  await import('../../src/middleware/rate-limit.middleware')
+const logIn = (body: unknown) => api.request('POST', '/auth/login', { body })
+const storedHash = () =>
+  api.sqlite
+    .query<{ auth_hash: string }, []>('SELECT auth_hash FROM users')
+    .get()!.auth_hash
 
-describe('password hashes', () => {
-  const app = new Hono().route('/auth', authRoutes)
-  const { alice } = testUsers
-  const concurrency = { ...config.argon2.concurrency }
-
-  const post = (path: string, body: unknown) =>
-    app.request(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    })
-  const storedHash = () =>
-    sqlite
-      .query<{ auth_hash: string }, []>('SELECT auth_hash FROM users')
-      .get()!.auth_hash
-
-  /** Store the kind of hash that accounts have from before: 512 MB, t=3 */
-  async function useLegacyHash() {
-    const legacy = await hash(alice.password, {
-      algorithm: Algorithm.Argon2id,
-      memoryCost: 524288,
-      timeCost: 3,
-      parallelism: 1,
-      outputLen: 32
-    })
-    sqlite.run('UPDATE users SET auth_hash = ?', [legacy])
-    return legacy
-  }
-
-  beforeEach(async () => {
-    clearDatabase(sqlite)
-    clearRateLimits()
-    await addPasswordAccount(sqlite, alice)
+/**
+ * Store the kind of hash that accounts have from before. Those need 512 MB, twice
+ * the budget, so this is a small one that also needs twice a smaller budget
+ */
+async function useOlderHash() {
+  const older = await argon2.hash(alice.password, {
+    algorithm: argon2.Algorithm.Argon2id,
+    memoryCost: 8192,
+    timeCost: 3,
+    parallelism: 1,
+    outputLen: 32
   })
+  config.argon2.concurrency.memoryBudget = 4096
+  api.sqlite.run('UPDATE users SET auth_hash = ?', [older])
+  return older
+}
 
-  afterEach(() => {
-    Object.assign(config.argon2.concurrency, concurrency)
-    clearDatabase(sqlite)
-  })
+beforeEach(async () => {
+  api.reset()
+  await addPasswordAccount(api, alice)
+})
+afterEach(() => {
+  Object.assign(config.argon2.concurrency, concurrency)
+})
 
-  it('accepts an existing 512 MB hash and upgrades it at login', async () => {
-    const legacy = await useLegacyHash()
-    expect(needsRehash(legacy)).toBe(true)
+describe('a password hash with older parameters', () => {
+  it('still works, and is replaced at login', async () => {
+    const older = await useOlderHash()
+    expect(needsRehash(older)).toBe(true)
 
-    expect((await post('/auth/login', alice)).status).toBe(200)
+    expect((await logIn(alice)).status).toBe(200)
     const upgraded = storedHash()
-    expect(upgraded).not.toBe(legacy)
+    expect(upgraded).not.toBe(older)
     expect(needsRehash(upgraded)).toBe(false)
     expect(await verifyPassword(upgraded, alice.password)).toBe(true)
 
     // Nothing left to upgrade
-    expect((await post('/auth/login', alice)).status).toBe(200)
+    expect((await logIn(alice)).status).toBe(200)
     expect(storedHash()).toBe(upgraded)
   })
 
-  it('does not touch the hash when the password is wrong', async () => {
-    const legacy = await useLegacyHash()
-    const res = await post('/auth/login', { ...alice, password: 'WrongPass1!' })
-    expect(res.status).toBe(401)
-    expect(storedHash()).toBe(legacy)
+  it('stays when the password is wrong', async () => {
+    const older = await useOlderHash()
+    expect((await logIn(wrongPassword)).status).toBe(401)
+    expect(storedHash()).toBe(older)
   })
+})
 
-  it('answers 503 instead of hashing without bound', async () => {
-    config.argon2.concurrency.memoryBudget = config.argon2.auth.memoryCost
+describe('a login with a password', () => {
+  it('gets a 503 when too many others are being checked', async () => {
     config.argon2.concurrency.maxQueued = 1
-
-    const responses = await Promise.all(
-      Array.from({ length: 4 }, (_, i) =>
-        post('/auth/login', { login: `nobody${i}`, password: 'WrongPass1!' })
-      )
+    // Takes all the memory until it is told to end
+    let finish = () => {}
+    const running = withHashingMemory(
+      concurrency.memoryBudget,
+      () => new Promise<void>((resolve) => (finish = resolve))
     )
-    const statuses = responses.map((res) => res.status).sort()
-    expect(statuses).toEqual([401, 401, 503, 503])
-    const busy = responses.find((res) => res.status === 503)!
-    expect(busy.headers.get('Retry-After')).toBe('5')
+
+    const logins = [logIn(alice), logIn(alice)]
+    // One of them waits for the memory, so this is the other one
+    const refused = await Promise.race(logins)
+    expect(refused.status).toBe(503)
+    expect(refused.headers.get('Retry-After')).toBe('5')
+
+    finish()
+    await running
+    const statuses = (await Promise.all(logins)).map(({ status }) => status)
+    expect([...statuses].sort()).toEqual([200, 503])
   })
 
-  it('takes as long for an unknown account as for a wrong password', async () => {
-    const time = async (login: string) => {
-      const start = performance.now()
-      const res = await post('/auth/login', { login, password: 'WrongPass1!' })
+  // Otherwise the time it takes would tell which accounts exist
+  it('does the same work for an unknown account as for a wrong password', async () => {
+    const verify = spyOn(argon2, 'verify')
+    const workFor = async (login: string) => {
+      verify.mockClear()
+      const res = await logIn({ ...wrongPassword, login })
       expect(res.status).toBe(401)
-      return performance.now() - start
+      // Algorithm, version and cost
+      return verify.mock.calls.map(([hash]) =>
+        String(hash).split('$').slice(1, 4)
+      )
     }
-    const known = Math.min(await time(alice.login), await time(alice.login))
-    const unknown = Math.min(await time('nobody'), await time('nobody'))
-    // Without the extra work an unknown account answers in under 1%
-    expect(unknown).toBeGreaterThan(known / 3)
+    const { memoryCost: m, timeCost: t, parallelism: p } = config.argon2.auth
+    const expected = [['argon2id', 'v=19', `m=${m},t=${t},p=${p}`]]
+    expect(await workFor(alice.login)).toEqual(expected)
+    expect(await workFor('nobody')).toEqual(expected)
   })
 })

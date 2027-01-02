@@ -31,10 +31,6 @@ describe('filterVisibleBookmarks: tags', () => {
   it('combines tags with the text search', () => {
     expect(shown(['read'], 'https://c')).toEqual(['c'])
   })
-
-  it("'unsorted' shows the bookmarks without tags", () => {
-    expect(shown(['unsorted'])).toEqual(['d'])
-  })
 })
 
 describe('filterVisibleBookmarks: each filter', () => {

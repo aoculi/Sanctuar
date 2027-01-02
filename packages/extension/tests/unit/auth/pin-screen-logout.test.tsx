@@ -2,6 +2,21 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { AuthSessionProvider } from '@/components/hooks/providers/useAuthSessionProvider'
+import PinUnlock from '@/components/Screens/PinUnlock'
+import { getPinStoreKey } from '@/lib/constants'
+
+import {
+  getChromeStorageSnapshot,
+  seedChromeStorage
+} from '../../helpers/chrome-storage'
+import {
+  lockedVaultStorage,
+  makePinStore,
+  makeSession,
+  TEST_USER_ID
+} from '../../helpers/fixtures'
+
 const navigate = vi.hoisted(() => vi.fn())
 
 vi.mock('@/components/hooks/providers/useNavigationProvider', () => ({
@@ -12,20 +27,6 @@ vi.mock('@/components/hooks/providers/useManifestProvider', () => ({
 }))
 vi.mock('@/components/hooks/usePopupSize', () => ({ default: () => {} }))
 vi.mock('@/components/parts/Header', () => ({ default: () => null }))
-
-import { AuthSessionProvider } from '@/components/hooks/providers/useAuthSessionProvider'
-import PinUnlock from '@/components/Screens/PinUnlock'
-import { getPinStoreKey } from '@/lib/constants'
-import {
-  getChromeStorageSnapshot,
-  seedChromeStorage
-} from '../../helpers/chrome-storage'
-import {
-  TEST_USER_ID,
-  lockedVaultStorage,
-  makePinStore,
-  makeSession
-} from '../../helpers/fixtures'
 
 async function logoutFromPinScreen() {
   render(
@@ -68,7 +69,10 @@ describe('Logout on the PIN screen', () => {
   })
 
   it('does not wait for a server that never answers', async () => {
-    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => {}))
+    )
 
     await logoutFromPinScreen()
 
@@ -78,7 +82,6 @@ describe('Logout on the PIN screen', () => {
   })
 
   it('still clears local data when offline', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
 
     await logoutFromPinScreen()

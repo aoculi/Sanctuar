@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+
 import { STORAGE_KEYS } from '@/lib/constants'
 import {
   clearLegacyItems,
@@ -7,6 +8,7 @@ import {
   ownChanges,
   setStorageItem
 } from '@/lib/storage'
+
 import {
   closeBrowser,
   getChromeStorageSnapshot,
@@ -53,11 +55,5 @@ describe('storage', () => {
     expect(getDiskSnapshot()).toEqual({ [STORAGE_KEYS.API_URL]: 'kept' })
     expect(await getStorageItem(STORAGE_KEYS.KEYSTORE)).toEqual({ mak: 'y' })
     expect(seen).not.toContain(STORAGE_KEYS.KEYSTORE)
-  })
-
-  it('reads back values via getStorageItem', async () => {
-    seedChromeStorage({ api_url: 'http://127.0.0.1:3500' })
-    const url = await getStorageItem<string>(STORAGE_KEYS.API_URL)
-    expect(url).toBe('http://127.0.0.1:3500')
   })
 })

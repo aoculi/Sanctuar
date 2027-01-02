@@ -308,7 +308,7 @@ function extractTitle(html: string, fallbackUrl: string): string {
   // Try to find title tag
   const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i)
   if (titleMatch && titleMatch[1]) {
-    return titleMatch[1].trim()
+    return decodeHtmlEntities(titleMatch[1]).trim()
   }
 
   // Try Open Graph title
@@ -316,7 +316,7 @@ function extractTitle(html: string, fallbackUrl: string): string {
     /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i
   )
   if (ogTitleMatch && ogTitleMatch[1]) {
-    return ogTitleMatch[1].trim()
+    return decodeHtmlEntities(ogTitleMatch[1]).trim()
   }
 
   // Fallback to hostname

@@ -1,24 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('hash-wasm', async (importOriginal) => {
-  const { withLightArgon2 } = await import('../../helpers/light-argon2')
-  return withLightArgon2(await importOriginal<typeof import('hash-wasm')>())
-})
-vi.mock('@/lib/api', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  apiClient: vi.fn()
-}))
-
 import { apiClient, createApiError } from '@/lib/api'
-import { STORAGE_KEYS, getLockStateKey } from '@/lib/constants'
+import { getLockStateKey, STORAGE_KEYS } from '@/lib/constants'
 import {
   base64ToUint8Array,
   deriveKeyFromPassword,
   uint8ArrayToBase64
 } from '@/lib/crypto'
 import {
-  unlock as unlockWithKey,
   type KeystoreData,
+  unlock as unlockWithKey,
   type UnlockInput
 } from '@/lib/unlock'
 
@@ -29,6 +20,11 @@ import {
   seedChromeStorage
 } from '../../helpers/chrome-storage'
 import { TEST_USER_ID } from '../../helpers/fixtures'
+
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  apiClient: vi.fn()
+}))
 
 // Unlike the shared fixtures, not the user id: a mix-up of both must fail
 const VAULT_ID = 'v_test_vault'

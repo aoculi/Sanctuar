@@ -46,7 +46,6 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
-
 })
 
 describe('a server that stays silent', () => {
@@ -59,7 +58,7 @@ describe('a server that stays silent', () => {
     expect(getIsReachable()).toBe(false)
   })
 
-  it('also in the middle of an answer', async () => {
+  it('counts as no connection when it stops in the middle of an answer', async () => {
     stubFetch(async (signal) => slowBody(signal, '{"a"', 100, false))
     const request = apiClient('/x')
     const failed = expect(request).rejects.toMatchObject(FAILED)
@@ -67,7 +66,7 @@ describe('a server that stays silent', () => {
     await failed
   })
 
-  it('does not include one that is only slow', async () => {
+  it('is waited for as long as its answer goes on', async () => {
     stubFetch(async (signal) => slowBody(signal, '{"é":1}', 15_000))
     const request = fetchVaultManifest()
     await vi.advanceTimersByTimeAsync(200_000)

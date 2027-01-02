@@ -3,6 +3,34 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { fetchRefreshToken } from '@/api/auth-api'
+import { fetchVaultManifest } from '@/api/vault-api'
+import {
+  type AuthSession,
+  AuthSessionProvider
+} from '@/components/hooks/providers/useAuthSessionProvider'
+import { saveManifestData } from '@/components/hooks/providers/useManifestProvider'
+import { useQueryPin } from '@/components/hooks/queries/useQueryPin'
+import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
+import { setStorageItem } from '@/lib/storage'
+import { unlockWithPin } from '@/lib/unlock'
+import { lockVault } from '@/lib/vaultLock'
+
+import {
+  getChromeStorageSnapshot,
+  getDiskSnapshot,
+  seedChromeStorage
+} from '../../helpers/chrome-storage'
+import {
+  makeManifestData,
+  makePinStore,
+  makeRealKeystore,
+  makeSession,
+  SECRET_URL,
+  TEST_USER_ID,
+  unlockedVaultStorage
+} from '../../helpers/fixtures'
+
 const setManifestFromLogin = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/auth-api', () => ({ fetchRefreshToken: vi.fn() }))
@@ -23,33 +51,6 @@ vi.mock(
     useManifest: () => ({ setManifestFromLogin })
   })
 )
-
-import { fetchRefreshToken } from '@/api/auth-api'
-import { fetchVaultManifest } from '@/api/vault-api'
-import {
-  AuthSessionProvider,
-  type AuthSession
-} from '@/components/hooks/providers/useAuthSessionProvider'
-import { saveManifestData } from '@/components/hooks/providers/useManifestProvider'
-import { useQueryPin } from '@/components/hooks/queries/useQueryPin'
-import { STORAGE_KEYS, getPinStoreKey } from '@/lib/constants'
-import { setStorageItem } from '@/lib/storage'
-import { unlockWithPin } from '@/lib/unlock'
-import { lockVault } from '@/lib/vaultLock'
-import {
-  getChromeStorageSnapshot,
-  getDiskSnapshot,
-  seedChromeStorage
-} from '../../helpers/chrome-storage'
-import {
-  SECRET_URL,
-  TEST_USER_ID,
-  makeManifestData,
-  makePinStore,
-  makeRealKeystore,
-  makeSession,
-  unlockedVaultStorage
-} from '../../helpers/fixtures'
 
 const OFFLINE = { status: -1, message: 'Network connection failed' }
 
@@ -98,9 +99,11 @@ describe('PIN unlock while offline', () => {
     vi.mocked(fetchVaultManifest).mockRejectedValue({ status: 403 })
 
     const { result } = renderPin()
-    await act(async () => {
-      await result.current.unlockWithPin.mutateAsync('123456').catch(() => {})
-    })
+    await act(() =>
+      expect(
+        result.current.unlockWithPin.mutateAsync('123456')
+      ).rejects.toBeTruthy()
+    )
 
     expect(setManifestFromLogin).not.toHaveBeenCalled()
     expect(getChromeStorageSnapshot()[STORAGE_KEYS.KEYSTORE]).toBeUndefined()
@@ -112,9 +115,11 @@ describe('PIN unlock while offline', () => {
     })
 
     const { result } = renderPin()
-    await act(async () => {
-      await result.current.unlockWithPin.mutateAsync('123456').catch(() => {})
-    })
+    await act(() =>
+      expect(
+        result.current.unlockWithPin.mutateAsync('123456')
+      ).rejects.toBeTruthy()
+    )
 
     await waitFor(() => expect(result.current.unlockWithPin.isError).toBe(true))
     const snapshot = getChromeStorageSnapshot()
@@ -141,9 +146,11 @@ describe('PIN unlock with an expired access token', () => {
     })
 
     const { result } = renderPin()
-    await act(async () => {
-      await result.current.unlockWithPin.mutateAsync('123456').catch(() => {})
-    })
+    await act(() =>
+      expect(
+        result.current.unlockWithPin.mutateAsync('123456')
+      ).rejects.toBeTruthy()
+    )
 
     expect(tokenAtUnlock).toBe('fresh')
   })
@@ -161,9 +168,11 @@ describe('PIN unlock with an expired access token', () => {
     })
 
     const { result } = renderPin()
-    await act(async () => {
-      await result.current.unlockWithPin.mutateAsync('123456').catch(() => {})
-    })
+    await act(() =>
+      expect(
+        result.current.unlockWithPin.mutateAsync('123456')
+      ).rejects.toBeTruthy()
+    )
 
     expect(unlockWithPin).not.toHaveBeenCalled()
   })

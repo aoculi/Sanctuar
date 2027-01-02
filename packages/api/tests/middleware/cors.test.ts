@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { Hono } from 'hono'
+import { app as api } from '../../src/app'
 import { cors, isOriginAllowed } from '../../src/middleware/cors.middleware'
 
 describe('isOriginAllowed', () => {
@@ -54,5 +55,33 @@ describe('cors middleware', () => {
 
   it('accepts requests without an Origin', async () => {
     expect((await get()).status).toBe(200)
+  })
+})
+
+describe('CORS of the API', () => {
+  // What a browser asks before the extension saves the vault
+  const preflight = (origin: string) =>
+    api.request('/vault/manifest', {
+      method: 'OPTIONS',
+      headers: {
+        Origin: origin,
+        'Access-Control-Request-Method': 'PUT',
+        'Access-Control-Request-Headers': 'authorization,if-match'
+      }
+    })
+
+  it('lets the extension send its requests', async () => {
+    const origin = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop'
+    const { status, headers } = await preflight(origin)
+    expect(status).toBe(204)
+    expect(headers.get('Access-Control-Allow-Origin')).toBe(origin)
+    expect(headers.get('Access-Control-Allow-Methods')).toContain('PUT')
+    expect(headers.get('Access-Control-Allow-Headers')).toContain('if-match')
+  })
+
+  it('refuses those of a website', async () => {
+    const { status, headers } = await preflight('https://evil.example')
+    expect(status).toBe(403)
+    expect(headers.get('Access-Control-Allow-Origin')).toBeNull()
   })
 })

@@ -3,6 +3,32 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { fetchVaultManifest, putVaultManifest } from '@/api/vault-api'
+import {
+  loadEncryptedManifestData,
+  loadManifestData,
+  ManifestProvider,
+  saveManifestData,
+  useManifest
+} from '@/components/hooks/providers/useManifestProvider'
+import { useQueryVault } from '@/components/hooks/queries/useQueryVault'
+import { STORAGE_KEYS } from '@/lib/constants'
+import { decryptManifest } from '@/lib/manifest'
+import { lockVault } from '@/lib/vaultLock'
+
+import {
+  getChromeStorageSnapshot,
+  seedChromeStorage
+} from '../../helpers/chrome-storage'
+import { expectConsoleError } from '../../helpers/console'
+import {
+  makeManifestData,
+  makeRealKeystore,
+  makeSession,
+  SECRET_URL,
+  unlockedVaultStorage
+} from '../../helpers/fixtures'
+
 vi.mock('@/api/vault-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/vault-api')>()),
   fetchVault: vi.fn(),
@@ -19,30 +45,6 @@ vi.mock('@/lib/savedBadge', () => ({
   hashUrls: vi.fn(async () => []),
   sendSavedUrls: vi.fn()
 }))
-
-import { fetchVaultManifest, putVaultManifest } from '@/api/vault-api'
-import {
-  ManifestProvider,
-  loadEncryptedManifestData,
-  loadManifestData,
-  saveManifestData,
-  useManifest
-} from '@/components/hooks/providers/useManifestProvider'
-import { useQueryVault } from '@/components/hooks/queries/useQueryVault'
-import { STORAGE_KEYS } from '@/lib/constants'
-import { decryptManifest } from '@/lib/manifest'
-import { lockVault } from '@/lib/vaultLock'
-import {
-  getChromeStorageSnapshot,
-  seedChromeStorage
-} from '../../helpers/chrome-storage'
-import {
-  SECRET_URL,
-  makeManifestData,
-  makeRealKeystore,
-  makeSession,
-  unlockedVaultStorage
-} from '../../helpers/fixtures'
 
 function seedUnlocked() {
   seedChromeStorage(unlockedVaultStorage(makeSession(), makeRealKeystore()))
@@ -91,7 +93,6 @@ describe('saveManifestData', () => {
 
   /** Reject writes while `isFull` holds, as Chrome does at 10 MB */
   function mockQuota(isFull: (items: Record<string, unknown>) => boolean) {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
     const set = chrome.storage.local.set.bind(chrome.storage.local) as (
       items: Record<string, unknown>,
       callback: () => void
@@ -146,7 +147,6 @@ describe('loadManifestData', () => {
       { version: 3, nonce: btoa('n'.repeat(24)), ciphertext: 'YWJj' }
     ]
   ])('asks the server when the copy on disk %s', async (_name, copy) => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.mocked(fetchVaultManifest).mockResolvedValue(await encryptedOnServer())
     if (copy) seedChromeStorage({ [STORAGE_KEYS.ENCRYPTED_MANIFEST]: copy })
 
@@ -259,8 +259,8 @@ describe('open page when the vault locks', () => {
   })
 
   it('forgets a save that completes after the lock', async () => {
+    expectConsoleError(/^Failed to save manifest to local storage/)
     const { result, edited, cachedSaves } = await renderUnlocked()
-    vi.spyOn(console, 'error').mockImplementation(() => {})
     let finishSave!: (value: typeof saved) => void
     vi.mocked(putVaultManifest).mockReturnValue(
       new Promise((resolve) => (finishSave = resolve))

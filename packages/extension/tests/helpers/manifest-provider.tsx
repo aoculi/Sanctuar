@@ -25,9 +25,8 @@ const listeners = new Set<() => void>()
 // wait for this file, and this file for it
 let DeleteWithUndoProvider: typeof import('@/components/hooks/providers/useDeleteWithUndoProvider').DeleteWithUndoProvider
 beforeAll(async () => {
-  ;({ DeleteWithUndoProvider } = await import(
-    '@/components/hooks/providers/useDeleteWithUndoProvider'
-  ))
+  ;({ DeleteWithUndoProvider } =
+    await import('@/components/hooks/providers/useDeleteWithUndoProvider'))
 })
 
 /** Called with each manifest the app tries to save; make it reject to fail */

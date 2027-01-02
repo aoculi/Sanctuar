@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { STORAGE_KEYS } from '@/lib/constants'
-import { base64ToUint8Array, uint8ArrayToBase64 } from '@/lib/crypto'
+import { base64ToUint8Array } from '@/lib/crypto'
 import { shrinkIcon } from '@/lib/icons'
 import { encryptManifest } from '@/lib/manifest'
 import {
@@ -12,7 +12,7 @@ import {
 } from '@/lib/vaultSize'
 
 import { seedChromeStorage } from '../../helpers/chrome-storage'
-import { makeKeystore } from '../../helpers/fixtures'
+import { makeRealKeystore } from '../../helpers/fixtures'
 import { largeIcon, smallIcon, stubShrinkIcon } from '../../helpers/icons'
 import { bookmark, manifest } from '../../helpers/manifest'
 
@@ -30,9 +30,7 @@ const ofSize = (size: number) => {
 describe('vault size', () => {
   it('measures what the API will receive', async () => {
     seedChromeStorage({
-      [STORAGE_KEYS.KEYSTORE]: makeKeystore({
-        mak: uint8ArrayToBase64(new Uint8Array(32).fill(7))
-      })
+      [STORAGE_KEYS.KEYSTORE]: makeRealKeystore()
     })
     const m = manifest({ items: [bookmark('a', { title: 'héé 漢字 🎉' })] })
     const { ciphertext } = await encryptManifest(m, 1)
@@ -98,7 +96,10 @@ describe('shrinkIcons', () => {
 
   it('converts an icon that many bookmarks share only once', async () => {
     const icon = largeIcon('a')
-    expect(await pictures(icon, icon)).toEqual([smallIcon(icon), smallIcon(icon)])
+    expect(await pictures(icon, icon)).toEqual([
+      smallIcon(icon),
+      smallIcon(icon)
+    ])
     expect(shrinkIcon).toHaveBeenCalledTimes(1)
   })
 

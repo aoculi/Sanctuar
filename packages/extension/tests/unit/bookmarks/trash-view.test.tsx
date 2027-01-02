@@ -1,6 +1,5 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -8,18 +7,19 @@ import {
   useDeleteWithUndo
 } from '@/components/hooks/providers/useDeleteWithUndoProvider'
 import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
-import BookmarksView from '@/components/parts/BookmarksView'
 import Toaster from '@/components/ui/Toaster'
 import type { Settings } from '@/lib/storage'
 import type { ManifestV1, TrashedBookmark } from '@/lib/types'
 
-import { bookmark, collection, manifest, tag } from '../../helpers/manifest'
 import {
-  getManifest,
-  save,
-  startFrom,
-  TestProviders
-} from '../../helpers/manifest-provider'
+  button,
+  checkbox,
+  deleteBookmark,
+  renderLibrary,
+  searchBox
+} from '../../helpers/library'
+import { bookmark, collection, manifest, tag } from '../../helpers/manifest'
+import { getManifest, save, startFrom } from '../../helpers/manifest-provider'
 
 vi.mock(
   '@/components/hooks/providers/useManifestProvider',
@@ -29,28 +29,11 @@ vi.mock(
 
 const DAY = 24 * 60 * 60 * 1000
 
-function View({ settings }: { settings?: Partial<Settings> }) {
-  const [searchQuery, setSearchQuery] = useState('')
-  const [selectedTags, setSelectedTags] = useState<string[]>([])
-  return (
-    <TestProviders settings={settings}>
-      <BookmarksView
-        searchQuery={searchQuery}
-        selectedTags={selectedTags}
-        onSearchChange={setSearchQuery}
-        onSelectedTagsChange={setSelectedTags}
-      />
-    </TestProviders>
-  )
-}
-
 function DeleteButton() {
   const deleteWithUndo = useDeleteWithUndo()
   return <button onClick={() => deleteWithUndo(['one'])}>delete</button>
 }
 
-const button = (name: string | RegExp) => screen.getByRole('button', { name })
-const box = (name: string) => screen.getByRole('checkbox', { name })
 const ids = (list: { id: string }[] = []) => list.map((entry) => entry.id)
 const rows = () =>
   [...document.querySelectorAll<HTMLElement>('[data-trash-row]')].map(
@@ -78,15 +61,10 @@ const library = manifest({
 describe('undo after deleting in the library', () => {
   beforeEach(() => startFrom(library))
 
-  const deleteOne = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.click(button('Delete One'))
-    await user.click(button('Delete bookmark'))
-  }
-
   it('moves one bookmark to the trash and back, unchanged', async () => {
     const user = userEvent.setup()
-    render(<View />)
-    await deleteOne(user)
+    await renderLibrary()
+    await deleteBookmark('One')
     await screen.findByText('Bookmark deleted')
     expect(ids(getManifest().items)).toEqual(['two', 'three'])
     expect(getManifest().trash).toMatchObject([one])
@@ -100,8 +78,8 @@ describe('undo after deleting in the library', () => {
 
   it('undoes a bulk delete that emptied the library, in one save each', async () => {
     const user = userEvent.setup()
-    render(<View />)
-    await user.click(box('Select all bookmarks'))
+    await renderLibrary()
+    await user.click(checkbox('Select all bookmarks'))
     await user.click(button('Delete'))
     await user.click(
       within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' })
@@ -119,10 +97,10 @@ describe('undo after deleting in the library', () => {
 
   it('works with Ctrl+Z, but not while typing', async () => {
     const user = userEvent.setup()
-    render(<View />)
-    await deleteOne(user)
+    await renderLibrary()
+    await deleteBookmark('One')
     await screen.findByText('Bookmark deleted')
-    await user.click(screen.getByRole('combobox', { name: /search/i }))
+    await user.click(searchBox())
     await user.keyboard('{Control>}z{/Control}')
     expect(save).toHaveBeenCalledTimes(1)
 
@@ -135,8 +113,8 @@ describe('undo after deleting in the library', () => {
 
   it('ignores Ctrl+Z behind a dialog', async () => {
     const user = userEvent.setup()
-    render(<View />)
-    await deleteOne(user)
+    await renderLibrary()
+    await deleteBookmark('One')
     await screen.findByText('Bookmark deleted')
     await user.click(button('Delete Two'))
     await user.keyboard('{Control>}z{/Control}')
@@ -173,20 +151,19 @@ describe('undo after deleting in the library', () => {
   )
 
   it('replaces the error of a failed delete when the next one works', async () => {
-    const user = userEvent.setup()
     save.mockRejectedValueOnce(new Error('Server unreachable'))
-    render(<View />)
-    await deleteOne(user)
+    await renderLibrary()
+    await deleteBookmark('One')
     await screen.findByText(/^Failed to delete bookmark/)
-    await deleteOne(user)
+    await deleteBookmark('One')
     await screen.findByText('Bookmark deleted')
     expect(screen.queryByText(/^Failed to delete/)).toBeNull()
   })
 
   it('offers to try again when the undo fails', async () => {
     const user = userEvent.setup()
-    render(<View />)
-    await deleteOne(user)
+    await renderLibrary()
+    await deleteBookmark('One')
     save.mockRejectedValueOnce(new Error('Server unreachable'))
     await user.click(await screen.findByRole('button', { name: 'Undo' }))
     await screen.findByText('Undo failed: Server unreachable')
@@ -219,7 +196,7 @@ describe('the trash', () => {
 
   const open = async (settings?: Partial<Settings>) => {
     const user = userEvent.setup()
-    render(<View settings={settings} />)
+    await renderLibrary({ settings })
     await user.click(button(/^Trash/))
     return user
   }
@@ -233,8 +210,8 @@ describe('the trash', () => {
     expect(screen.getByText(/stay here for 30 days/)).toBeVisible()
   })
 
-  it('does not count its bookmarks in the library', () => {
-    render(<View />)
+  it('does not count its bookmarks in the library', async () => {
+    await renderLibrary()
     // Pinned ones are not in these counts
     expect(button('All Bookmarks , 2 bookmarks')).toBeInTheDocument()
     expect(screen.queryByText('old')).toBeNull()
@@ -257,7 +234,7 @@ describe('the trash', () => {
 
   it('restores the selection in one save', async () => {
     const user = await open()
-    await user.click(box('Select all deleted bookmarks'))
+    await user.click(checkbox('Select all deleted bookmarks'))
     await user.click(button('Restore'))
     await screen.findByText('2 bookmarks restored')
     expect(save).toHaveBeenCalledOnce()
@@ -294,7 +271,7 @@ describe('the trash', () => {
     await user.click(dialog().getByRole('button', { name: 'Delete for good' }))
     await screen.findByText('Bookmark deleted for good')
     expect(ids(getManifest().trash)).toEqual(['new', 'secret', 'expired'])
-    await waitFor(() => expect(box('Select new')).toHaveFocus())
+    await waitFor(() => expect(checkbox('Select new')).toHaveFocus())
   })
 
   it('empties what is shown, and says that hidden ones stay', async () => {
@@ -309,16 +286,15 @@ describe('the trash', () => {
 
   it('can be searched, and then not emptied as a whole', async () => {
     const user = await open()
-    await user.type(screen.getByRole('combobox', { name: /search/i }), 'old')
+    await user.type(searchBox(), 'old')
     await waitFor(() => expect(rows()).toEqual(['old']))
     expect(screen.queryByRole('button', { name: 'Empty trash' })).toBeNull()
   })
 
   it('does not offer the undo of a delete once the trash was used', async () => {
     const user = userEvent.setup()
-    render(<View />)
-    await user.click(button('Delete Two'))
-    await user.click(button('Delete bookmark'))
+    await renderLibrary()
+    await deleteBookmark('Two')
     await screen.findByRole('button', { name: 'Undo' })
     await user.click(button(/^Trash/))
     await user.click(button('Delete Two for good'))

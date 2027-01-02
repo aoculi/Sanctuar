@@ -1,5 +1,10 @@
 import { vi } from 'vitest'
 
+import {
+  ERROR_MESSAGES,
+  SESSION_ERROR_CODES
+} from '../../../api/src/libs/errors'
+
 type Account = {
   userId: string
   kdfSalt: string
@@ -30,6 +35,7 @@ type Manifest = {
   /** 'etag' if not set */
   etag?: string
 }
+type OldManifest = Manifest & { userId?: string }
 
 type Reply = {
   status: number
@@ -38,24 +44,41 @@ type Reply = {
 }
 type Body = Record<string, string>
 
+/** What a session ended with, by the code of the answer */
+const ENDINGS: Record<string, string> = {
+  session_revoked: ERROR_MESSAGES.SESSION_REVOKED,
+  session_expired: ERROR_MESSAGES.SESSION_EXPIRED,
+  session_too_old: ERROR_MESSAGES.SESSION_TOO_OLD,
+  account_deleted: ERROR_MESSAGES.ACCOUNT_DELETED
+}
+
 const error = (status: number, message: string, code?: string): Reply => ({
   status,
   body: { error: message, code }
 })
 
+const VERSION_CONFLICT = 'Version conflict: version must be current + 1'
+
+/** An older server, without what was asked for. The text is not JSON there */
+const NO_ROUTE: Reply = { status: 404 }
+
 const randomSalt = (length: number) =>
   btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(length))))
 
 /**
- * The API as seen by the extension, behind a stubbed `fetch`. It follows
- * packages/api/README.md, "Login keys", "PIN unlock" and "Vault history" (which it
- * keeps for one account, without removing anything), and records every request.
+ * The API as seen by the extension, behind a stubbed `fetch`, which records every
+ * request. For what is hard to cause with the real one: a server that is older, that
+ * lost something, or that answers in the middle of something else.
+ *
+ * tests/journeys/fake-server.test.ts asks it and the real API the same questions,
+ * and fails if the answers differ. It does not check the input, nor limit anything
+ * but signing up and in. What needs no trick belongs in tests/journeys.
  */
 export class FakeAuthServer {
   accounts = new Map<string, Account>()
   manifests = new Map<string, Manifest>()
   /** What `manifests` had before, oldest first. null is a server without history */
-  history: Manifest[] | null = []
+  history: OldManifest[] | null = []
   sessions: Session[] = []
   /** Tokens of ended sessions, with the code they are refused with */
   ended = new Map<string, string>()
@@ -68,7 +91,10 @@ export class FakeAuthServer {
   canRekey = true
   /** Real ids are random: give a second server another one for the same login */
   idOf = (login: string) => `u_${login}`
-  pins = new Map<string, { proof: string; share: string; failed: number }>()
+  pins = new Map<
+    string,
+    { userId: string; proof: string; share: string; failed: number }
+  >()
   requests: { path: string; body: string }[] = []
   /**
    * Answer a path differently: return undefined to go on as usual.
@@ -95,6 +121,13 @@ export class FakeAuthServer {
     }
     this.accounts.set(login, created)
     return created
+  }
+
+  /** Turn an account into one from before login keys, with the same vault */
+  makeOlder = (login: string, password: string) => {
+    const account = this.accounts.get(login)!
+    account.password = password
+    delete account.authKey
   }
 
   /** Sign in to an account on another device */
@@ -146,7 +179,7 @@ export class FakeAuthServer {
     if (reply === 'offline' || override === 'lost')
       throw new TypeError('Failed to fetch')
     return new Response(
-      reply.body === undefined ? null : JSON.stringify(reply.body),
+      typeof reply.body === 'object' ? JSON.stringify(reply.body) : null,
       { status: reply.status, headers: reply.headers }
     )
   }
@@ -154,12 +187,16 @@ export class FakeAuthServer {
   private loginAnswer(account: Account) {
     return {
       user_id: account.userId,
+      auth_scheme: account.password ? 1 : 2,
       token: this.addSession(account.userId).token,
       expires_at: Date.now() + 3_600_000,
       created_at: Date.now(),
       kdf: {
         algo: 'argon2id',
         salt: account.kdfSalt,
+        m: 524288,
+        t: 3,
+        p: 1,
         hkdf_salt: account.hkdfSalt
       },
       wrapped_mk: account.wrappedMk,
@@ -167,18 +204,25 @@ export class FakeAuthServer {
     }
   }
 
-  private answerPin(method: string, id: string, body: Body): Reply {
+  private answerPin(
+    userId: string,
+    method: string,
+    id: string,
+    body: Body
+  ): Reply {
     const ok: Reply = { status: 200, body: { ok: true } }
+    const pin = this.pins.get(id)
+    const isOwn = pin?.userId === userId
     if (method === 'DELETE') {
-      this.pins.delete(id)
+      if (isOwn) this.pins.delete(id)
       return ok
     }
     if (method === 'PUT') {
-      this.pins.set(id, { proof: body.proof, share: body.share, failed: 0 })
+      const { proof, share } = body
+      this.pins.set(id, { userId, proof, share, failed: 0 })
       return ok
     }
-    const pin = this.pins.get(id)
-    if (!pin) return error(404, 'PIN not set')
+    if (!pin || !isOwn) return error(404, 'PIN not set')
     if (body.proof === pin.proof) {
       pin.failed = 0
       return { status: 200, body: { share: pin.share } }
@@ -199,7 +243,7 @@ export class FakeAuthServer {
     next: Omit<Manifest, 'version' | 'etag'>
   ): Manifest {
     const current = this.manifests.get(userId)
-    if (current) this.history?.push({ etag: 'etag', ...current })
+    if (current) this.history?.push({ etag: 'etag', ...current, userId })
     const version = (current?.version ?? 0) + 1
     const saved = {
       ...next,
@@ -210,30 +254,48 @@ export class FakeAuthServer {
     return saved
   }
 
-  private answerHistory(path: string, current?: Manifest): Reply {
-    if (!this.history) return error(404, 'Not found')
+  private showManifest(userId: string, manifest: Manifest) {
+    const { version, etag = 'etag', nonce, ciphertext } = manifest
+    return {
+      vault_id: userId,
+      version,
+      etag,
+      nonce,
+      ciphertext,
+      size: atob(ciphertext).length,
+      updated_at: Date.now()
+    }
+  }
+
+  private answerHistory(path: string, userId: string): Reply {
+    if (!this.history) return NO_ROUTE
+    const history = this.history.filter(
+      (entry) => (entry.userId ?? userId) === userId
+    )
     const [, , route, number] = path.split('/')
     if (!number) {
-      const versions = this.history.toReversed().map((entry) => ({
+      const versions = history.toReversed().map((entry) => ({
         version: entry.version,
-        etag: entry.etag,
-        size: entry.ciphertext.length,
+        etag: entry.etag ?? 'etag',
+        size: atob(entry.ciphertext).length,
         created_at: Date.now() - 60_000,
         replaced_at: Date.now()
       }))
       return { status: 200, body: { versions } }
     }
-    const found = [...this.history, ...(current ? [current] : [])].find(
-      ({ version }) => version === Number(number)
-    )
+    const version = Number(number)
+    const isIt = (entry: Manifest) => entry.version === version
+    const found = history.find(isIt)
     if (route === 'lineage') {
+      const current = this.manifests.get(userId)
+      const known = current && isIt(current) ? current : found
       return {
         status: 200,
-        body: { etag: found ? (found.etag ?? 'etag') : null }
+        body: { version, etag: known ? (known.etag ?? 'etag') : null }
       }
     }
     return found
-      ? { status: 200, body: found }
+      ? { status: 200, body: this.showManifest(userId, found) }
       : error(404, 'Version not found')
   }
 
@@ -260,6 +322,9 @@ export class FakeAuthServer {
     }
 
     switch (route) {
+      case 'GET /':
+        return { status: 200, body: { status: 'ok', message: 'Sanctuar API' } }
+
       case 'POST /auth/prelogin':
         return {
           status: 200,
@@ -269,7 +334,7 @@ export class FakeAuthServer {
         }
 
       case 'POST /auth/register': {
-        if (byLogin) return error(409, 'Login already exists')
+        if (byLogin) return error(409, ERROR_MESSAGES.LOGIN_EXISTS)
         const account = {
           userId: this.idOf(body.login),
           kdfSalt: body.kdf_salt,
@@ -282,69 +347,107 @@ export class FakeAuthServer {
           status: 201,
           body: this.registerLogsIn
             ? this.loginAnswer(account)
-            : { user_id: account.userId }
+            : {
+                user_id: account.userId,
+                auth_scheme: 2,
+                kdf: this.loginAnswer(account).kdf
+              }
         }
       }
 
       case 'POST /auth/login':
-        if (!byLogin) return error(401, 'Invalid credentials')
+        if (!byLogin) return error(401, ERROR_MESSAGES.INVALID_CREDENTIALS)
         if (body.password !== undefined && !byLogin.password) {
-          return error(409, 'This account uses a newer login.')
+          return error(409, ERROR_MESSAGES.LOGIN_KEY_REQUIRED)
         }
         if (
           body.password !== undefined
             ? body.password !== byLogin.password
             : !byLogin.authKey || body.auth_key !== byLogin.authKey
         ) {
-          return error(401, 'Invalid credentials')
+          return error(401, ERROR_MESSAGES.INVALID_CREDENTIALS)
         }
         return { status: 200, body: this.loginAnswer(byLogin) }
     }
 
     if (!user || !session) {
-      return error(401, 'Invalid session', this.ended.get(token ?? ''))
+      if (!token) return error(401, ERROR_MESSAGES.MISSING_AUTH_HEADER)
+      let code = this.ended.get(token) ?? SESSION_ERROR_CODES.TOKEN_INVALID
+      // The access token ended long before: only these look at the session too
+      if (
+        code === SESSION_ERROR_CODES.SESSION_EXPIRED &&
+        !['POST /auth/refresh', 'POST /auth/logout'].includes(route)
+      ) {
+        code = SESSION_ERROR_CODES.TOKEN_INVALID
+      }
+      return error(401, ENDINGS[code] ?? ERROR_MESSAGES.INVALID_TOKEN, code)
+    }
+    if (route === 'POST /auth/logout') {
+      this.endSessions((s) => s === session)
+      return { status: 200, body: { ok: true } }
     }
     if (route === 'POST /auth/refresh') {
       session.token = `${user.userId}.${++this.tokens}`
       session.tokenExpired = false
       return {
         status: 200,
-        body: { token: session.token, expires_at: Date.now() + 3_600_000 }
+        body: {
+          token: session.token,
+          expires_at: Date.now() + 3_600_000,
+          created_at: Date.now()
+        }
       }
     }
-    if (session.tokenExpired) return error(401, 'Expired', 'token_invalid')
+    if (session.tokenExpired) {
+      return error(
+        401,
+        ERROR_MESSAGES.INVALID_TOKEN,
+        SESSION_ERROR_CODES.TOKEN_INVALID
+      )
+    }
     const isOther = (s: Session) =>
       s.userId === user.userId && s.id !== session.id
     if (route.startsWith('DELETE /auth/sessions')) {
-      return error(403, 'Update the extension')
+      return error(403, ERROR_MESSAGES.UPDATE_TO_SIGN_OUT)
     }
     const pinRoute =
       /^(PUT|POST|DELETE) \/pin\/([\w-]{16,64})(\/unlock)?$/.exec(route)
-    if (pinRoute) return this.answerPin(pinRoute[1], pinRoute[2], body)
+    if (pinRoute) {
+      return this.answerPin(user.userId, pinRoute[1], pinRoute[2], body)
+    }
 
     const manifest = this.manifests.get(user.userId)
     if (/^GET \/vault\/(history|lineage)/.test(route)) {
-      return this.answerHistory(route.slice(4), manifest)
+      return this.answerHistory(route.slice(4), user.userId)
     }
     switch (route) {
       case 'POST /auth/upgrade':
-        if (body.password !== user.password) {
-          return error(403, 'Invalid credentials')
+        if (user.authKey) {
+          return user.authKey === body.auth_key
+            ? { status: 200, body: { ok: true } }
+            : error(409, ERROR_MESSAGES.ALREADY_UPGRADED)
         }
-        if (!user.wrappedMk) return error(409, 'Unlock the vault once')
+        if (!user.wrappedMk) {
+          return error(409, ERROR_MESSAGES.VAULT_NOT_INITIALIZED)
+        }
+        if (body.password !== user.password) {
+          return error(403, ERROR_MESSAGES.INVALID_CREDENTIALS)
+        }
         user.authKey = body.auth_key
         delete user.password
         return { status: 200, body: { ok: true } }
 
       case 'POST /user/wmk':
-        if (user.wrappedMk) return error(409, 'Already set')
+        if (user.wrappedMk && user.wrappedMk !== body.wrapped_mk) {
+          return error(409, ERROR_MESSAGES.WMK_EXISTS)
+        }
         user.wrappedMk = body.wrapped_mk
         return { status: 200, body: { ok: true } }
 
       case 'POST /auth/password':
-        if (!user.authKey) return error(409, 'Upgrade this account first')
+        if (!user.authKey) return error(409, ERROR_MESSAGES.UPGRADE_REQUIRED)
         if (body.auth_key !== user.authKey) {
-          return error(403, 'Invalid credentials')
+          return error(403, ERROR_MESSAGES.INVALID_CREDENTIALS)
         }
         user.authKey = body.new_auth_key
         user.kdfSalt = body.new_kdf_salt
@@ -361,19 +464,19 @@ export class FakeAuthServer {
 
       case 'POST /auth/rekey': {
         if (!this.canRekey) break
+        if (!user.authKey) return error(409, ERROR_MESSAGES.UPGRADE_REQUIRED)
         if (body.auth_key !== user.authKey) {
-          return error(403, 'Invalid credentials')
+          return error(403, ERROR_MESSAGES.INVALID_CREDENTIALS)
         }
         if (body.previous_key_id !== (user.keyId ?? null)) {
-          return error(409, 'Changed by another request')
+          return error(409, ERROR_MESSAGES.CREDENTIALS_CHANGED)
         }
         const next = body.manifest as unknown as Manifest
-        if (
-          !manifest ||
-          body.etag !== (manifest.etag ?? 'etag') ||
-          next.version !== manifest.version + 1
-        ) {
-          return error(409, 'The vault was changed', 'vault_changed')
+        if (!manifest || body.etag !== (manifest.etag ?? 'etag')) {
+          return error(409, ERROR_MESSAGES.VAULT_CHANGED, 'vault_changed')
+        }
+        if (next.version !== manifest.version + 1) {
+          return error(409, VERSION_CONFLICT)
         }
         Object.assign(user, {
           authKey: body.new_auth_key,
@@ -386,7 +489,9 @@ export class FakeAuthServer {
           nonce: next.nonce,
           ciphertext: next.ciphertext
         })
-        this.pins.clear()
+        for (const [id, { userId }] of this.pins) {
+          if (userId === user.userId) this.pins.delete(id)
+        }
         this.endSessions((s) => s.userId === user.userId)
         return {
           status: 200,
@@ -395,19 +500,36 @@ export class FakeAuthServer {
       }
 
       case 'POST /auth/delete':
-        if (!user.authKey) return error(409, 'Upgrade this account first')
+        if (!user.authKey) return error(409, ERROR_MESSAGES.UPGRADE_REQUIRED)
         if (body.auth_key !== user.authKey) {
-          return error(403, 'Invalid credentials')
+          return error(403, ERROR_MESSAGES.INVALID_CREDENTIALS)
         }
         this.endSessions((s) => s.userId === user.userId, 'account_deleted')
+        // Also for devices that were signed out before
+        for (const ended of this.ended.keys()) {
+          if (ended.startsWith(`${user.userId}.`)) {
+            this.ended.set(ended, 'account_deleted')
+          }
+        }
         this.manifests.delete(user.userId)
+        this.history &&= this.history.filter((v) => v.userId !== user.userId)
+        for (const [id, { userId }] of this.pins) {
+          if (userId === user.userId) this.pins.delete(id)
+        }
         for (const [login, account] of this.accounts) {
           if (account === user) this.accounts.delete(login)
         }
         return { status: 200, body: { ok: true } }
 
       case 'GET /auth/session':
-        return { status: 200, body: { user_id: user.userId, valid: true } }
+        return {
+          status: 200,
+          body: {
+            user_id: user.userId,
+            valid: true,
+            expires_at: Date.now() + 30 * 86_400_000
+          }
+        }
 
       case 'GET /auth/sessions':
         return {
@@ -415,6 +537,11 @@ export class FakeAuthServer {
           body: {
             sessions: this.sessions
               .filter((s) => s.userId === user.userId)
+              .sort(
+                (a, b) =>
+                  (b.last_used_at ?? b.created_at) -
+                  (a.last_used_at ?? a.created_at)
+              )
               .map(({ id, browser, os, created_at, last_used_at }) => ({
                 id,
                 current: id === session.id,
@@ -427,11 +554,13 @@ export class FakeAuthServer {
         }
 
       case 'POST /auth/sessions/end':
-        if (!user.authKey) return error(409, 'Upgrade this account first')
+        if (!user.authKey) return error(409, ERROR_MESSAGES.UPGRADE_REQUIRED)
         if (body.auth_key !== user.authKey) {
-          return error(403, 'Invalid credentials')
+          return error(403, ERROR_MESSAGES.INVALID_CREDENTIALS)
         }
-        if (!body.session_id && !body.all_others) return error(400, 'Invalid')
+        if (body.session_id === session.id) {
+          return error(409, ERROR_MESSAGES.USE_LOGOUT)
+        }
         return {
           status: 200,
           body: {
@@ -443,29 +572,56 @@ export class FakeAuthServer {
         }
 
       case 'GET /vault':
-        return { status: 200, body: { vault_id: user.userId } }
+        return {
+          status: 200,
+          body: {
+            vault_id: user.userId,
+            version: manifest?.version ?? 0,
+            bytes_total: manifest ? atob(manifest.ciphertext).length : 0,
+            has_manifest: !!manifest,
+            updated_at: Date.now()
+          }
+        }
 
       case 'GET /vault/manifest':
         return manifest
-          ? { status: 200, body: { etag: 'etag', ...manifest } }
-          : error(404, 'No manifest')
+          ? { status: 200, body: this.showManifest(user.userId, manifest) }
+          : error(404, 'Manifest not found')
 
       case 'PUT /vault/manifest':
         if (user.keyId && body.key_id !== user.keyId) {
-          return error(403, 'The key of this vault changed')
+          return error(403, ERROR_MESSAGES.VAULT_KEY_CHANGED)
         }
-        if (manifest && !ifMatch) return error(409, 'If-Match header required')
+        if (manifest && !ifMatch) {
+          return error(409, 'If-Match header required for updates')
+        }
         if (manifest && ifMatch !== (manifest.etag ?? 'etag')) {
-          return error(409, 'Version conflict')
+          return error(409, 'ETag mismatch')
         }
+        if (Number(body.version) !== (manifest?.version ?? 0) + 1) {
+          return error(409, VERSION_CONFLICT)
+        }
+        if (
+          [manifest, ...(this.history ?? [])].some(
+            (saved) => saved?.nonce === body.nonce
+          )
+        ) {
+          return error(400, 'This manifest was already saved before')
+        }
+        const { version, etag } = this.overwrite(user.userId, {
+          nonce: body.nonce,
+          ciphertext: body.ciphertext
+        })
         return {
-          status: 200,
-          body: this.overwrite(user.userId, {
-            nonce: body.nonce,
-            ciphertext: body.ciphertext
-          })
+          status: manifest ? 200 : 201,
+          body: {
+            vault_id: user.userId,
+            version,
+            etag,
+            updated_at: Date.now()
+          }
         }
     }
-    return error(404, 'Not found')
+    return NO_ROUTE
   }
 }

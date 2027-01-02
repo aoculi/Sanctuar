@@ -36,6 +36,8 @@ type NavigationOptions = {
 type NavigationContextType = {
   route: Route
   selectedBookmark: string | null
+  /** Counts the times that a bookmark was asked for: each one gets a new form */
+  bookmarkRequests: number
   selectedTag: string | null
   settingsTab: SettingsTab | null
   navigate: (route: Route, options?: NavigationOptions) => void
@@ -49,6 +51,7 @@ type NavigationContextType = {
 export const NavigationContext = createContext<NavigationContextType>({
   route: '/login',
   selectedBookmark: null,
+  bookmarkRequests: 0,
   selectedTag: null,
   settingsTab: null,
   navigate: () => {},
@@ -80,6 +83,7 @@ export function NavigationProvider({
   const [route, setRoute] = useState<Route>(initialRoute)
   const toast = useToast()
   const [selectedBookmark, setSelectedBookmark] = useState<string | null>(null)
+  const [bookmarkRequests, setBookmarkRequests] = useState(0)
   const [selectedTag, setSelectedTagState] = useState<string | null>(null)
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
 
@@ -91,6 +95,7 @@ export function NavigationProvider({
 
       if (options?.bookmark) {
         setSelectedBookmark(options.bookmark)
+        setBookmarkRequests((count) => count + 1)
       } else {
         if (newRoute === '/bookmark') {
           setSelectedBookmark(null)
@@ -129,6 +134,7 @@ export function NavigationProvider({
   const contextValue: NavigationContextType = {
     route,
     selectedBookmark,
+    bookmarkRequests,
     selectedTag,
     settingsTab,
     navigate,

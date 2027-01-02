@@ -2,6 +2,7 @@ import { vi } from 'vitest'
 
 import type { StoredManifestData } from '@/components/hooks/providers/useManifestProvider'
 import { createApiError } from '@/lib/api'
+import { base64ToUint8Array } from '@/lib/crypto'
 import {
   decryptManifest,
   encryptManifest,
@@ -11,6 +12,7 @@ import {
 } from '@/lib/manifest'
 import type { ManifestV1 } from '@/lib/types'
 import type { HistoryApi } from '@/lib/vaultHistory'
+import { MANIFEST_MAX_SIZE } from '@/lib/vaultSize'
 
 /**
  * The vault routes of a server, for tests with several devices. It follows
@@ -28,8 +30,10 @@ export class FakeVault {
     return this.versions[this.versions.length - 1]
   }
 
-  private add(body: Omit<EncryptedManifestPayload, 'version'>) {
-    const version = (this.current?.version ?? 0) + 1
+  private add(
+    body: Omit<EncryptedManifestPayload, 'version'>,
+    version = (this.current?.version ?? 0) + 1
+  ) {
     this.versions.push({
       ...body,
       version,
@@ -42,6 +46,9 @@ export class FakeVault {
 
   api = {
     save: vi.fn<HistoryApi['save']>(async ({ body, headers }) => {
+      if (base64ToUint8Array(body.ciphertext).length > MANIFEST_MAX_SIZE) {
+        throw createApiError(413, 'Manifest exceeds maximum size')
+      }
       if (
         body.version !== (this.current?.version ?? 0) + 1 ||
         (this.current && headers?.['If-Match'] !== this.current.etag)
@@ -50,7 +57,10 @@ export class FakeVault {
       }
       return this.add(body)
     }),
-    fetch: vi.fn<HistoryApi['fetch']>(async () => this.current),
+    fetch: vi.fn<HistoryApi['fetch']>(async () => {
+      if (!this.current) throw createApiError(404, 'Manifest not found')
+      return this.current
+    }),
     fetchVersionEtag: vi.fn(async (version: number) =>
       this.keepsHistory
         ? (this.versions.find((v) => v.version === version)?.etag ?? null)
@@ -74,16 +84,24 @@ export class FakeVault {
     fetchKeys: vi.fn<HistoryApi['fetchKeys']>(async () => null),
     fetchVersion: vi.fn<HistoryApi['fetchVersion']>(async (version) => {
       const found = this.versions.find((v) => v.version === version)
-      if (!found || this.pruned.has(version)) {
+      const isOld = found && found !== this.current && this.keepsHistory
+      if (!isOld || this.pruned.has(version)) {
         throw createApiError(404, 'Version not found')
       }
       return found
     })
   }
 
-  /** Save from a device that is up to date, which then has the result */
-  async set(next: ManifestV1): Promise<StoredManifestData> {
-    this.add(await encryptManifest(next, 0))
+  /**
+   * Save from a device that is up to date, which then has the result. With a
+   * version that the server had already, as it does after going back to a backup.
+   */
+  async set(
+    next: ManifestV1,
+    version = (this.current?.version ?? 0) + 1
+  ): Promise<StoredManifestData> {
+    this.rollBack(version - 1)
+    this.add(await encryptManifest(next, 0), version)
     return this.open()
   }
 
@@ -107,6 +125,9 @@ export class FakeVault {
     const manifest = await decryptManifest(this.current)
     return { manifest, etag, serverVersion: version }
   }
+
+  /** What another device would open */
+  content = async () => (await this.open()).manifest
 
   /** Save a change of a device, which may not be up to date */
   save(device: StoredManifestData, change: Partial<ManifestV1>) {

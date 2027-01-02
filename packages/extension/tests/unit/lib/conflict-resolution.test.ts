@@ -45,112 +45,126 @@ const LISTS = [
   }
 ]
 
-describe.each(LISTS)('threeWayMerge: $key', ({ key, make, edit, otherEdit }) => {
-  const lists = (...entries: object[]) => ({ [key]: entries }) as Lists
-  const base = lists(make('a'), make('b'))
+describe.each(LISTS)(
+  'threeWayMerge: $key',
+  ({ key, make, edit, otherEdit }) => {
+    const lists = (...entries: object[]) => ({ [key]: entries }) as Lists
+    const base = lists(make('a'), make('b'))
 
-  describe.each(['local', 'remote'] as const)('changed on %s only', (side) => {
-    const run = (changed: Lists) =>
-      side === 'local' ? merge(base, changed, base) : merge(base, base, changed)
+    describe.each(['local', 'remote'] as const)(
+      'changed on %s only',
+      (side) => {
+        const run = (changed: Lists) =>
+          side === 'local'
+            ? merge(base, changed, base)
+            : merge(base, base, changed)
 
-    it('keeps an added entry', () => {
-      const merged = run(lists(make('a'), make('b'), make('new')))
-      expect(ids(merged[key])).toEqual(['a', 'b', 'new'])
-    })
+        it('keeps an added entry', () => {
+          const merged = run(lists(make('a'), make('b'), make('new')))
+          expect(ids(merged[key])).toEqual(['a', 'b', 'new'])
+        })
 
-    it('keeps an edit', () => {
-      const merged = run(lists(make('a', edit), make('b')))
-      expect(byId<object & { id: string }>(merged[key], 'a')).toMatchObject(edit)
-    })
+        it('keeps an edit', () => {
+          const merged = run(lists(make('a', edit), make('b')))
+          expect(byId<object & { id: string }>(merged[key], 'a')).toMatchObject(
+            edit
+          )
+        })
 
-    it('applies a deletion', () => {
-      expect(ids(run(lists(make('b')))[key])).toEqual(['b'])
-    })
-  })
-
-  it('keeps entries added on both sides', () => {
-    const merged = merge(
-      base,
-      lists(make('a'), make('b'), make('l')),
-      lists(make('a'), make('b'), make('r'))
+        it('applies a deletion', () => {
+          expect(ids(run(lists(make('b')))[key])).toEqual(['b'])
+        })
+      }
     )
-    expect(ids(merged[key])).toEqual(['a', 'b', 'l', 'r'])
-  })
 
-  it('applies deletions from both sides', () => {
-    expect(ids(merge(base, lists(make('b')), lists(make('a')))[key])).toEqual([])
-    expect(ids(merge(base, lists(make('b')), lists(make('b')))[key])).toEqual([
-      'b'
-    ])
-  })
-
-  it('combines edits to different fields of one entry', () => {
-    const edited = make('a', edit)
-    const other = make('a', otherEdit)
-    for (const merged of [
-      merge(base, lists(edited, make('b')), lists(other, make('b'))),
-      merge(base, lists(other, make('b')), lists(edited, make('b')))
-    ]) {
-      expect(byId<object & { id: string }>(merged[key], 'a')).toMatchObject({
-        ...edit,
-        ...otherEdit
-      })
-    }
-  })
-
-  it('keeps the latest value when both sides edited the same field', () => {
-    const field = key === 'items' ? 'title' : 'name'
-    const older = make('a', { [field]: 'older', updated_at: T0 + 1 })
-    const newer = make('a', { [field]: 'newer', updated_at: T0 + 2 })
-    for (const [local, remote] of [
-      [older, newer],
-      [newer, older]
-    ]) {
-      const result = threeWayMerge({
-        base: manifest(base),
-        local: manifest(lists(local, make('b'))),
-        remote: manifest(lists(remote, make('b')))
-      })
-      expect(byId<object & { id: string }>(result.merged[key], 'a')).toMatchObject(
-        { [field]: 'newer' }
+    it('keeps entries added on both sides', () => {
+      const merged = merge(
+        base,
+        lists(make('a'), make('b'), make('l')),
+        lists(make('a'), make('b'), make('r'))
       )
-      expect(result.hasConflicts).toBe(true)
-    }
-  })
-
-  it('keeps the server value when the same field was edited at the same time', () => {
-    const field = key === 'items' ? 'title' : 'name'
-    const merged = merge(
-      base,
-      lists(make('a', { [field]: 'local' }), make('b')),
-      lists(make('a', { [field]: 'remote' }), make('b'))
-    )
-    expect(byId<object & { id: string }>(merged[key], 'a')).toMatchObject({
-      [field]: 'remote'
+      expect(ids(merged[key])).toEqual(['a', 'b', 'l', 'r'])
     })
-  })
 
-  it('keeps an entry deleted on one side and edited on the other', () => {
-    const edited = lists(make('a', edit), make('b'))
-    const deleted = lists(make('b'))
-    for (const merged of [
-      merge(base, deleted, edited),
-      merge(base, edited, deleted)
-    ]) {
-      expect(byId<object & { id: string }>(merged[key], 'a')).toMatchObject(edit)
-    }
-  })
+    it('applies deletions from both sides', () => {
+      expect(ids(merge(base, lists(make('b')), lists(make('a')))[key])).toEqual(
+        []
+      )
+      expect(ids(merge(base, lists(make('b')), lists(make('b')))[key])).toEqual(
+        ['b']
+      )
+    })
 
-  it('does not let a reorder or a bare timestamp bring a deleted entry back', () => {
-    const touched = lists(
-      make('a', { order: 4, updated_at: T0 + 5 }),
-      make('b', { order: 3 })
-    )
-    const deleted = lists(make('b'))
-    expect(ids(merge(base, deleted, touched)[key])).toEqual(['b'])
-    expect(ids(merge(base, touched, deleted)[key])).toEqual(['b'])
-  })
-})
+    it('combines edits to different fields of one entry', () => {
+      const edited = make('a', edit)
+      const other = make('a', otherEdit)
+      for (const merged of [
+        merge(base, lists(edited, make('b')), lists(other, make('b'))),
+        merge(base, lists(other, make('b')), lists(edited, make('b')))
+      ]) {
+        expect(byId<object & { id: string }>(merged[key], 'a')).toMatchObject({
+          ...edit,
+          ...otherEdit
+        })
+      }
+    })
+
+    it('keeps the latest value when both sides edited the same field', () => {
+      const field = key === 'items' ? 'title' : 'name'
+      const older = make('a', { [field]: 'older', updated_at: T0 + 1 })
+      const newer = make('a', { [field]: 'newer', updated_at: T0 + 2 })
+      for (const [local, remote] of [
+        [older, newer],
+        [newer, older]
+      ]) {
+        const result = threeWayMerge({
+          base: manifest(base),
+          local: manifest(lists(local, make('b'))),
+          remote: manifest(lists(remote, make('b')))
+        })
+        expect(
+          byId<object & { id: string }>(result.merged[key], 'a')
+        ).toMatchObject({ [field]: 'newer' })
+        expect(result.hasConflicts).toBe(true)
+      }
+    })
+
+    it('keeps the server value when the same field was edited at the same time', () => {
+      const field = key === 'items' ? 'title' : 'name'
+      const merged = merge(
+        base,
+        lists(make('a', { [field]: 'local' }), make('b')),
+        lists(make('a', { [field]: 'remote' }), make('b'))
+      )
+      expect(byId<object & { id: string }>(merged[key], 'a')).toMatchObject({
+        [field]: 'remote'
+      })
+    })
+
+    it('keeps an entry deleted on one side and edited on the other', () => {
+      const edited = lists(make('a', edit), make('b'))
+      const deleted = lists(make('b'))
+      for (const merged of [
+        merge(base, deleted, edited),
+        merge(base, edited, deleted)
+      ]) {
+        expect(byId<object & { id: string }>(merged[key], 'a')).toMatchObject(
+          edit
+        )
+      }
+    })
+
+    it('does not let a reorder or a bare timestamp bring a deleted entry back', () => {
+      const touched = lists(
+        make('a', { order: 4, updated_at: T0 + 5 }),
+        make('b', { order: 3 })
+      )
+      const deleted = lists(make('b'))
+      expect(ids(merge(base, deleted, touched)[key])).toEqual(['b'])
+      expect(ids(merge(base, touched, deleted)[key])).toEqual(['b'])
+    })
+  }
+)
 
 describe('threeWayMerge: bookmark icons', () => {
   const before = { items: [bookmark('a', { picture: 'big' })] }
@@ -181,7 +195,10 @@ describe('threeWayMerge: bookmark tags', () => {
   it('combines tags added and removed on each side', () => {
     const merged = merge(
       { tags, items: [bookmark('a', { tags: ['t1'] })] },
-      { tags, items: [bookmark('a', { tags: ['t1', 't2'], updated_at: T0 + 1 })] },
+      {
+        tags,
+        items: [bookmark('a', { tags: ['t1', 't2'], updated_at: T0 + 1 })]
+      },
       { tags, items: [bookmark('a', { tags: ['t3'], updated_at: T0 + 2 })] }
     )
     expect([...merged.items[0].tags].sort()).toEqual(['t2', 't3'])
@@ -225,7 +242,10 @@ describe('threeWayMerge: bookmark tags', () => {
       tags: tags.slice(1),
       items: [bookmark('a', { tags: ['t2'] })]
     }
-    const renamed = { ...base, tags: [tag('t1', { name: 'renamed' }), ...tags.slice(1)] }
+    const renamed = {
+      ...base,
+      tags: [tag('t1', { name: 'renamed' }), ...tags.slice(1)]
+    }
     for (const merged of [
       merge(base, deleted, renamed),
       merge(base, renamed, deleted)
@@ -293,7 +313,10 @@ describe('threeWayMerge: collection links', () => {
   it('keeps moving a bookmark to a collection, and out of one', () => {
     const collections = [collection('c')]
     const out = { collections, items: [bookmark('a')] }
-    const inside = { collections, items: [bookmark('a', { collectionId: 'c' })] }
+    const inside = {
+      collections,
+      items: [bookmark('a', { collectionId: 'c' })]
+    }
     expect(merge(out, inside, out).items[0].collectionId).toBe('c')
     expect(merge(inside, out, inside).items[0].collectionId).toBeUndefined()
   })
@@ -310,7 +333,9 @@ describe('threeWayMerge: collection links', () => {
     }
     const edited = {
       collections: [collection('c')],
-      items: [bookmark('a', { collectionId: 'c', title: 'x', updated_at: T0 + 2 })]
+      items: [
+        bookmark('a', { collectionId: 'c', title: 'x', updated_at: T0 + 2 })
+      ]
     }
     for (const merged of [
       merge(base, deleted, edited),
@@ -326,31 +351,37 @@ describe('threeWayMerge: collection links', () => {
   it.each([
     ['', T0],
     [', by an earlier version of the extension', T0 + 9]
-  ])('keeps a move out of a collection deleted elsewhere%s', (_, updated_at) => {
-    const base = {
-      collections: [collection('c'), collection('d')],
-      items: [bookmark('a', { collectionId: 'c' }), bookmark('b', { collectionId: 'c' })]
+  ])(
+    'keeps a move out of a collection deleted elsewhere%s',
+    (_, updated_at) => {
+      const base = {
+        collections: [collection('c'), collection('d')],
+        items: [
+          bookmark('a', { collectionId: 'c' }),
+          bookmark('b', { collectionId: 'c' })
+        ]
+      }
+      const deleted = {
+        collections: [collection('d')],
+        items: [bookmark('a', { updated_at }), bookmark('b', { updated_at })]
+      }
+      const moved = {
+        collections: base.collections,
+        items: [
+          bookmark('a', { collectionId: 'd', updated_at: T0 + 1 }),
+          bookmark('b', { collectionId: 'c' })
+        ]
+      }
+      for (const merged of [
+        merge(base, deleted, moved),
+        merge(base, moved, deleted)
+      ]) {
+        expect(ids(merged.collections)).toEqual(['d'])
+        expect(byId(merged.items, 'a')?.collectionId).toBe('d')
+        expect(byId(merged.items, 'b')?.collectionId).toBeUndefined()
+      }
     }
-    const deleted = {
-      collections: [collection('d')],
-      items: [bookmark('a', { updated_at }), bookmark('b', { updated_at })]
-    }
-    const moved = {
-      collections: base.collections,
-      items: [
-        bookmark('a', { collectionId: 'd', updated_at: T0 + 1 }),
-        bookmark('b', { collectionId: 'c' })
-      ]
-    }
-    for (const merged of [
-      merge(base, deleted, moved),
-      merge(base, moved, deleted)
-    ]) {
-      expect(ids(merged.collections)).toEqual(['d'])
-      expect(byId(merged.items, 'a')?.collectionId).toBe('d')
-      expect(byId(merged.items, 'b')?.collectionId).toBeUndefined()
-    }
-  })
+  )
 
   it('keeps a deleted collection the other side just put something in', () => {
     const base = { collections: [collection('c')], items: [] }
@@ -397,7 +428,9 @@ describe('threeWayMerge: collection links', () => {
     }
     const edited = {
       collections: [collection('c')],
-      items: [bookmark('a', { collectionId: 'c', note: 'x', updated_at: T0 + 1 })]
+      items: [
+        bookmark('a', { collectionId: 'c', note: 'x', updated_at: T0 + 1 })
+      ]
     }
     for (const merged of [merge(base, edited, {}), merge(base, {}, edited)]) {
       expect(ids(merged.items)).toEqual(['a'])
@@ -413,7 +446,12 @@ describe('threeWayMerge: collection links', () => {
     const merged = merge(
       base,
       { collections: [] },
-      { collections: [collection('p'), collection('c', { parentId: 'p', name: 'x' })] }
+      {
+        collections: [
+          collection('p'),
+          collection('c', { parentId: 'p', name: 'x' })
+        ]
+      }
     )
     expect(ids(merged.collections)).toEqual(['c'])
     expect(merged.collections?.[0].parentId).toBeUndefined()
@@ -442,8 +480,14 @@ describe('threeWayMerge: whole manifest', () => {
     const { tags: _, ...broken } = bookmark('a')
     const items = [broken as Bookmark]
     const added = [...items, bookmark('b', { tags: ['t'] })]
-    expect(ids(merge({ items }, { items: added }, { items }).items)).toEqual(['a', 'b'])
-    expect(ids(merge({ items }, { items }, { items: added }).items)).toEqual(['a', 'b'])
+    expect(ids(merge({ items }, { items: added }, { items }).items)).toEqual([
+      'a',
+      'b'
+    ])
+    expect(ids(merge({ items }, { items }, { items: added }).items)).toEqual([
+      'a',
+      'b'
+    ])
     expect(ids(merge({}, {}, { items }).items)).toEqual(['a'])
   })
 
@@ -535,7 +579,9 @@ describe('threeWayMerge: whole manifest', () => {
             case 5:
               if (!t) break
               m.tags = m.tags.filter((x) => x !== t)
-              m.items.forEach((x) => (x.tags = x.tags.filter((y) => y !== t.id)))
+              m.items.forEach(
+                (x) => (x.tags = x.tags.filter((y) => y !== t.id))
+              )
               break
             case 6:
               if (!c || m.collections.some((x) => x.parentId === c.id)) break
@@ -576,7 +622,9 @@ describe('threeWayMerge: whole manifest', () => {
       const collectionIds = new Set(ids(merged.collections))
       const all = [...ids(merged.items), ...tagIds, ...collectionIds]
       expect(new Set(all).size).toBe(all.length)
-      expect(all).toEqual(expect.arrayContaining([...local.added, ...remote.added]))
+      expect(all).toEqual(
+        expect.arrayContaining([...local.added, ...remote.added])
+      )
 
       for (const item of merged.items) {
         expect(item.tags.every((id) => tagIds.has(id))).toBe(true)
