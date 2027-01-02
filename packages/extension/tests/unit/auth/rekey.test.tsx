@@ -438,13 +438,57 @@ describe('a device that kept a copy from before the change', () => {
     expect(session().keyId).toBe(account().keyId)
   })
 
-  it('keeps it otherwise', async () => {
+  it.each([
+    ['is ahead of the server', { version: 99 }],
+    // The server was restored, and has another version with that number
+    ['is not in the history of the server', { etag: 'another' }],
+    ['has no ETag to compare', { etag: null }]
+  ])('keeps a copy that %s', async (_name, change) => {
     await comeBack()
-    const ahead = { ...copy(), version: 99 }
+    const ahead = { ...copy(), ...change }
     seedChromeStorage({ [STORAGE_KEYS.ENCRYPTED_MANIFEST]: ahead })
     await expect(authenticate('login', NEW)).rejects.toThrow('Sign-in stopped')
     expect(copy()).toEqual(ahead)
   })
+
+  it('keeps it if a repair on another device went without it', async () => {
+    await comeBack()
+    const before = copy()
+    // The other device repairs the vault with the version before this copy
+    const mine = getChromeStorageSnapshot()
+    await clearVaultStorage()
+    await authenticate('login', NEW)
+    const open = (await loadManifestData())!
+    await saveManifest(
+      {
+        ...open,
+        manifest: {
+          ...manifest({ items: [] }),
+          recovered: [{ from: before.version - 1, over: before.version }]
+        },
+        baseSnapshot: open.manifest
+      },
+      manifestApi
+    )
+    await clearVaultStorage()
+    seedChromeStorage(mine)
+    await expect(authenticate('login', NEW)).rejects.toThrow('Sign-in stopped')
+    expect(copy()).toEqual(before)
+  })
+
+  it.each(['/vault/keys', '/vault/lineage'])(
+    'keeps it if %s cannot be read',
+    async (failing) => {
+      await comeBack()
+      const before = copy()
+      server.override = (path) =>
+        path.startsWith(failing) ? { status: 500, body: {} } : undefined
+      await expect(authenticate('login', NEW)).rejects.toMatchObject({
+        status: 500
+      })
+      expect(copy()).toEqual(before)
+    }
+  )
 })
 
 it('stores no key that is not the one of the session', async () => {

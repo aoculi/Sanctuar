@@ -32,7 +32,7 @@ import {
   saveManifest,
   type EncryptedManifest
 } from '@/lib/manifest'
-import { findOldKey, openOldKeys } from '@/lib/oldKeys'
+import { findOldKey, openOldKeys, type OldKey } from '@/lib/oldKeys'
 import { askAboutSession } from '@/lib/sessionCheck'
 import { getSessionEnd, markSessionUnknown } from '@/lib/sessionEnd'
 import { getStorageItem } from '@/lib/storage'
@@ -252,72 +252,81 @@ export async function mergeLocalCopy(): Promise<StoredManifestData | null> {
   return local && mergeWithServer(local)
 }
 
-/** Does this key open the copy? */
-function opensWith(
+/** @returns null if the key does not open it */
+function openWith(
   mak: Uint8Array,
-  copy: StoredEncryptedManifest,
+  { ciphertext, nonce }: { ciphertext: string; nonce: string },
   userId: string
-): boolean {
+): ManifestV1 | null {
+  let plaintext: Uint8Array | undefined
   try {
-    const aad = new TextEncoder().encode(constructAadManifest(userId, userId))
-    zeroize(
-      decryptAEAD(
-        base64ToUint8Array(copy.ciphertext),
-        base64ToUint8Array(copy.nonce),
-        mak,
-        aad
-      )
+    plaintext = decryptAEAD(
+      base64ToUint8Array(ciphertext),
+      base64ToUint8Array(nonce),
+      mak,
+      new TextEncoder().encode(constructAadManifest(userId, userId))
     )
-    return true
+    return JSON.parse(new TextDecoder().decode(plaintext)) as ManifestV1
   } catch {
-    return false
+    return null
+  } finally {
+    zeroize(plaintext)
   }
 }
 
 /**
- * Does the vault key of the new sign-in open this copy? `old` if only one from before
- * a password change on another device does.
- * @throws if the server could not be asked for the old ones
+ * Is this copy from before a password change on another device, and does the vault of
+ * the server have all of it? Unlike one with the current key, openVaultData() cannot
+ * merge it, so this must be certain: the server has to know this very version.
+ * @param mak - The current key
+ * @throws if the server could not be asked
  */
-async function opensCopy(
-  { loginData, uek }: NewSignIn,
-  copy: StoredEncryptedManifest
-): Promise<'current' | 'old' | false> {
-  const { user_id: userId, kdf, wrapped_mk: wrappedMk, token } = loginData
-  if (!wrappedMk) return false
-
-  const secrets: Uint8Array[] = []
+async function includesOldCopy(
+  { loginData, encryptedManifest }: NewSignIn,
+  copy: StoredEncryptedManifest,
+  mak: Uint8Array
+): Promise<boolean> {
+  const { user_id: userId, key_id: keyId, token } = loginData
+  if (!keyId || !encryptedManifest || !copy.etag) return false
+  const keys = await fetchVaultKeys(token)
+  if (!keys) return false
+  let old: OldKey | undefined
   try {
-    let mak: Uint8Array
-    try {
-      const mk = unwrapMasterKey(wrappedMk, uek, userId, userId)
-      secrets.push(mk)
-      const keys = deriveSubKeys(
-        mk,
-        base64ToUint8Array(kdf.hkdf_salt || kdf.salt)
-      )
-      secrets.push(keys.kek, keys.mak)
-      mak = keys.mak
-    } catch {
-      return false
-    }
-    if (opensWith(mak, copy, userId)) return 'current'
-    if (!loginData.key_id) return false
+    old = findOldKey(openOldKeys(keys, mak, userId), copy.version)
+  } catch {
+    return false
+  }
+  if (!old || !openWith(base64ToUint8Array(old.mak), copy, userId)) return false
 
-    const keys = await fetchVaultKeys(token)
-    let old: string | null | undefined
-    try {
-      old =
-        keys && findOldKey(openOldKeys(keys, mak, userId), copy.version)?.mak
-    } catch {
-      return false
-    }
-    if (!old) return false
-    const oldMak = base64ToUint8Array(old)
-    secrets.push(oldMak)
-    return opensWith(oldMak, copy, userId) && 'old'
+  const manifest = openWith(mak, encryptedManifest, userId)
+  return (
+    !!manifest &&
+    (await includesRevision(
+      { ...encryptedManifest, manifest },
+      copy,
+      // No record is no proof
+      async (version) => (await fetchVersionEtag(version, token)) ?? ''
+    ))
+  )
+}
+
+/** The vault key of a sign-in, or null if there is none yet. Wipe it after use */
+function openSignInKey({ loginData, uek }: NewSignIn): Uint8Array | null {
+  const { user_id: userId, kdf, wrapped_mk: wrappedMk } = loginData
+  if (!wrappedMk) return null
+  let mk: Uint8Array | undefined
+  try {
+    mk = unwrapMasterKey(wrappedMk, uek, userId, userId)
+    const { kek, mak } = deriveSubKeys(
+      mk,
+      base64ToUint8Array(kdf.hkdf_salt || kdf.salt)
+    )
+    zeroize(kek)
+    return mak
+  } catch {
+    return null
   } finally {
-    zeroize(...secrets)
+    zeroize(mk)
   }
 }
 
@@ -336,10 +345,16 @@ export async function protectLocalCopy(signIn?: NewSignIn): Promise<void> {
   const isSameUser = signIn?.loginData.user_id === session.userId
   if (signIn && isSameUser) {
     await whenCryptoReady()
-    const opens = await opensCopy(signIn, copy)
-    if (opens && hasCopy(signIn.encryptedManifest, copy)) return
-    // One from before a password change cannot be merged, so it counts as another
-    isOtherVault = opens !== 'current'
+    const mak = openSignInKey(signIn)
+    try {
+      isOtherVault = !mak || !openWith(mak, copy, session.userId)
+      if (!isOtherVault && hasCopy(signIn.encryptedManifest, copy)) return
+      if (mak && isOtherVault && (await includesOldCopy(signIn, copy, mak))) {
+        return
+      }
+    } finally {
+      zeroize(mak ?? undefined)
+    }
   }
 
   if (!session.unknownToServer) {

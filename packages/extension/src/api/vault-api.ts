@@ -100,8 +100,8 @@ export const fetchVaultVersion = (version: number) =>
  * The ETag that a version has or had on this server, also once its content is gone
  * @returns null if the server has no record of it, or does not keep any
  */
-export const fetchVersionEtag = (version: number) =>
-  apiClient<{ etag: string | null }>(`/vault/lineage/${version}`).then(
-    (r) => r.data.etag,
-    nullIfNotFound
-  )
+export const fetchVersionEtag = (version: number, token?: string) =>
+  apiClient<{ etag: string | null }>(
+    `/vault/lineage/${version}`,
+    withToken(token)
+  ).then((r) => r.data.etag, nullIfNotFound)
