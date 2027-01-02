@@ -1,18 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 
-import {
-  fetchActiveSessions,
-  fetchEndOtherSessions,
-  fetchEndSession,
-  type ActiveSession
-} from '@/api/auth-api'
+import { fetchActiveSessions, type ActiveSession } from '@/api/auth-api'
 import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
-import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
-import type { ApiError } from '@/lib/api'
 import { formatRelativeTime } from '@/lib/utils'
 
+import {
+  SignOutDevicesModal,
+  type SignOutRequest
+} from '@/components/parts/SignOutDevicesModal'
 import Button from '@/components/ui/Button'
 import Text from '@/components/ui/Text'
 
@@ -40,8 +37,10 @@ function Time({ label, timestamp }: { label: string; timestamp: number }) {
 export function ActiveSessions() {
   const { session } = useAuthSession()
   const queryClient = useQueryClient()
-  const confirm = useConfirm()
   const toast = useToast()
+  const [request, setRequest] = useState<
+    (SignOutRequest & { done: string }) | null
+  >(null)
 
   const { data, isPending, isError, isFetching, refetch } = useQuery({
     queryKey: [...ACTIVE_SESSIONS_KEY, session.userId],
@@ -50,47 +49,24 @@ export function ActiveSessions() {
     gcTime: 0
   })
 
-  const { mutate: signOut, isPending: isSigningOut } = useMutation<
-    unknown,
-    ApiError,
-    ActiveSession | 'others'
-  >({
-    mutationFn: (target) =>
-      target === 'others'
-        ? fetchEndOtherSessions()
-        : fetchEndSession(target.id).catch((error: ApiError) => {
-            // It ended meanwhile, which is what the user wants
-            if (error.status !== 404) throw error
-          }),
-    onSuccess: (_data, target) =>
-      toast.success(
-        target === 'others'
-          ? 'All other devices are signed out.'
-          : `${getDeviceName(target)} is signed out.`
-      ),
-    onError: () =>
-      toast.error('Could not sign out. Check your connection and try again.'),
-    // Also after an error: the server may have done it before its answer got lost
-    onSettled: () =>
-      queryClient.invalidateQueries({ queryKey: ACTIVE_SESSIONS_KEY })
-  })
-
-  const handleSignOut = async (target: ActiveSession | 'others') => {
-    const confirmed = await confirm(
+  const askToSignOut = (target: ActiveSession | 'others') =>
+    setRequest(
       target === 'others'
         ? {
+            target: { all_others: true },
             title: 'Sign out all other devices?',
             description: `This applies to each of them: ${WHAT_HAPPENS[0].toLowerCase()}${WHAT_HAPPENS.slice(1)}`,
-            confirmLabel: 'Sign out all'
+            confirmLabel: 'Sign out all',
+            done: 'All other devices are signed out.'
           }
         : {
+            target: { session_id: target.id },
             title: `Sign out ${getDeviceName(target)}?`,
             description: WHAT_HAPPENS,
-            confirmLabel: 'Sign out'
+            confirmLabel: 'Sign out',
+            done: `${getDeviceName(target)} is signed out.`
           }
     )
-    if (confirmed) signOut(target)
-  }
 
   // This device first, then the one used last
   const lastUsed = (s: ActiveSession) => s.last_used_at ?? s.created_at
@@ -155,9 +131,8 @@ export function ActiveSessions() {
                   size='sm'
                   variant='ghost'
                   color='light'
-                  disabled={isSigningOut}
                   aria-label={`Sign out ${getDeviceName(item)}`}
-                  onClick={() => handleSignOut(item)}
+                  onClick={() => askToSignOut(item)}
                 >
                   Sign out
                 </Button>
@@ -175,16 +150,23 @@ export function ActiveSessions() {
 
       {!isError && sessions.length > 1 && (
         <div>
-          <Button
-            type='button'
-            disabled={isSigningOut}
-            onClick={() => handleSignOut('others')}
-          >
-            {isSigningOut && <Loader2 className={styles.spinner} />}
+          <Button type='button' onClick={() => askToSignOut('others')}>
             Sign out all other devices
           </Button>
         </div>
       )}
+
+      <SignOutDevicesModal
+        request={request}
+        onClose={() => setRequest(null)}
+        onDone={() => {
+          if (request) toast.success(request.done)
+          setRequest(null)
+        }}
+        onSettled={() =>
+          queryClient.invalidateQueries({ queryKey: ACTIVE_SESSIONS_KEY })
+        }
+      />
     </section>
   )
 }

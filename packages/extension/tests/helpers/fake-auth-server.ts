@@ -7,6 +7,8 @@ type Account = {
   wrappedMk: string | null
   password?: string
   authKey?: string
+  keyId?: string
+  oldKeys?: string
 }
 
 type Session = {
@@ -54,6 +56,8 @@ export class FakeAuthServer {
   /** Tokens of ended sessions, with the code they are refused with */
   ended = new Map<string, string>()
   private tokens = 0
+  /** False is a server from before the vault key could change */
+  canRekey = true
   /** Real ids are random: give a second server another one for the same login */
   idOf = (login: string) => `u_${login}`
   pins = new Map<string, { proof: string; share: string; failed: number }>()
@@ -150,7 +154,8 @@ export class FakeAuthServer {
         salt: account.kdfSalt,
         hkdf_salt: account.hkdfSalt
       },
-      wrapped_mk: account.wrappedMk
+      wrapped_mk: account.wrappedMk,
+      key_id: account.keyId ?? null
     }
   }
 
@@ -285,11 +290,8 @@ export class FakeAuthServer {
     if (session.tokenExpired) return error(401, 'Expired', 'token_invalid')
     const isOther = (s: Session) =>
       s.userId === user.userId && s.id !== session.id
-    if (route.startsWith('DELETE /auth/sessions/')) {
-      const id = route.split('/').pop()
-      return this.endSessions((s) => isOther(s) && s.id === id)
-        ? { status: 200, body: { ok: true } }
-        : error(404, 'Session not found')
+    if (route.startsWith('DELETE /auth/sessions')) {
+      return error(403, 'Update the extension')
     }
     const pinRoute =
       /^(PUT|POST|DELETE) \/pin\/([\w-]{16,64})(\/unlock)?$/.exec(route)
@@ -325,6 +327,48 @@ export class FakeAuthServer {
         this.endSessions((s) => s.userId === user.userId)
         return { status: 200, body: this.loginAnswer(user) }
 
+      case 'GET /vault/keys':
+        if (!this.canRekey) break
+        return {
+          status: 200,
+          body: { key_id: user.keyId ?? null, old_keys: user.oldKeys ?? null }
+        }
+
+      case 'POST /auth/rekey': {
+        if (!this.canRekey) break
+        if (body.auth_key !== user.authKey) {
+          return error(403, 'Invalid credentials')
+        }
+        if (body.previous_key_id !== (user.keyId ?? null)) {
+          return error(409, 'Changed by another request')
+        }
+        const next = body.manifest as unknown as Manifest
+        if (
+          !manifest ||
+          body.etag !== (manifest.etag ?? 'etag') ||
+          next.version !== manifest.version + 1
+        ) {
+          return error(409, 'The vault was changed', 'vault_changed')
+        }
+        Object.assign(user, {
+          authKey: body.new_auth_key,
+          kdfSalt: body.new_kdf_salt,
+          wrappedMk: body.wrapped_mk,
+          keyId: body.key_id,
+          oldKeys: body.old_keys
+        })
+        const { etag } = this.overwrite(user.userId, {
+          nonce: next.nonce,
+          ciphertext: next.ciphertext
+        })
+        this.pins.clear()
+        this.endSessions((s) => s.userId === user.userId)
+        return {
+          status: 200,
+          body: { ...this.loginAnswer(user), manifest_etag: etag }
+        }
+      }
+
       case 'POST /auth/delete':
         if (!user.authKey) return error(409, 'Upgrade this account first')
         if (body.auth_key !== user.authKey) {
@@ -357,8 +401,21 @@ export class FakeAuthServer {
           }
         }
 
-      case 'DELETE /auth/sessions':
-        return { status: 200, body: { ended: this.endSessions(isOther) } }
+      case 'POST /auth/sessions/end':
+        if (!user.authKey) return error(409, 'Upgrade this account first')
+        if (body.auth_key !== user.authKey) {
+          return error(403, 'Invalid credentials')
+        }
+        if (!body.session_id && !body.all_others) return error(400, 'Invalid')
+        return {
+          status: 200,
+          body: {
+            ended: this.endSessions(
+              (s) =>
+                isOther(s) && (!body.session_id || s.id === body.session_id)
+            )
+          }
+        }
 
       case 'GET /vault':
         return { status: 200, body: { vault_id: user.userId } }
@@ -369,6 +426,9 @@ export class FakeAuthServer {
           : error(404, 'No manifest')
 
       case 'PUT /vault/manifest':
+        if (user.keyId && body.key_id !== user.keyId) {
+          return error(403, 'The key of this vault changed')
+        }
         if (manifest && !ifMatch) return error(409, 'If-Match header required')
         if (manifest && ifMatch !== (manifest.etag ?? 'etag')) {
           return error(409, 'Version conflict')

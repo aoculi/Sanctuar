@@ -1,6 +1,7 @@
 // Deleting an account, and managing its active sessions
 import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 import {
+  addPasswordAccount,
   expireDbSession,
   getJwtId,
   signExpiredAccessToken
@@ -12,7 +13,6 @@ import {
   randomWrappedMk
 } from '../../helpers/login-key-client'
 import { createTestDatabase } from '../../helpers/setup'
-import { makeBookmarkCreatePayload } from '../../helpers/utils'
 
 const { db, sqlite } = createTestDatabase()
 mock.module('../../../src/database/db', () => ({ db }))
@@ -23,11 +23,6 @@ const { clearRateLimits } =
   await import('../../../src/middleware/rate-limit.middleware')
 const vaultRepository =
   await import('../../../src/repositories/vault.repository')
-const { createBookmark } =
-  await import('../../../src/repositories/bookmark.repository')
-const { createTag } = await import('../../../src/repositories/tag.repository')
-const { createBookmarkTagLink } =
-  await import('../../../src/repositories/bookmark-tag.repository')
 const { setDevicePin } =
   await import('../../../src/repositories/device-pin.repository')
 const sessionRepository =
@@ -124,26 +119,24 @@ async function createAccount(name: string) {
     },
     first.etag
   )
-  const nonce = btoa('n'.repeat(24))
-  const item = `bm_${name}`
-  const tag = `tag_${name}`
-  const created = [
-    await request('POST', '/bookmarks', token, makeBookmarkCreatePayload(item)),
-    await request('POST', '/tags', token, {
-      tag_id: tag,
-      nonce_content: nonce,
-      ciphertext_content: btoa('tag'),
-      size: 27,
-      created_at: 1,
-      updated_at: 1
-    }),
-    await request('POST', '/bookmark-tags', token, {
-      item_id: item,
-      tag_id: tag,
-      created_at: 1
-    })
-  ]
-  expect(created.map(({ status }) => status)).toEqual([201, 201, 201])
+  // Unused tables, which an account may have rows in all the same
+  const vaultId = vault.vault_id as string
+  sqlite.run(
+    `INSERT INTO bookmarks (item_id, vault_id, nonce_content, ciphertext_content,
+       nonce_wrap, dek_wrapped, etag, size, created_at, updated_at)
+     VALUES (?, ?, x'00', x'00', x'00', x'00', 'e', 1, 1, 1)`,
+    [`bm_${name}`, vaultId]
+  )
+  sqlite.run(
+    `INSERT INTO tags (tag_id, vault_id, nonce_content, ciphertext_content, etag,
+       size, created_at, updated_at) VALUES (?, ?, x'00', x'00', 'e', 1, 1, 1)`,
+    [`tag_${name}`, vaultId]
+  )
+  sqlite.run(
+    `INSERT INTO bookmark_tags (vault_id, item_id, tag_id, created_at)
+     VALUES (?, ?, ?, 1)`,
+    [vaultId, `bm_${name}`, `tag_${name}`]
+  )
   const pin = { proof: randomLoginKey(), share: randomLoginKey() }
   await request('PUT', `/pin/pin_of_${name}_12345678`, token, pin)
   return {
@@ -152,7 +145,7 @@ async function createAccount(name: string) {
     token,
     wrappedMk,
     userId: registered.body.user_id as string,
-    vaultId: vault.vault_id as string
+    vaultId
   }
 }
 
@@ -237,7 +230,7 @@ describe('POST /auth/delete', () => {
 
   it('asks accounts that still use a password to be switched first', async () => {
     const carol = { login: 'carol', password: 'CarolSecure123!' }
-    await request('POST', '/auth/register', undefined, carol)
+    await addPasswordAccount(sqlite, carol)
     const { body } = await request('POST', '/auth/login', undefined, carol)
     const res = await request('POST', '/auth/delete', body.token, {
       auth_key: randomLoginKey()
@@ -327,11 +320,10 @@ describe('POST /auth/delete', () => {
   })
 
   it('writes nothing for requests that were already past the session check', async () => {
-    const stored = (await vaultRepository.findVaultByUserId(alice.userId))!
     await deleteAccount(alice)
     const after = dump()
 
-    const { userId, vaultId } = alice
+    const { userId } = alice
     const saveManifest = () =>
       vaultRepository.saveManifest(userId, 'vlt_new', () => ({
         etag: 'e',
@@ -352,25 +344,6 @@ describe('POST /auth/delete', () => {
     ).toThrow()
     expect(() => vaultRepository.findOrCreateVault(userId, 'vlt_new')).toThrow()
 
-    const item = {
-      vaultId: stored.vaultId,
-      nonceContent: Buffer.alloc(24),
-      ciphertextContent: Buffer.alloc(1),
-      etag: 'e',
-      size: 1,
-      createdAt: 1,
-      updatedAt: 1
-    }
-    const wrap = { nonceWrap: Buffer.alloc(24), dekWrapped: Buffer.alloc(32) }
-    await expect(
-      createBookmark({ itemId: 'late', ...item, ...wrap })
-    ).rejects.toThrow('Vault not found')
-    await expect(createTag({ tagId: 'late', ...item })).rejects.toThrow(
-      'Vault not found'
-    )
-    await expect(
-      createBookmarkTagLink({ vaultId, itemId: 'i', tagId: 't', createdAt: 1 })
-    ).rejects.toThrow('Vault not found')
     const session = {
       sessionId: 's_late',
       userId,
@@ -403,8 +376,12 @@ describe('an account that is missing but was not deleted', () => {
 describe('active sessions', () => {
   const list = async (token: string) =>
     (await request('GET', '/auth/sessions', token)).body.sessions as any[]
-  const end = (token: string, id = '') =>
-    request('DELETE', `/auth/sessions${id && `/${id}`}`, token)
+  /** Ends one session, or all others */
+  const end = (token: string, id?: string, authKey = alice.authKey) =>
+    request('POST', '/auth/sessions/end', token, {
+      auth_key: authKey,
+      ...(id === undefined ? { all_others: true } : { session_id: id })
+    })
   const refused = {
     status: 401,
     body: { code: 'session_revoked' }
@@ -470,7 +447,10 @@ describe('active sessions', () => {
     const third = await login(alice)
     const { id } = (await list(alice.token)).find((s) => s.browser === 'Chrome')
 
-    expect((await end(alice.token, id)).status).toBe(200)
+    expect(await end(alice.token, id)).toEqual({
+      status: 200,
+      body: { ended: 1 }
+    })
     for (const [method, path] of [
       ['GET', '/vault/manifest'],
       ['PUT', '/vault/manifest'],
@@ -484,7 +464,96 @@ describe('active sessions', () => {
       expect((await request('GET', '/vault', token)).status).toBe(200)
     }
     // Ended already
-    expect((await end(alice.token, id)).status).toBe(404)
+    expect(await end(alice.token, id)).toEqual({
+      status: 200,
+      body: { ended: 0 }
+    })
+  })
+
+  it('needs the login key to end others', async () => {
+    const other = await login(alice, CHROME)
+    const { id } = (await list(alice.token)).find((s) => s.browser === 'Chrome')
+    for (const target of [id, undefined]) {
+      const wrong = await end(alice.token, target, randomLoginKey())
+      expect(wrong.status).toBe(403)
+    }
+    for (const body of [
+      {},
+      { session_id: id },
+      { all_others: true },
+      // Which one is meant must be clear
+      { auth_key: alice.authKey },
+      { auth_key: alice.authKey, all_others: false },
+      { auth_key: alice.authKey, all_others: true, session_id: id },
+      { auth_key: alice.authKey, session_id: '' }
+    ]) {
+      const { status } = await request(
+        'POST',
+        '/auth/sessions/end',
+        alice.token,
+        body
+      )
+      expect(status).toBe(400)
+    }
+    expect((await request('GET', '/vault', other)).status).toBe(200)
+  })
+
+  it('refuses earlier extensions, and not with a 404 or 401', async () => {
+    const other = await login(alice, CHROME)
+    const { id } = (await list(alice.token)).find((s) => s.browser === 'Chrome')
+    for (const path of ['', `/${id}`, '/s_unknown']) {
+      const answer = await request(
+        'DELETE',
+        `/auth/sessions${path}`,
+        alice.token
+      )
+      expect(answer.status).toBe(403)
+      expect(answer.body.error).toContain('Update the extension')
+    }
+    expect((await request('GET', '/vault', other)).status).toBe(200)
+  })
+
+  it('asks accounts that still use a password to sign in again', async () => {
+    sqlite.run('UPDATE users SET auth_scheme = 1 WHERE user_id = ?', [
+      alice.userId
+    ])
+    expect((await end(alice.token)).status).toBe(409)
+  })
+
+  it('limits the attempts of a session', async () => {
+    clearRateLimits()
+    const statuses = []
+    for (let i = 0; i < 6; i++) {
+      const { status } = await rawRequest(
+        'POST',
+        '/auth/sessions/end',
+        alice.token,
+        { auth_key: randomLoginKey(), all_others: true }
+      )
+      statuses.push(status)
+    }
+    expect(statuses).toEqual([403, 403, 403, 403, 403, 429])
+  })
+
+  it('ends nothing if the password changed or the session ended meanwhile', async () => {
+    const other = await login(alice, CHROME)
+    const revoke = (authHash: string) =>
+      sessionRepository.revokeOtherSessions(
+        alice.userId,
+        authHash,
+        getJwtId(alice.token)
+      )
+    const { auth_hash } = sqlite
+      .query<
+        { auth_hash: string },
+        [string]
+      >('SELECT auth_hash FROM users WHERE user_id = ?')
+      .get(alice.userId)!
+    expect(revoke('another hash')).toBeUndefined()
+
+    await request('POST', '/auth/logout', alice.token)
+    expect(revoke(auth_hash)).toBeUndefined()
+    expect((await request('GET', '/vault', other)).status).toBe(200)
   })
 
   it('ends all others', async () => {
@@ -504,7 +573,7 @@ describe('active sessions', () => {
   it('never ends the session of someone else', async () => {
     const [bobs] = await list(bob.token)
     const unknown = await end(alice.token, 's_unknown')
-    expect(unknown.status).toBe(404)
+    expect(unknown).toEqual({ status: 200, body: { ended: 0 } })
     expect(await end(alice.token, bobs.id)).toEqual(unknown)
     expect(await end(alice.token, getJwtId(bob.token))).toEqual(unknown)
     expect((await request('GET', '/vault', bob.token)).status).toBe(200)
@@ -524,6 +593,7 @@ describe('active sessions', () => {
       expect((await request('DELETE', '/auth/sessions', token)).status).toBe(
         401
       )
+      expect((await end(token as string)).status).toBe(401)
     }
     expect(await list(alice.token)).toHaveLength(1)
   })

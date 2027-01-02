@@ -4,7 +4,8 @@ import { useMemo } from 'react'
 import { setDraggedBookmarks } from '@/lib/bookmarkDrag'
 import { createTagMap, getTagNameFromMap } from '@/lib/bookmarkUtils'
 import type { Bookmark, Tag } from '@/lib/types'
-import { getFaviconUrl, getHostname } from '@/lib/utils'
+import { getIconUrl } from '@/lib/icons'
+import { getHostname } from '@/lib/utils'
 import { isBookmarklet } from '@/lib/validation'
 
 import TagItem from '@/components/parts/Tags/TagItem'
@@ -39,7 +40,7 @@ export default function BookmarkRow({
 }: BookmarkRowProps) {
   const tagMap = useMemo(() => createTagMap(tags), [tags])
   const hostname = getHostname(bookmark.url)
-  const faviconUrl = getFaviconUrl(bookmark.picture)
+  const faviconUrl = getIconUrl(bookmark.picture, bookmark.url)
 
   const bookmarkTags = useMemo(() => {
     return bookmark.tags

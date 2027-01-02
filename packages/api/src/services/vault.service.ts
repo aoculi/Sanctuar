@@ -2,6 +2,8 @@
 import { nanoid } from 'nanoid'
 import { config } from '../config'
 import { computeEtag } from '../libs/etag'
+import { createForbiddenError, ERROR_MESSAGES } from '../libs/errors'
+import * as userRepository from '../repositories/user.repository'
 import * as vaultRepository from '../repositories/vault.repository'
 
 export interface VaultMetadataOutput {
@@ -35,6 +37,8 @@ export interface UpsertManifestInput {
   nonce: string
   ciphertext: string
   size?: number
+  /** Names the key it is encrypted with. Earlier extensions do not send it */
+  key_id?: string
 }
 
 export interface UpsertManifestOutput {
@@ -44,7 +48,7 @@ export interface UpsertManifestOutput {
   updated_at: number
 }
 
-const newVaultId = () => `vlt_${nanoid(21)}`
+export const newVaultId = () => `vlt_${nanoid(21)}`
 
 /**
  * Get vault metadata for a user
@@ -146,6 +150,105 @@ export const getManifest = async (userId: string): Promise<ManifestOutput> => {
 }
 
 /**
+ * Decode a manifest, and return the checks to do against the one it replaces
+ * @param ifMatch - ETag of the manifest that it was made from
+ * @param keyId - Names the key it is encrypted with
+ * @throws ValidationError, PayloadTooLargeError. The checks throw ConflictError, or
+ *   ForbiddenError if it is encrypted with an outdated key
+ */
+export function prepareManifest(
+  input: UpsertManifestInput,
+  ifMatch: string | undefined,
+  keyId: string | undefined
+): vaultRepository.PrepareManifest {
+  // Validate base64 format (must match base64 pattern)
+  const base64Regex = /^[A-Za-z0-9+/]*={0,2}$/
+
+  if (!base64Regex.test(input.nonce) || !base64Regex.test(input.ciphertext)) {
+    const error = new Error('Invalid base64 encoding')
+    error.name = 'ValidationError'
+    throw error
+  }
+
+  // Decode base64 nonce and ciphertext
+  let nonceBuffer: Buffer
+  let ciphertextBuffer: Buffer
+
+  try {
+    nonceBuffer = Buffer.from(input.nonce, 'base64')
+    ciphertextBuffer = Buffer.from(input.ciphertext, 'base64')
+
+    // Verify the decoded data can be re-encoded to the same string
+    // This catches edge cases where Buffer.from accepts invalid base64
+    if (
+      nonceBuffer.toString('base64') !== input.nonce ||
+      ciphertextBuffer.toString('base64') !== input.ciphertext
+    ) {
+      throw new Error('Invalid base64')
+    }
+  } catch (e) {
+    const error = new Error('Invalid base64 encoding')
+    error.name = 'ValidationError'
+    throw error
+  }
+
+  // Calculate actual size
+  const actualSize = ciphertextBuffer.length
+
+  // Check max size
+  if (actualSize > config.manifest.maxSize) {
+    const error = new Error('Manifest exceeds maximum size')
+    error.name = 'PayloadTooLargeError'
+    throw error
+  }
+
+  return (current) => {
+    // Encrypted with a key from before a password change: nobody could open it
+    // with the current one. Before the checks below, which a client reacts to by
+    // merging and trying again
+    if (current.keyId !== null && keyId !== current.keyId) {
+      throw createForbiddenError(ERROR_MESSAGES.VAULT_KEY_CHANGED)
+    }
+
+    // Validate version sequencing
+    if (input.version !== current.version + 1) {
+      const error = new Error('Version conflict: version must be current + 1')
+      error.name = 'ConflictError'
+      throw error
+    }
+
+    // Validate If-Match for updates (version > 1)
+    if (input.version > 1) {
+      if (!ifMatch) {
+        const error = new Error('If-Match header required for updates')
+        error.name = 'ConflictError'
+        throw error
+      }
+
+      if (current.etag && ifMatch !== current.etag) {
+        const error = new Error('ETag mismatch')
+        error.name = 'ConflictError'
+        throw error
+      }
+    }
+
+    return {
+      etag: computeEtag(
+        current.vaultId,
+        input.version,
+        nonceBuffer,
+        ciphertextBuffer
+      ),
+      version: input.version,
+      nonce: nonceBuffer,
+      ciphertext: ciphertextBuffer,
+      size: actualSize,
+      updatedAt: Date.now()
+    }
+  }
+}
+
+/**
  * Create or update manifest with optimistic concurrency control
  * - Validates version sequencing
  * - Validates ETag for updates (version > 1)
@@ -163,46 +266,7 @@ export const upsertManifest = async (
   ifMatch?: string
 ): Promise<{ output: UpsertManifestOutput; isNew: boolean }> => {
   try {
-    // Validate base64 format (must match base64 pattern)
-    const base64Regex = /^[A-Za-z0-9+/]*={0,2}$/
-
-    if (!base64Regex.test(input.nonce) || !base64Regex.test(input.ciphertext)) {
-      const error = new Error('Invalid base64 encoding')
-      error.name = 'ValidationError'
-      throw error
-    }
-
-    // Decode base64 nonce and ciphertext
-    let nonceBuffer: Buffer
-    let ciphertextBuffer: Buffer
-
-    try {
-      nonceBuffer = Buffer.from(input.nonce, 'base64')
-      ciphertextBuffer = Buffer.from(input.ciphertext, 'base64')
-
-      // Verify the decoded data can be re-encoded to the same string
-      // This catches edge cases where Buffer.from accepts invalid base64
-      if (
-        nonceBuffer.toString('base64') !== input.nonce ||
-        ciphertextBuffer.toString('base64') !== input.ciphertext
-      ) {
-        throw new Error('Invalid base64')
-      }
-    } catch (e) {
-      const error = new Error('Invalid base64 encoding')
-      error.name = 'ValidationError'
-      throw error
-    }
-
-    // Calculate actual size
-    const actualSize = ciphertextBuffer.length
-
-    // Check max size
-    if (actualSize > config.manifest.maxSize) {
-      const error = new Error('Manifest exceeds maximum size')
-      error.name = 'PayloadTooLargeError'
-      throw error
-    }
+    const prepare = prepareManifest(input, ifMatch, input.key_id)
 
     let isFirstWrite = false
     const { vaultId, manifest } = vaultRepository.saveManifest(
@@ -210,44 +274,7 @@ export const upsertManifest = async (
       newVaultId(),
       (current) => {
         isFirstWrite = current.version === 0
-
-        // Validate version sequencing
-        if (input.version !== current.version + 1) {
-          const error = new Error(
-            'Version conflict: version must be current + 1'
-          )
-          error.name = 'ConflictError'
-          throw error
-        }
-
-        // Validate If-Match for updates (version > 1)
-        if (input.version > 1) {
-          if (!ifMatch) {
-            const error = new Error('If-Match header required for updates')
-            error.name = 'ConflictError'
-            throw error
-          }
-
-          if (current.etag && ifMatch !== current.etag) {
-            const error = new Error('ETag mismatch')
-            error.name = 'ConflictError'
-            throw error
-          }
-        }
-
-        return {
-          etag: computeEtag(
-            current.vaultId,
-            input.version,
-            nonceBuffer,
-            ciphertextBuffer
-          ),
-          version: input.version,
-          nonce: nonceBuffer,
-          ciphertext: ciphertextBuffer,
-          size: actualSize,
-          updatedAt: Date.now()
-        }
+        return prepare(current)
       }
     )
 
@@ -268,9 +295,12 @@ export const upsertManifest = async (
     // Re-throw known errors
     if (error instanceof Error) {
       if (
-        ['ValidationError', 'ConflictError', 'PayloadTooLargeError'].includes(
-          error.name
-        )
+        [
+          'ValidationError',
+          'ConflictError',
+          'PayloadTooLargeError',
+          'ForbiddenError'
+        ].includes(error.name)
       ) {
         throw error
       }
@@ -334,3 +364,11 @@ export const getVersionEtag = async (
   version: number
 ): Promise<string | null> =>
   (await vaultRepository.getVersionEtag(userId, version)) ?? null
+
+/** What opens versions from before the vault key changed, see POST /auth/rekey */
+export const getVaultKeys = async (
+  userId: string
+): Promise<{ key_id: string | null; old_keys: string | null }> => {
+  const user = await userRepository.findUserById(userId)
+  return { key_id: user?.keyId ?? null, old_keys: user?.oldKeys ?? null }
+}

@@ -22,6 +22,7 @@ import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import App from '@/components/Screens/App'
 import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
 import { DELETE_ACCOUNT_ERRORS } from '@/lib/deleteAccount'
+import { SIGN_OUT_ERRORS } from '@/lib/signOutDevices'
 import { setupPin } from '@/lib/pin'
 import type { KeystoreData } from '@/lib/unlock'
 
@@ -211,32 +212,79 @@ describe('active sessions', () => {
     expect(others.join()).not.toMatch(/This device/)
   })
 
-  it('signs out one other device, after asking', async () => {
+  const CHROME = 'Sign out Chrome on Windows'
+  const ALL = 'Sign out all other devices'
+
+  /** Opens the dialog of a button, types the password and confirms */
+  async function signOut(button: string, password = PASSWORD) {
+    await user.click(screen.getByRole('button', { name: button }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await user.type(dialog.getByLabelText('Password'), password)
+    await user.click(
+      dialog.getByRole('button', {
+        name: button === ALL ? 'Sign out all' : 'Sign out'
+      })
+    )
+    return dialog
+  }
+
+  it('signs out one other device, with the password', async () => {
     await openWithOthers()
-    const button = { name: 'Sign out Chrome on Windows' }
-    await user.click(screen.getByRole('button', button))
-    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: CHROME }))
+    const dialog = within(await screen.findByRole('dialog'))
+    expect(dialog.getByRole('button', { name: 'Sign out' })).toBeDisabled()
+    await user.keyboard('{Escape}')
     expect(server.sessions).toHaveLength(3)
 
-    await user.click(screen.getByRole('button', button))
-    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    await signOut(CHROME)
     await screen.findByText('Chrome on Windows is signed out.')
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(server.sessions).toHaveLength(2)
     await vi.waitFor(() => expect(devices()).toHaveLength(2))
     expect(session()).toBeTruthy()
+    expect(server.received(PASSWORD)).toBe(false)
   })
 
   it('signs out all other devices', async () => {
     await openWithOthers()
-    await user.click(
-      screen.getByRole('button', { name: 'Sign out all other devices' })
-    )
-    await user.click(
-      await screen.findByRole('button', { name: 'Sign out all' })
-    )
+    await signOut(ALL)
     await screen.findByText('All other devices are signed out.')
     await vi.waitFor(() => expect(devices()).toHaveLength(1))
     expect(server.sessions.map((s) => s.token)).toEqual([session().token])
+  })
+
+  it('signs out nothing for a wrong password', async () => {
+    await openWithOthers()
+    const dialog = await signOut(ALL, 'wrong password')
+    await dialog.findByText(SIGN_OUT_ERRORS.wrongPassword)
+    expect(server.sessions).toHaveLength(3)
+
+    await user.clear(dialog.getByLabelText('Password'))
+    await user.type(dialog.getByLabelText('Password'), PASSWORD)
+    await user.click(dialog.getByRole('button', { name: 'Sign out all' }))
+    await screen.findByText('All other devices are signed out.')
+    expect(server.sessions).toHaveLength(1)
+  })
+
+  it.each([
+    ['is out of reach', 'offline' as const, 'notConfirmed' as const],
+    [
+      'is hidden behind a page',
+      { status: 200, body: '<html>' },
+      'notConfirmed' as const
+    ],
+    // Never "signed out": earlier versions took a 404 for that
+    ['is too old', { status: 404, body: {} }, 'serverTooOld' as const],
+    ['limits attempts', { status: 429, body: {} }, 'tooManyAttempts' as const],
+    ['has an older account', { status: 409, body: {} }, 'signInAgain' as const]
+  ])('says so if the server %s', async (_name, reply, message) => {
+    await openWithOthers()
+    server.override = (path) =>
+      path === '/auth/sessions/end' ? reply : undefined
+    const dialog = await signOut(CHROME)
+    await dialog.findByText(SIGN_OUT_ERRORS[message])
+    expect(server.sessions).toHaveLength(3)
+    expect(screen.queryByText(/is signed out/)).toBeNull()
   })
 
   it('offers to try again if the list cannot be loaded', async () => {
@@ -254,10 +302,7 @@ describe('active sessions', () => {
     const userId = session().userId!
     seedChromeStorage({ [getPinStoreKey(userId)]: makePinStore({ userId }) })
     server.endSessions(() => true)
-    await user.click(
-      screen.getByRole('button', { name: 'Sign out Chrome on Windows' })
-    )
-    await user.click(await screen.findByRole('button', { name: 'Sign out' }))
+    await signOut(CHROME)
     const notice = await screen.findByText(/This device was signed out/)
     expect(notice).toHaveTextContent(/unsaved changes.*Set your PIN again/)
 

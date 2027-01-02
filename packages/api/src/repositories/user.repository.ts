@@ -17,6 +17,7 @@ import {
   vaults
 } from '../database/schema'
 import { AUTH_SCHEME } from '../libs/login-key'
+import type { Transaction } from './vault.repository'
 
 /**
  * Find a user by login (email/username)
@@ -165,6 +166,8 @@ export async function upgradeUserToLoginKey(
  * @param currentHash - The login key hash that is expected to be stored
  * @param credentials - Values made from the new password
  * @param newSession - Session to open
+ * @param alsoDo - More to do in the same transaction, for a new vault key. Must be
+ *   synchronous. If it throws, nothing is changed.
  * @returns The updated user, or undefined if the stored hash had changed
  */
 export function replaceUserCredentials(
@@ -175,8 +178,11 @@ export function replaceUserCredentials(
     kdfSalt: Buffer
     wmkNonce: Buffer
     wmkCiphertext: Buffer
+    keyId?: string
+    oldKeys?: string
   },
-  newSession: NewSession
+  newSession: NewSession,
+  alsoDo?: (tx: Transaction) => void
 ) {
   // Transactions are synchronous in bun:sqlite: nothing in here may be async
   return db.transaction(
@@ -202,6 +208,7 @@ export function replaceUserCredentials(
         .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)))
         .run()
       tx.insert(sessions).values(newSession).run()
+      alsoDo?.(tx)
       return user
     },
     { behavior: 'immediate' }

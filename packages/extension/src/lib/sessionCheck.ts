@@ -54,7 +54,12 @@ export async function checkSession(): Promise<void> {
     const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
     if (!session?.token || !session.expiresAt) return
 
-    if (session.expiresAt - Date.now() <= REFRESH_THRESHOLD_MS) {
+    // One that the server refuses stays expired: that must not mean a request each
+    // time the background starts, which would tell the server when it is used
+    if (
+      !session.unknownToServer &&
+      session.expiresAt - Date.now() <= REFRESH_THRESHOLD_MS
+    ) {
       await storeRefreshedToken(session.token, await fetchRefreshToken())
     } else {
       const lastCheck = await getStorageItem<number>(

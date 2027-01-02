@@ -38,7 +38,7 @@ import Root from '@/components/Screens/Root'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { decryptManifest, encryptManifest } from '@/lib/manifest'
 import { setupPin } from '@/lib/pin'
-import { clearStorageItem } from '@/lib/storage'
+import { clearStorageItem, setStorageItem } from '@/lib/storage'
 import type { ManifestV1 } from '@/lib/types'
 import type { KeystoreData } from '@/lib/unlock'
 import { lockVault } from '@/lib/vaultLock'
@@ -303,13 +303,32 @@ describe('after the server went back to a backup', () => {
     }
   }
 
-  it.each([1, 2, 5])(
-    'a sign-in merges what only this device has after %i saves of others',
-    async (saves) => {
+  it.each([
+    [1, 'a sign-in'],
+    [2, 'a sign-in'],
+    [5, 'a sign-in'],
+    [1, 'the password alone'],
+    [5, 'the password alone']
+  ])(
+    'after %i saves of others, %s merges what only this device has',
+    async (saves, way) => {
       await goBack(saves)
       closeBrowser()
+      if (way === 'a sign-in') {
+        // As an earlier version stored the session
+        await setStorageItem(STORAGE_KEYS.SESSION, {
+          ...stored<AuthSession>(STORAGE_KEYS.SESSION),
+          hasLoginKey: undefined
+        })
+      }
       openPage()
-      await signIn()
+      if (way === 'a sign-in') await signIn()
+      else {
+        await user.type(
+          await screen.findByLabelText('Password'),
+          `${PASSWORD}{Enter}`
+        )
+      }
       expect(await screen.findByText('newer')).toBeInTheDocument()
       if (saves > 1) {
         expect(screen.getByText('other')).toBeInTheDocument()

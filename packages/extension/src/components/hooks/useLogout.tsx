@@ -37,9 +37,9 @@ export function useLogout(onLoggedOut?: () => void) {
       showCloseButton={false}
     >
       <Text size='2'>
-        The server does not know this session, so this may be the last copy of
-        your bookmarks. If you have not exported them, they may be lost for
-        good.
+        {session?.isTooOld
+          ? 'What was saved on the server stays there. Anything that is only on this device is lost for good.'
+          : 'The server does not know this session, so this may be the last copy of your bookmarks. If you have not exported them, they may be lost for good.'}
       </Text>
       {/* Cancel comes first, so it has the focus when the dialog opens */}
       <div

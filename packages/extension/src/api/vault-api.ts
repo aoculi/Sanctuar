@@ -46,6 +46,7 @@ export type VaultManifestUpdateBody = {
   version: number
   nonce: string
   ciphertext: string
+  key_id?: string
 }
 
 export const putVaultManifest = ({ body, headers }: VaultManifestUpdateInput) =>
@@ -70,6 +71,19 @@ const nullIfNotFound = (error: ApiError) => {
   throw error
 }
 
+export type VaultKeysResponse = {
+  key_id: string | null
+  /** The keys before it, see lib/oldKeys */
+  old_keys: string | null
+}
+
+/** @returns null if the server cannot change vault keys */
+export const fetchVaultKeys = (token?: string) =>
+  apiClient<VaultKeysResponse>('/vault/keys', withToken(token)).then(
+    (r) => r.data,
+    nullIfNotFound
+  )
+
 /** @returns Newest first, or null if the server does not keep a history */
 export const fetchVaultHistory = () =>
   apiClient<{ versions: VaultHistoryEntry[] }>('/vault/history').then(
@@ -86,8 +100,8 @@ export const fetchVaultVersion = (version: number) =>
  * The ETag that a version has or had on this server, also once its content is gone
  * @returns null if the server has no record of it, or does not keep any
  */
-export const fetchVersionEtag = (version: number) =>
-  apiClient<{ etag: string | null }>(`/vault/lineage/${version}`).then(
-    (r) => r.data.etag,
-    nullIfNotFound
-  )
+export const fetchVersionEtag = (version: number, token?: string) =>
+  apiClient<{ etag: string | null }>(
+    `/vault/lineage/${version}`,
+    withToken(token)
+  ).then((r) => r.data.etag, nullIfNotFound)

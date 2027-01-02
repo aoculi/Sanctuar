@@ -71,6 +71,7 @@ export class FakeVault {
             }))
         : null
     ),
+    fetchKeys: vi.fn<HistoryApi['fetchKeys']>(async () => null),
     fetchVersion: vi.fn<HistoryApi['fetchVersion']>(async (version) => {
       const found = this.versions.find((v) => v.version === version)
       if (!found || this.pruned.has(version)) {

@@ -381,6 +381,41 @@ describe('the check in the background', () => {
     expect(stored<AuthSession>(STORAGE_KEYS.SESSION).token).not.toBe(token)
   })
 
+  it('does not ask at every start about a session that is refused', async () => {
+    seedChromeStorage({
+      [STORAGE_KEYS.SESSION]: makeSession({
+        userId,
+        token,
+        expiresAt: 1,
+        unknownToServer: true,
+        isTooOld: true
+      })
+    })
+    server.endSessions(() => true, 'session_too_old')
+    await checkSession()
+    const asked = server.paths().length
+    await checkSession()
+    await checkSession()
+    expect(server.paths()).toHaveLength(asked)
+  })
+
+  it('forgets that a session was too old once it is renewed', async () => {
+    seedChromeStorage({
+      [STORAGE_KEYS.SESSION]: makeSession({
+        userId,
+        token,
+        unknownToServer: true,
+        isTooOld: true
+      })
+    })
+    server.sessions[0].tokenExpired = true
+    await checkSession()
+    const renewed = stored<AuthSession>(STORAGE_KEYS.SESSION)
+    expect(renewed.token).not.toBe(token)
+    expect(renewed).not.toHaveProperty('unknownToServer')
+    expect(renewed).not.toHaveProperty('isTooOld')
+  })
+
   it('changes nothing when offline', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const before = getChromeStorageSnapshot()

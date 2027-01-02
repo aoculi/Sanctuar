@@ -14,13 +14,14 @@ import {
   rateLimitAuth,
   rateLimitPrelogin,
   rateLimitRefresh,
-  requireAuthForCredentials
+  requireAuthForCredentials,
+  requireAuthForRekey
 } from '../middleware/rate-limit.middleware'
 import * as sessionRepository from '../repositories/session.repository'
 import {
   changePassword,
   deleteAccount,
-  endSession,
+  endOtherSessions,
   listSessions,
   loginUser,
   logoutUser,
@@ -102,55 +103,85 @@ const loginSchema = z
 const registerSchema = z
   .object({
     login: loginField,
-    password: passwordField.optional(),
-    auth_key: loginKeyField.optional(),
-    kdf_salt: kdfSaltField.optional(),
-    hkdf_salt: hkdfSaltField.optional()
+    auth_key: loginKeyField,
+    kdf_salt: kdfSaltField,
+    hkdf_salt: hkdfSaltField,
+    password: z.undefined({ error: 'Do not send the password' }).optional()
   })
-  .superRefine((body, ctx) => {
-    requireOneCredential(body, ctx)
-    for (const field of ['kdf_salt', 'hkdf_salt'] as const) {
-      if (body.auth_key !== undefined && body[field] === undefined) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [field],
-          message: 'Required with a login key'
-        })
-      }
-    }
-  })
-  .transform(({ login, password, auth_key, kdf_salt, hkdf_salt }) =>
-    auth_key !== undefined
-      ? {
-          login,
-          loginKey: auth_key,
-          kdfSalt: Buffer.from(kdf_salt!, 'base64'),
-          hkdfSalt: Buffer.from(hkdf_salt!, 'base64')
-        }
-      : { login, password: password! }
-  )
+  .transform(({ login, auth_key, kdf_salt, hkdf_salt }) => ({
+    login,
+    loginKey: auth_key,
+    kdfSalt: Buffer.from(kdf_salt, 'base64'),
+    hkdfSalt: Buffer.from(hkdf_salt, 'base64')
+  }))
+
+const invalidInput = createValidationErrorHandler()
+
+/** Earlier extensions register with the password, and show this message */
+const registerErrorHandler: typeof invalidInput = (result, c) =>
+  !result.success && result.data?.password && !result.data.auth_key
+    ? c.json({ error: ERROR_MESSAGES.UPDATE_TO_SIGN_UP }, 400)
+    : invalidInput(result, c)
 
 const upgradeSchema = z.object({
   password: passwordField,
   auth_key: loginKeyField
 })
 
-const changePasswordSchema = z
-  .object({
-    auth_key: loginKeyField,
-    new_auth_key: loginKeyField,
-    new_kdf_salt: kdfSaltField,
-    wrapped_mk: wrappedMkField
+const changePasswordFields = z.object({
+  auth_key: loginKeyField,
+  new_auth_key: loginKeyField,
+  new_kdf_salt: kdfSaltField,
+  wrapped_mk: wrappedMkField
+})
+// The new key comes from a new salt, so it always differs. If it does not, it was
+// not made from the salt sent with it, and storing both would lock the user out for
+// good.
+const usesNewSalt = (body: { auth_key: string; new_auth_key: string }) =>
+  body.new_auth_key !== body.auth_key
+const newSaltError = {
+  path: ['new_auth_key'],
+  message: 'Must be derived with the new salt'
+}
+const changePasswordSchema = changePasswordFields.refine(
+  usesNewSalt,
+  newSaltError
+)
+
+const rekeySchema = changePasswordFields
+  .extend({
+    key_id: base64Bytes(16),
+    previous_key_id: base64Bytes(16).nullable(),
+    // Grows by less than 100 bytes with each change
+    old_keys: z
+      .string()
+      .min(1)
+      .max(64 * 1024)
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'Must be base64'),
+    etag: z.string().min(1).max(256),
+    manifest: z.object({
+      version: z.number().int().min(2),
+      nonce: z.string().min(1),
+      ciphertext: z.string().min(1)
+    })
   })
-  // The new key comes from a new salt, so it always differs. If it does not, it
-  // was not made from the salt sent with it, and storing both would lock the
-  // user out for good.
-  .refine((body) => body.new_auth_key !== body.auth_key, {
-    path: ['new_auth_key'],
-    message: 'Must be derived with the new salt'
-  })
+  .refine(usesNewSalt, newSaltError)
 
 const deleteAccountSchema = z.object({ auth_key: loginKeyField })
+
+// Ending all of them must be asked for, and not be what a missing ID means
+const endSessionsSchema = z.union([
+  z.object({
+    auth_key: loginKeyField,
+    session_id: z.string().min(1).max(64),
+    all_others: z.undefined().optional()
+  }),
+  z.object({
+    auth_key: loginKeyField,
+    all_others: z.literal(true),
+    session_id: z.undefined().optional()
+  })
+])
 
 /**
  * Answer for errors that the auth service throws on purpose, 500 for others
@@ -215,19 +246,15 @@ auth.post(
  * POST /auth/register
  *
  * Register a new user credential on the API
- * - With a login key: the client makes the salts and derives the key
- * - With a password (older extensions): the server generates the salts
+ * - The client makes the salts and derives the login key. The password is refused
  * - Returns KDF info for client to derive UEK later
  * - Rate limited: 5 attempts per minute per IP/login
  *
  * Request body:
  *   - login: string (email or username; unique)
- *   and either
  *   - auth_key: base64, 32 bytes
  *   - kdf_salt: base64, 32 bytes, the salt auth_key was derived with
  *   - hkdf_salt: base64, 16 bytes
- *   or
- *   - password: string (8-128 characters)
  *
  * Response 201:
  *   {
@@ -253,7 +280,7 @@ auth.post(
 auth.post(
   '/register',
   rateLimitAuth,
-  zValidator('json', registerSchema, createValidationErrorHandler()),
+  zValidator('json', registerSchema, registerErrorHandler),
   async (c) => {
     try {
       // Return success with user_id and KDF parameters
@@ -425,6 +452,73 @@ auth.post(
 )
 
 /**
+ * POST /auth/rekey
+ *
+ * Change the password and the vault key, so that who knew the old password cannot
+ * read what is saved from now on. Same as POST /auth/password, except that:
+ * - wrapped_mk holds a new master key, and the client sends the vault encrypted with
+ *   the key made from it, as its next version. The replaced one goes to the history
+ * - The PINs of all devices are deleted here, as they open the old key
+ * - From then on, a manifest is only accepted along with the key_id
+ * - All of it happens in one transaction, or nothing does
+ *
+ * Not an option of POST /auth/password: an older server would ignore it, and store a
+ * master key that does not open the vault.
+ *
+ * Request body: as POST /auth/password, and
+ *   - key_id: base64, 16 bytes, names the new key
+ *   - previous_key_id: the key_id of the account until then, or null
+ *   - old_keys: base64, the keys before it, encrypted with it. Must include those of
+ *     GET /vault/keys: it replaces them
+ *   - etag: of the manifest that is replaced
+ *   - manifest: { version, nonce, ciphertext }
+ *
+ * Response 200: same as POST /auth/login, and manifest_etag, the ETag of the new version
+ *
+ * Errors: as POST /auth/password, and
+ *   - 409 with code "vault_changed": another device saved the vault meanwhile.
+ *     Nothing was changed
+ */
+auth.post(
+  '/rekey',
+  requireAuthForRekey,
+  zValidator('json', rekeySchema, createValidationErrorHandler()),
+  async (c) => {
+    try {
+      const body = c.req.valid('json')
+      const result = await changePassword(
+        {
+          userId: (c.req.raw as any).userId as string,
+          loginKey: body.auth_key,
+          newLoginKey: body.new_auth_key,
+          newKdfSalt: Buffer.from(body.new_kdf_salt, 'base64'),
+          wrappedMk: Buffer.from(body.wrapped_mk, 'base64')
+        },
+        describeDevice(c),
+        {
+          keyId: body.key_id,
+          previousKeyId: body.previous_key_id,
+          oldKeys: body.old_keys,
+          manifest: body.manifest,
+          etag: body.etag
+        }
+      )
+      return c.json(result, 200)
+    } catch (error) {
+      const { name, message } = error as Error
+      if (message === ERROR_MESSAGES.VAULT_CHANGED) {
+        return c.json({ error: message, code: 'vault_changed' }, 409)
+      }
+      if (name === 'ValidationError') return c.json({ error: message }, 400)
+      if (name === 'PayloadTooLargeError') {
+        return c.json({ error: message }, 413)
+      }
+      return authErrorResponse(c, 'Vault key change error', error)
+    }
+  }
+)
+
+/**
  * POST /auth/delete
  *
  * Delete the account of a user with a login key: login, sessions, vault and all
@@ -503,56 +597,63 @@ auth.get('/sessions', requireAuth, async (c) => {
 })
 
 /**
- * DELETE /auth/sessions
+ * POST /auth/sessions/end
  *
- * End all sessions of the user except the current one
+ * Sign out other devices. Needs the login key: with a stolen session alone, a
+ * thief could otherwise keep the owner signed out.
+ * - Rate limited: 5 attempts per minute per session, shared with password changes
  *
  * Auth: Authorization: Bearer <token>
+ *
+ * Request body:
+ *   - auth_key: base64, 32 bytes, current login key
+ *   and either
+ *   - session_id: string, the session to end
+ *   or
+ *   - all_others: true, to end all sessions except the current one
  *
  * Response 200:
  *   { "ended": 2 }
+ *   0 if the user has no such active session. Same answer for the sessions of
+ *   other users
  *
  * Errors:
+ *   - 400: Invalid input
  *   - 401: Invalid, expired, or revoked token
+ *   - 403: Wrong login key
+ *   - 409: Account still uses a password, its login or the current session changed
+ *          at the same time, or this is the current session: use POST /auth/logout
+ *   - 413: Request body too large
+ *   - 429: Too many requests (rate limited)
  *   - 500: Server error
  */
-auth.delete('/sessions', requireAuth, async (c) => {
-  try {
-    const { userId, jwtId } = c.req.raw as any
-    const ended = await sessionRepository.revokeOtherUserSessions(userId, jwtId)
-    return c.json({ ended }, 200)
-  } catch (error) {
-    return authErrorResponse(c, 'Session revocation error', error)
+auth.post(
+  '/sessions/end',
+  requireAuthForCredentials,
+  zValidator('json', endSessionsSchema, createValidationErrorHandler()),
+  async (c) => {
+    try {
+      const { userId, jwtId } = c.req.raw as any
+      const { auth_key, session_id } = c.req.valid('json')
+      const ended = await endOtherSessions(userId, jwtId, auth_key, session_id)
+      return c.json({ ended }, 200)
+    } catch (error) {
+      return authErrorResponse(c, 'Session revocation error', error)
+    }
   }
-})
+)
 
 /**
- * DELETE /auth/sessions/:id
+ * DELETE /auth/sessions, DELETE /auth/sessions/:id
  *
- * End another session of the user
- *
- * Auth: Authorization: Bearer <token>
- *
- * Response 200:
- *   { "ok": true }
- *
- * Errors:
- *   - 401: Invalid, expired, or revoked token
- *   - 404: The user has no such active session. Same answer for the sessions of
- *          other users
- *   - 409: This is the current session: use POST /auth/logout
- *   - 500: Server error
+ * Earlier versions of the extension end other sessions with these, without the
+ * password. Always 403, and never removed: those versions take a 404 for "already
+ * signed out", and would tell the user that a device lost access.
  */
-auth.delete('/sessions/:id', requireAuth, async (c) => {
-  try {
-    const { userId, jwtId } = c.req.raw as any
-    return (await endSession(userId, jwtId, c.req.param('id') as string))
-      ? c.json({ ok: true }, 200)
-      : c.json({ error: ERROR_MESSAGES.SESSION_NOT_FOUND }, 404)
-  } catch (error) {
-    return authErrorResponse(c, 'Session revocation error', error)
-  }
-})
+const refuseToEndSessions = (c: Context) =>
+  c.json({ error: ERROR_MESSAGES.UPDATE_TO_SIGN_OUT }, 403)
+auth.delete('/sessions', requireAuth, refuseToEndSessions)
+auth.delete('/sessions/:id', requireAuth, refuseToEndSessions)
 
 /**
  * POST /auth/logout

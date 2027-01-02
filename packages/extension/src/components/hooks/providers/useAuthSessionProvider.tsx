@@ -30,9 +30,21 @@ export type AuthSession = {
   userId: string | null
   token: string | null
   expiresAt: number | null
+  /** When this device got the token */
   createdAt: number | null
   kdf: KdfParams | null
   wrappedMk: string | null
+  /**
+   * Names the vault key that `wrappedMk` leads to, once a password change has
+   * replaced the first one. No other key is accepted then (see storeVaultKey)
+   */
+  keyId?: string | null
+  /**
+   * The account logs in with a login key. Missing in sessions of earlier versions
+   * and for accounts that still use a password: these need a full sign-in after a
+   * lock, which switches them (see lib/signIn)
+   */
+  hasLoginKey?: boolean
   /**
    * The server refused the token without saying that the session is over. It may
    * have lost its data, so this device keeps its copy of the vault until the user
@@ -40,13 +52,18 @@ export type AuthSession = {
    * ends it.
    */
   unknownToServer?: boolean
+  /** With `unknownToServer`: it does know the session, which started too long ago */
+  isTooOld?: boolean
 }
 
 type AuthSessionContextType = {
   isLoading: boolean
   session: AuthSession
   isAuthenticated: boolean
-  setSession: (response: LoginResponse) => Promise<void>
+  setSession: (
+    response: LoginResponse,
+    options: { hasLoginKey: boolean }
+  ) => Promise<void>
   clearSession: (lockMode?: 'soft' | 'hard') => Promise<void>
 }
 
@@ -113,7 +130,9 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
 
   useEffect(() => {
     const loadAndRefreshSession = async () => {
-      const storedSession = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
+      const storedSession = await getStorageItem<AuthSession>(
+        STORAGE_KEYS.SESSION
+      )
       const result = await bootstrapAuthSession({
         storedSession,
         minRefreshIntervalMs: MIN_REFRESH_INTERVAL,
@@ -209,40 +228,45 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
     }
   }, [])
 
-  const setSession = useCallback(async (response: LoginResponse) => {
-    const data = loginResponseToSession(response)
+  const setSession = useCallback<AuthSessionContextType['setSession']>(
+    async (response, options) => {
+      const data = loginResponseToSession(response, options)
 
-    setSessionState(data)
-    setIsAuthenticated(true)
-    clearStorageItem(STORAGE_KEYS.SIGN_OUT_NOTICE).catch(() => {})
+      setSessionState(data)
+      setIsAuthenticated(true)
+      clearStorageItem(STORAGE_KEYS.SIGN_OUT_NOTICE).catch(() => {})
 
-    try {
-      await withSessionLock(() => setStorageItem(STORAGE_KEYS.SESSION, data))
+      try {
+        await withSessionLock(() => setStorageItem(STORAGE_KEYS.SESSION, data))
 
-      // Verify it was saved - retry a few times in case of timing issues
-      let verifySession: AuthSession | null = null
-      for (let i = 0; i < 3; i++) {
-        verifySession = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-        if (verifySession && verifySession.token) {
-          break
+        // Verify it was saved - retry a few times in case of timing issues
+        let verifySession: AuthSession | null = null
+        for (let i = 0; i < 3; i++) {
+          verifySession = await getStorageItem<AuthSession>(
+            STORAGE_KEYS.SESSION
+          )
+          if (verifySession && verifySession.token) {
+            break
+          }
+          if (i < 2) {
+            // Wait a bit before retrying
+            await new Promise((resolve) => setTimeout(resolve, 50))
+          }
         }
-        if (i < 2) {
-          // Wait a bit before retrying
-          await new Promise((resolve) => setTimeout(resolve, 50))
-        }
-      }
 
-      if (!verifySession || !verifySession.token) {
-        console.error(
-          'Session verification failed: session not found in storage after retries'
-        )
-        throw new Error('Failed to verify session was saved')
+        if (!verifySession || !verifySession.token) {
+          console.error(
+            'Session verification failed: session not found in storage after retries'
+          )
+          throw new Error('Failed to verify session was saved')
+        }
+      } catch (error) {
+        console.error('Failed to save session to storage:', error)
+        throw error // Re-throw to ensure login fails if storage fails
       }
-    } catch (error) {
-      console.error('Failed to save session to storage:', error)
-      throw error // Re-throw to ensure login fails if storage fails
-    }
-  }, [])
+    },
+    []
+  )
 
   const contextValue: AuthSessionContextType = {
     isLoading,

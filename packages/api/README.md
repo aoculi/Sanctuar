@@ -108,10 +108,11 @@ A 401 about the token or session has a `code` that says what the device should d
 | `token_invalid` | The access token expired | Refreshes it, then repeats the request. It also tries that for a 401 without a code, as earlier versions of the server sent none here |
 | `session_revoked` | Signed out from another device, or the password changed | Erases its copy of the vault and shows the sign-in form, which says why. The PIN works again after signing in, unless an earlier version set it up |
 | `session_expired` | Not used for 30 days | Same |
+| `session_too_old` | In use, but started more than 180 days ago | Keeps its copy and what is open, and asks the user to sign in again |
 | `account_deleted` | The account was deleted | Erases everything about the account |
 | none | The session is unknown, for example after restoring an older backup | Erases nothing, says so, and lets the user open and export its copy: see below |
 
-Only the three codes that end a session erase anything. `token_invalid` in the answer to `/auth/refresh` itself, as from a server with another `JWT_SECRET`, counts as no code.
+Only `session_revoked`, `session_expired` and `account_deleted` erase anything. `token_invalid` in the answer to `/auth/refresh` itself, as from a server with another `JWT_SECRET`, counts as no code.
 
 **A server that does not know the session** may have an empty or older database, so the device may hold the last copy of the vault. The extension then marks the session as unknown and keeps its encrypted copy:
 
@@ -124,11 +125,17 @@ A database restored from a backup more than 30 days old can answer `session_expi
 
 Servers from before these codes never send one, so they never make a device erase its copy. A device that was signed out there by a password change also shows this message, and keeps its encrypted copy until its user signs in again or deletes it. The last password used on that device still opens it. Update the server to have such devices erased.
 
+**Maximum length:** a session ends 180 days after the login, however much it is used (`sessionMaxAge` in `src/config`), so that a stolen token cannot be renewed forever. The next sign-in works like the one for an unknown session: it merges what only this device has, or stops before replacing it. Extensions from before this code treat it like a 401 without one. A device that was also unused for 30 days gets `session_expired`, and erases its copy.
+
+**Clean-up:** when it starts and once a day, the server deletes sessions that expired more than 365 days ago (`src/services/session-cleanup.service.ts`). They are not deleted sooner because a device whose session is missing gets a 401 without a code, and would keep a copy that it should erase.
+
 ### Active sessions
 
 `GET /auth/sessions` lists the sessions a user can still use. For each one the server stores the browser and system as one word each (such as "Firefox" and "Linux", see `src/libs/device.ts`), and when it was created and last used. It does not store the User-Agent header or the IP address. "Last used" is the last login or refresh, so it can be an hour old for a device in use.
 
-`DELETE /auth/sessions/:id` ends another session, and `DELETE /auth/sessions` all others. The ended device is refused at its next request. Until then, while it is offline, it can still open the copy of the vault it has, but only until its browser closes: after that, a [PIN unlock](#pin-unlock) needs the server (except with a PIN set up before the server held half of it, until its first unlock online). Its row in `device_pins` stays, because only a valid session can use it.
+`POST /auth/sessions/end {auth_key, session_id}` ends another session, and `{auth_key, all_others: true}` all others. Like a password change, this needs the login key (scheme 2 only, and the same rate limit): with a stolen session alone, a thief could otherwise keep the owner signed out. The current session needs no proof to end itself, with `POST /auth/logout`. Earlier versions used `DELETE /auth/sessions` and `DELETE /auth/sessions/:id` without it. Those answer 403 now, and must not be removed: the extension took a 404 for "already signed out".
+
+The ended device is refused at its next request. Until then, while it is offline, it can still open the copy of the vault it has, but only until its browser closes: after that, a [PIN unlock](#pin-unlock) needs the server (except with a PIN set up before the server held half of it, until its first unlock online). Its row in `device_pins` stays, because only a valid session can use it.
 
 ### Deleting an account
 
@@ -136,7 +143,7 @@ Servers from before these codes never send one, so they never make a device eras
 
 - **What stays:** the random user ID and the date, in `deleted_accounts`. It is how the other devices learn that they have to erase their copy. An account that is merely missing does not have that effect, for example after the server was started with an empty or older database. The devices then keep their copy, which can still be opened and exported (see [Authentication model](#authentication-model)). Each device also keeps a hash of the login, which protects the password at a later sign-in (`login_key_account` in the extension).
 - **Backups** made before the deletion still contain the account. SQLite also leaves the (encrypted) bytes of deleted rows in the file until they are overwritten; `VACUUM` removes them.
-- **Foreign keys are not enforced:** SQLite ignores them unless a connection asks for it, and this API does not, so no `ON DELETE CASCADE` in the schema has any effect. A new table with user data must be added to `deleteUserAccount()`. The test in `tests/routes/auth/account.test.ts` fails if it is forgotten. (Turning enforcement on breaks deleting tags: `bookmark_tags` references `tags.tag_id`, which is not unique on its own.)
+- **Foreign keys are not enforced:** SQLite ignores them unless a connection asks for it, and this API does not, so no `ON DELETE CASCADE` in the schema has any effect. A new table with user data must be added to `deleteUserAccount()`. The test in `tests/routes/auth/account.test.ts` fails if it is forgotten. (Turning enforcement on breaks deletes: `bookmark_tags` references `tags.tag_id`, which is not unique on its own.)
 
 ### Login keys
 
@@ -165,6 +172,7 @@ POST /auth/prelogin {login}
 POST /auth/upgrade {password, auth_key}        scheme 1 → 2, after a password login
 POST /auth/password {auth_key, new_auth_key,   new password, scheme 2 only
                      new_kdf_salt, wrapped_mk}  → like a login; all earlier sessions end
+POST /auth/rekey                               the same with a new vault key, see below
 POST /auth/delete {auth_key}                   delete the account, scheme 2 only
 ```
 
@@ -177,9 +185,33 @@ Rules for clients:
 - After a lost answer to `POST /auth/password`, call `prelogin` again, because the salt may be the old or the new one. Then log in with the new password, and if that fails with the old one.
 - After a lost answer to `POST /auth/register`, a retry gets a 409. Log in with the same password instead: `prelogin` returns the salt that was stored.
 
-**Updating the server:** back up the database, then run `bun run db:migrate` before starting the new version. Existing accounts stay on scheme 1 and older extensions keep working. Once an account uses scheme 2, older versions of the server and the extension cannot log in to it. Update the server before the extension: this version of the extension cannot log in to a server without `/auth/prelogin`.
+**Updating the server:** back up the database, then run `bun run db:migrate` before starting the new version. Existing accounts stay on scheme 1 and older extensions keep working for them, but cannot create accounts any more. Once an account uses scheme 2, older versions of the server and the extension cannot log in to it. Update the server before the extension: this version of the extension cannot log in to a server without `/auth/prelogin`.
 
 **Restoring a backup** made before an account was switched: the server says scheme 1 again, which looks the same as a server trying to get the password. So the extension refuses to sign in on every device that used the login key. If you restored the backup yourself, remove the extension from the browser and install it again.
+
+### Vault key
+
+Someone who learned the old password may have the key of the vault (MAK). `POST /auth/rekey` changes the password and that key together, so that they cannot read what is saved from then on, even from a copy of the database:
+
+```text
+POST /auth/rekey {auth_key, new_auth_key, new_kdf_salt,   as POST /auth/password
+                  wrapped_mk,                             a NEW master key
+                  etag, manifest: {version, nonce, ciphertext},   the vault, encrypted with the new key
+                  key_id, previous_key_id, old_keys}
+  → like a login, and manifest_etag
+  → 409 with code "vault_changed": another device saved meanwhile. Start over
+GET  /vault/keys  → {key_id, old_keys}, both null until the key has changed
+```
+
+- **One transaction**: login, wrapped master key, vault, earlier keys, the PINs of all devices and all sessions change together, or nothing does. So a lost answer is the same as for `POST /auth/password`.
+- **`key_id`** is `HKDF-SHA256(MAK, info = "VAULT/KEY-ID v1")`, 16 bytes. Login answers include it. Once an account has one, `PUT /vault/manifest` needs the same `key_id` in the body (403 otherwise), so that no device goes on with the old key.
+- **`old_keys`** is a list of `{mak, until}`, encrypted with a key made from the new MAK. It opens the versions in the history up to version `until`, and nothing later. Losing this column makes versions from before the change unreadable. A client must read it before each change and send all of it again.
+- A hostile server that also has an old key can make up an earlier version, and have it offered when a vault is repaired or restored. It cannot make up the current one.
+- It does not help for what the old key could already open: the versions from before the change, in the history or in an old backup.
+
+The extension uses it whenever it can. It changes only the password if the server does not have the route, or if the vault does not open and has to be repaired first.
+
+**Updating the server:** run the migration (`0009_vault_key`), which adds two empty columns to `users`. An extension without support for it can change the password as before, but once the key of an account has changed, it can read the vault and not save to it. Do not go back to an older server after that: it lets such an extension save with an old key.
 
 ### PIN unlock
 
@@ -222,7 +254,7 @@ Each period has one interval added, so 31 days at most. That is never more than 
 
 When the vault does not open after signing in, the extension says so and offers to repair it with the latest version that does, merged with the copy on the device if that has something else. Changing the password ends the session of whoever did this. Update the extension on all devices before repairing: an older one removes the note in the vault that tells other devices what the repaired version lacks, and a device that was offline can then lose what only it had.
 
-**After a password change** earlier versions still open, because the vault key stays the same.
+**After a password change** earlier versions still open, with the [earlier keys](#vault-key).
 
 **Updating the server:** back up the database, then run the migration (`0008_vault_history`) before starting the new version. It only adds two empty tables. The history starts with the vault as it is at the next save. Older extensions keep working, and add to the history too. The new extension works with an older server, but without the history.
 
@@ -233,13 +265,15 @@ A backup brings back an older vault with a lower version number. The devices the
 - The server's version is lower than, or the same as, the one it last saw, but with another ETag.
 - Or other devices have saved since, and the number is higher again. Then it asks `/vault/lineage/:version` for the ETag of the version it last saw. Another one means that the server went back in time. None means that the version was replaced before the server kept these records, which is normal.
 
+If the password was changed after the backup, the server wants the one from before again, and has the vault key from before. The copy on a device is kept, but is not merged: open it with the new password where the extension offers it, export it, then sign in with the old password and import it.
+
 What was deleted after the backup was made comes back from such a device too. Extensions from before this only notice the first case: update them before restoring a backup.
 
 ## Storage model
 
 | Table | Data |
 |-------|------|
-| `users` | Auth scheme, Argon2id hash or login key hash, KDF/HKDF salts, wrapped master key |
+| `users` | Auth scheme, Argon2id hash or login key hash, KDF/HKDF salts, wrapped master key, earlier vault keys (encrypted) |
 | `server_secrets` | Random secret for the salts that `prelogin` returns for unknown logins |
 | `sessions` | JWT `jti`, session expiry, revocation timestamp, browser and system name, last use |
 | `deleted_accounts` | Random user ID and deletion date of deleted accounts |
@@ -247,13 +281,13 @@ What was deleted after the backup was made comes back from such a device too. Ex
 | `vaults` + `manifests` | Encrypted manifest blob with ETag + version |
 | `manifest_history` | Earlier manifests, encrypted as they were |
 | `manifest_lineage` | Version, ETag and hash of every manifest saved since this table exists |
-| `bookmarks`, `tags`, `bookmark_tags` | Encrypted items, per-item DEK wrapped and versioned |
+| `bookmarks`, `tags`, `bookmark_tags` | Nothing. Their routes were removed, as no extension ever used them: everything is in the manifest. The tables stay because an older API needs them to delete an account |
 
-All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
+All data is base64-validated and size-bounded (manifest 5 MB).
 
 ## Security
 
-- **Auth hashing**: Server-side Argon2id (128 MiB, 3 iters) for password verification; older hashes are upgraded at login. At most 256 MiB is used by concurrent hashes (one 512 MiB hash at a time for accounts not upgraded yet), then requests wait, then get a 503
+- **Auth hashing**: Server-side Argon2id (128 MiB, 3 iters) for password verification; older hashes are upgraded at login. At most 256 MiB is used by concurrent hashes (one 512 MiB hash at a time for accounts not upgraded yet, with two more waiting at most), then requests wait, then get a 503. Checking such an older hash brings the process to about 560 MiB for a second, right or wrong password, so `max_memory_restart` in `pm2.json` must stay well above that
 - **Login keys**: accounts on scheme 2 never send their password (see [Login keys](#login-keys)). Accounts on scheme 1 send it until the extension switches them, which it does automatically at their next login
 - **Wrapped master key**: `POST /user/wmk` can set it once. Only a password change replaces it, together with the salt and login key it belongs to
 - **Body limits**: 16 KB on `/auth` endpoints with a body, 8 MB elsewhere, checked before parsing
@@ -264,18 +298,19 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 
 ## Example usage (manual)
 
-These use a password (scheme 1), because a login key cannot be made with curl.
+A login key cannot be made from a password with curl, so this uses a random one. Nobody can open such an account with the extension.
 
 ```bash
 # Register
+KEY=$(openssl rand -base64 32)
 curl -X POST http://127.0.0.1:3500/auth/register \
   -H "content-type: application/json" \
-  -d '{"login":"alice","password":"correct horse battery staple"}'
+  -d "{\"login\":\"alice\",\"auth_key\":\"$KEY\",\"kdf_salt\":\"$(openssl rand -base64 32)\",\"hkdf_salt\":\"$(openssl rand -base64 16)\"}"
 
 # Login (access token ~1h, server session ~30d)
 curl -X POST http://127.0.0.1:3500/auth/login \
   -H "content-type: application/json" \
-  -d '{"login":"alice","password":"correct horse battery staple"}'
+  -d "{\"login\":\"alice\",\"auth_key\":\"$KEY\"}"
 
 # Refresh (works with expired access token while server session is valid)
 curl -X POST http://127.0.0.1:3500/auth/refresh \
@@ -299,13 +334,15 @@ POST   /auth/register
 POST   /auth/login
 POST   /auth/upgrade           (requires Bearer token)
 POST   /auth/password          (requires Bearer token)
+POST   /auth/rekey             (requires Bearer token)
 POST   /auth/delete            (requires Bearer token)
 POST   /auth/logout            (Bearer token; expired access token OK if server session valid)
 POST   /auth/refresh           (Bearer token; expired access token OK if server session valid)
 GET    /auth/session           (requires Bearer token, non-expired)
 GET    /auth/sessions          (requires Bearer token)
-DELETE /auth/sessions          (requires Bearer token; ends all but the current one)
-DELETE /auth/sessions/:id      (requires Bearer token)
+POST   /auth/sessions/end      (requires Bearer token and login key)
+DELETE /auth/sessions          (always 403, for earlier extensions)
+DELETE /auth/sessions/:id      (always 403, for earlier extensions)
 
 # User
 POST   /user/wmk               (requires Bearer token)
@@ -320,27 +357,10 @@ GET    /vault                  (requires Bearer token)
 GET    /vault/manifest         (requires Bearer token)
 HEAD   /vault/manifest         (requires Bearer token)
 PUT    /vault/manifest         (requires Bearer token; If-Match for updates)
+GET    /vault/keys             (requires Bearer token)
 GET    /vault/history          (requires Bearer token; list, newest first)
 GET    /vault/history/:version (requires Bearer token; one encrypted manifest)
 GET    /vault/lineage/:version (requires Bearer token; its ETag, also once removed)
-
-# Bookmarks
-GET    /bookmarks              (requires Bearer token; query: cursor, limit, includeDeleted, updatedAfter)
-POST   /bookmarks              (requires Bearer token)
-GET    /bookmarks/:id          (requires Bearer token)
-PUT    /bookmarks/:id          (requires Bearer token; If-Match header)
-DELETE /bookmarks/:id          (requires Bearer token; If-Match header)
-GET    /bookmarks/:id/tags     (requires Bearer token)
-
-# Tags
-GET    /tags                   (requires Bearer token; query: cursor, limit, includeDeleted, updatedAfter, byToken)
-POST   /tags                   (requires Bearer token)
-GET    /tags/:id               (requires Bearer token)
-PUT    /tags/:id               (requires Bearer token; If-Match header)
-
-# Bookmark-Tag links
-POST   /bookmark-tags          (requires Bearer token)
-DELETE /bookmark-tags          (requires Bearer token)
 ```
 
 ## Tests

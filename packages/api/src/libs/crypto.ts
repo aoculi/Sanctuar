@@ -108,12 +108,12 @@ export async function verifyAgainstNoUser(password: string): Promise<void> {
 }
 
 /**
- * Generate KDF parameters for client-side UEK derivation
+ * KDF parameters for client-side UEK derivation
  * Returns the parameters that the client will use to derive their User Encryption Key
- * @param salts - Salts made by the client, if it already derived a key with them
+ * @param salts - Made by the client, which already derived a key with them
  * @returns KDF parameters object
  */
-export function generateKdfParams(salts?: { salt: Buffer; hkdfSalt: Buffer }): {
+export function generateKdfParams(salts: { salt: Buffer; hkdfSalt: Buffer }): {
   algo: string
   salt: string
   m: number
@@ -123,10 +123,8 @@ export function generateKdfParams(salts?: { salt: Buffer; hkdfSalt: Buffer }): {
   hkdfSalt: string
   hkdfSaltBuffer: Buffer
 } {
-  const { memoryCost, timeCost, parallelism, saltLength, hkdfSaltLength } =
-    config.argon2.kdf
-  const saltBuffer = salts?.salt ?? generateSaltBuffer(saltLength)
-  const hkdfSaltBuffer = salts?.hkdfSalt ?? generateSaltBuffer(hkdfSaltLength)
+  const { memoryCost, timeCost, parallelism } = config.argon2.kdf
+  const { salt: saltBuffer, hkdfSalt: hkdfSaltBuffer } = salts
 
   return {
     algo: 'argon2id',

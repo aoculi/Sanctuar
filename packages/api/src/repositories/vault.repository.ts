@@ -75,7 +75,7 @@ export function findOrCreateVault(userId: string, newVaultId: string) {
 
 // Transactions are synchronous in bun:sqlite. An async callback would commit
 // at its first await, so nothing in here may be async.
-type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
+export type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 /**
  * Write to a vault, unless it was deleted with its account since the request was
@@ -244,56 +244,74 @@ function wasSavedBefore(
 export function saveManifest(
   userId: string,
   newVaultId: string,
-  prepare: (current: {
-    vaultId: string
-    version: number
-    etag: string | undefined
-  }) => Omit<ManifestRow, 'vaultId'>
+  prepare: PrepareManifest
 ) {
   return db.transaction(
-    (tx) => {
-      const { vault } = findOrCreateVaultIn(tx, userId, newVaultId)
-      const { vaultId } = vault
-      const stored = tx
-        .select()
-        .from(manifests)
-        .where(eq(manifests.vaultId, vaultId))
-        .get()
-
-      // The manifest's own version is the one clients see. The vault row can be
-      // behind if a save was interrupted before both were written together.
-      const manifest = prepare({
-        vaultId,
-        version: stored?.version ?? vault.version,
-        etag: stored?.etag
-      })
-
-      if (stored) {
-        if (wasSavedBefore(tx, vaultId, manifest, stored)) {
-          const error = new Error('This manifest was already saved before')
-          error.name = 'ValidationError'
-          throw error
-        }
-        addToHistory(tx, stored, manifest.updatedAt)
-      }
-
-      tx.insert(manifests)
-        .values({ vaultId, ...manifest })
-        .onConflictDoUpdate({ target: manifests.vaultId, set: manifest })
-        .run()
-      tx.update(vaults)
-        .set({
-          version: manifest.version,
-          bytesTotal: manifest.size,
-          updatedAt: manifest.updatedAt
-        })
-        .where(eq(vaults.vaultId, vaultId))
-        .run()
-
-      return { vaultId, manifest }
-    },
+    (tx) => saveManifestIn(tx, userId, newVaultId, prepare),
     { behavior: 'immediate' }
   )
+}
+
+export type PrepareManifest = (current: {
+  vaultId: string
+  version: number
+  etag: string | undefined
+  /** Names the vault key, see users.key_id */
+  keyId: string | null
+}) => Omit<ManifestRow, 'vaultId'>
+
+/** saveManifest() as part of a larger transaction */
+export function saveManifestIn(
+  tx: Transaction,
+  userId: string,
+  newVaultId: string,
+  prepare: PrepareManifest
+) {
+  const { vault } = findOrCreateVaultIn(tx, userId, newVaultId)
+  const { vaultId } = vault
+  const user = tx
+    .select({ keyId: users.keyId })
+    .from(users)
+    .where(eq(users.userId, userId))
+    .get()
+  const stored = tx
+    .select()
+    .from(manifests)
+    .where(eq(manifests.vaultId, vaultId))
+    .get()
+
+  // The manifest's own version is the one clients see. The vault row can be
+  // behind if a save was interrupted before both were written together.
+  const manifest = prepare({
+    vaultId,
+    version: stored?.version ?? vault.version,
+    etag: stored?.etag,
+    keyId: user?.keyId ?? null
+  })
+
+  if (stored) {
+    if (wasSavedBefore(tx, vaultId, manifest, stored)) {
+      const error = new Error('This manifest was already saved before')
+      error.name = 'ValidationError'
+      throw error
+    }
+    addToHistory(tx, stored, manifest.updatedAt)
+  }
+
+  tx.insert(manifests)
+    .values({ vaultId, ...manifest })
+    .onConflictDoUpdate({ target: manifests.vaultId, set: manifest })
+    .run()
+  tx.update(vaults)
+    .set({
+      version: manifest.version,
+      bytesTotal: manifest.size,
+      updatedAt: manifest.updatedAt
+    })
+    .where(eq(vaults.vaultId, vaultId))
+    .run()
+
+  return { vaultId, manifest }
 }
 
 /**

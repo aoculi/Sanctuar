@@ -65,6 +65,11 @@ export type LoginResponse = {
   created_at: number
   kdf: KdfParams
   wrapped_mk: string | null
+  /**
+   * Names the vault key (see deriveKeyId). null as long as it is the first one of
+   * the account, missing on older servers
+   */
+  key_id?: string | null
 }
 
 export const fetchLogin = (input: LoginInput) =>
@@ -109,6 +114,26 @@ export const fetchChangePassword = (
     signal: AbortSignal.timeout(60_000)
   }).then((r) => r.data)
 
+export type RekeyInput = ChangePasswordInput & {
+  key_id: string
+  previous_key_id: string | null
+  old_keys: string
+  etag: string
+  manifest: { version: number; nonce: string; ciphertext: string }
+}
+
+/**
+ * Changes the password and the vault key. Like fetchChangePassword().
+ * 409 with code `vault_changed`: another device saved meanwhile, nothing was done.
+ */
+export const fetchRekey = (token: string, input: RekeyInput) =>
+  apiClient<LoginResponse & { manifest_etag: string }>('/auth/rekey', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: input,
+    signal: AbortSignal.timeout(60_000)
+  }).then((r) => r.data)
+
 /** Deletes the account and everything the server stores for it */
 export const fetchDeleteAccount = (input: { auth_key: string }) =>
   apiClient<{ ok: boolean }>('/auth/delete', {
@@ -133,15 +158,21 @@ export const fetchActiveSessions = () =>
     (r) => r.data.sessions
   )
 
-/** Signs out another device */
-export const fetchEndSession = (id: string) =>
-  apiClient(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+/** One other device, or all but this one */
+export type EndSessionsTarget = { session_id: string } | { all_others: true }
 
-/** Signs out all devices but this one */
-export const fetchEndOtherSessions = () =>
-  apiClient<{ ended: number }>('/auth/sessions', { method: 'DELETE' }).then(
-    (r) => r.data.ended
-  )
+/**
+ * Signs out other devices. 0 if there was nothing left to end. Servers of earlier
+ * versions answer 404
+ */
+export const fetchEndSessions = (
+  input: { auth_key: string } & EndSessionsTarget
+) =>
+  apiClient<{ ended: number }>('/auth/sessions/end', {
+    method: 'POST',
+    body: input,
+    signal: AbortSignal.timeout(60_000)
+  }).then((r) => r.data)
 
 /** Takes the token because the stored session is already gone by then */
 export const fetchLogout = (token: string) =>

@@ -30,16 +30,25 @@ import {
 } from '../libs/login-key'
 import * as serverSecretRepository from '../repositories/server-secret.repository'
 import * as sessionRepository from '../repositories/session.repository'
+import * as devicePinRepository from '../repositories/device-pin.repository'
 import * as userRepository from '../repositories/user.repository'
+import * as vaultRepository from '../repositories/vault.repository'
+import {
+  newVaultId,
+  prepareManifest,
+  type UpsertManifestInput
+} from './vault.service'
 
 /** Proof that the user knows their password, depending on the auth scheme */
 export type Credentials = { password: string } | { loginKey: string }
 
-export type RegisterUserInput = { login: string } & (
-  | { password: string }
-  // The extension makes the salts, because it needs kdf_salt for the login key
-  | { loginKey: string; kdfSalt: Buffer; hkdfSalt: Buffer }
-)
+/** The extension makes the salts, because it needs kdfSalt for the login key */
+export interface RegisterUserInput {
+  login: string
+  loginKey: string
+  kdfSalt: Buffer
+  hkdfSalt: Buffer
+}
 
 export interface RegisterUserOutput {
   user_id: string
@@ -69,6 +78,17 @@ export interface ChangePasswordInput {
   wrappedMk: Buffer
 }
 
+/** For a change of the vault key along with the password */
+export interface RekeyInput {
+  keyId: string
+  /** The key that the account has until then */
+  previousKeyId: string | null
+  oldKeys: string
+  /** The vault, encrypted with the new key */
+  manifest: UpsertManifestInput
+  etag: string
+}
+
 export interface LoginUserOutput {
   user_id: string
   auth_scheme: number
@@ -83,6 +103,10 @@ export interface LoginUserOutput {
     p: number
   }
   wrapped_mk: string | null
+  /** Names the vault key. Null as long as it is the first one of the account */
+  key_id: string | null
+  /** After a change of the vault key: the ETag of the version saved with it */
+  manifest_etag?: string
 }
 
 export interface SessionOutput {
@@ -125,18 +149,16 @@ export const prelogin = async (login: string): Promise<PreloginOutput> => {
 /**
  * Register a new user
  * - Checks login availability
- * - Hashes the password with Argon2id (AUTH parameters), or the login key
- * - Generates KDF parameters for client-side UEK derivation, with the salts of
- *   the extension if it sent a login key
+ * - Hashes the login key
+ * - Adds the KDF parameters for client-side UEK derivation
  * - Stores user credentials securely
  * @throws Error if login already exists or registration fails
  */
 export const registerUser = async (
   input: RegisterUserInput
 ): Promise<RegisterUserOutput> => {
-  const { login } = input
+  const { login, loginKey, kdfSalt, hkdfSalt } = input
 
-  console.log('registerUser')
   // Check if login already exists
   const exists = await userRepository.loginExists(login)
   if (exists) {
@@ -146,17 +168,8 @@ export const registerUser = async (
   // Generate user ID
   const userId = `u_${nanoid(21)}`
 
-  // Argon2id generates its own salt
-  const usesLoginKey = 'loginKey' in input
-  const authScheme = usesLoginKey ? AUTH_SCHEME.LOGIN_KEY : AUTH_SCHEME.PASSWORD
-  const authHash = usesLoginKey
-    ? hashLoginKey(input.loginKey)
-    : await hashPassword(input.password)
-
-  // Generate KDF parameters for client-side UEK derivation
-  const kdfParams = generateKdfParams(
-    usesLoginKey ? { salt: input.kdfSalt, hkdfSalt: input.hkdfSalt } : undefined
-  )
+  // KDF parameters for client-side UEK derivation
+  const kdfParams = generateKdfParams({ salt: kdfSalt, hkdfSalt })
 
   // Get current timestamp
   const now = Date.now()
@@ -166,8 +179,8 @@ export const registerUser = async (
     await userRepository.createUser({
       userId,
       login,
-      authScheme,
-      authHash,
+      authScheme: AUTH_SCHEME.LOGIN_KEY,
+      authHash: hashLoginKey(loginKey),
       kdfAlgo: kdfParams.algo,
       kdfSalt: kdfParams.saltBuffer,
       kdfM: kdfParams.m,
@@ -183,7 +196,7 @@ export const registerUser = async (
     // Return only what client needs for UEK derivation
     return {
       user_id: userId,
-      auth_scheme: authScheme,
+      auth_scheme: AUTH_SCHEME.LOGIN_KEY,
       kdf: {
         algo: kdfParams.algo,
         salt: kdfParams.salt,
@@ -276,7 +289,8 @@ function formatLogin(
     expires_at: expiresAt,
     created_at: session.createdAt,
     kdf: formatKdfParams(user),
-    wrapped_mk: formatWrappedMk(user)
+    wrapped_mk: formatWrappedMk(user),
+    key_id: user.keyId
   }
 }
 
@@ -370,6 +384,9 @@ export const upgradeToLoginKey = async (
  * The extension encrypts the same master key with a key made from the new
  * password, so the vault itself does not change. All sessions end, including
  * the current one, which is replaced by the one in the result.
+ * @param rekey - Change the vault key as well: `wrappedMk` is then a new master key,
+ *   and the vault encrypted with it is saved as its next version. All of it happens
+ *   in one transaction, or nothing does.
  * @throws ForbiddenError if the current login key is wrong
  * @throws ConflictError if the account still uses a password, has no wrapped
  *   master key yet, was changed by another request at the same time, or if the
@@ -377,7 +394,8 @@ export const upgradeToLoginKey = async (
  */
 export const changePassword = async (
   input: ChangePasswordInput,
-  device: Device
+  device: Device,
+  rekey?: RekeyInput
 ): Promise<LoginUserOutput> => {
   const { userId, loginKey, newLoginKey, newKdfSalt, wrappedMk } = input
 
@@ -396,7 +414,17 @@ export const changePassword = async (
     throw createConflictError(ERROR_MESSAGES.WMK_NOT_REWRAPPED)
   }
 
+  // `oldKeys` was then made without the latest of them. The key only changes along
+  // with the login key, so this still holds in the transaction
+  if (rekey && rekey.previousKeyId !== user.keyId) {
+    throw createConflictError(ERROR_MESSAGES.CREDENTIALS_CHANGED)
+  }
+
+  // The ID is stored by the time it is compared
+  const prepare =
+    rekey && prepareManifest(rekey.manifest, rekey.etag, rekey.keyId)
   const prepared = await prepareSession(userId, device)
+  let manifestEtag: string | undefined
   const updated = userRepository.replaceUserCredentials(
     userId,
     user.authHash,
@@ -404,14 +432,35 @@ export const changePassword = async (
       authHash: hashLoginKey(newLoginKey),
       kdfSalt: newKdfSalt,
       wmkNonce: wrappedMk.subarray(0, 24),
-      wmkCiphertext: wrappedMk.subarray(24)
+      wmkCiphertext: wrappedMk.subarray(24),
+      ...(rekey && { keyId: rekey.keyId, oldKeys: rekey.oldKeys })
     },
-    prepared.session
+    prepared.session,
+    rekey &&
+      ((tx) => {
+        const { manifest } = vaultRepository.saveManifestIn(
+          tx,
+          userId,
+          newVaultId(),
+          (current) => {
+            if (current.etag !== rekey.etag) {
+              throw createConflictError(ERROR_MESSAGES.VAULT_CHANGED)
+            }
+            return prepare!(current)
+          }
+        )
+        manifestEtag = manifest.etag
+        // Each of them opens the old key
+        devicePinRepository.deleteDevicePinsIn(tx, userId)
+      })
   )
   if (!updated) throw createConflictError(ERROR_MESSAGES.CREDENTIALS_CHANGED)
 
   console.log(`Password changed for user: ${userId}`)
-  return formatLogin(updated, prepared)
+  return {
+    ...formatLogin(updated, prepared),
+    ...(manifestEtag && { manifest_etag: manifestEtag })
+  }
 }
 
 /**
@@ -460,20 +509,43 @@ export const listSessions = async (
 }
 
 /**
- * End one of the user's other sessions
- * @throws ConflictError for the current session, which logs out instead
- * @returns False if the user has no such active session
+ * Sign out other devices of an account with a login key
+ * @param sessionId - The session to end. All but the current one if undefined
+ * @throws ForbiddenError if the login key is wrong
+ * @throws ConflictError if the account still uses a password, if its login or the
+ *   current session changed at the same time, or for the current session, which
+ *   logs out instead
+ * @returns How many sessions were ended. 0 if the user has no such active session
  */
-export const endSession = async (
+export const endOtherSessions = async (
   userId: string,
   currentJwtId: string,
-  sessionId: string
-): Promise<boolean> => {
+  loginKey: string,
+  sessionId?: string
+): Promise<number> => {
+  const user = await userRepository.findUserById(userId)
+  if (!user) throw createForbiddenError()
+  if (user.authScheme !== AUTH_SCHEME.LOGIN_KEY) {
+    throw createConflictError(ERROR_MESSAGES.UPGRADE_REQUIRED)
+  }
+  if (!verifyLoginKey(user.authHash, loginKey)) throw createForbiddenError()
+
   const current = await sessionRepository.findSessionByJwtId(currentJwtId)
-  if (current?.sessionId === sessionId) {
+  if (sessionId !== undefined && current?.sessionId === sessionId) {
     throw createConflictError(ERROR_MESSAGES.USE_LOGOUT)
   }
-  return sessionRepository.revokeUserSession(userId, sessionId)
+
+  const ended = sessionRepository.revokeOtherSessions(
+    userId,
+    user.authHash,
+    currentJwtId,
+    sessionId
+  )
+  if (ended === undefined) {
+    throw createConflictError(ERROR_MESSAGES.CREDENTIALS_CHANGED)
+  }
+  console.log(`${ended} other sessions ended for user: ${userId}`)
+  return ended
 }
 
 /**

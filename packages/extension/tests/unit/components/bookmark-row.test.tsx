@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import BookmarkRow from '@/components/parts/Bookmarks/BookmarkRow'
 import type { Bookmark } from '@/lib/types'
@@ -19,8 +19,10 @@ function renderRow(picture: string) {
 }
 
 describe('BookmarkRow icon', () => {
-  it.each(['', '  '])(
-    'contacts no site when the bookmark has no stored icon',
+  const REMOTE = 'https://private.example/icon.png'
+
+  it.each(['', '  ', REMOTE, '//private.example/icon.png', 'data:text/html,x'])(
+    'contacts no site when the bookmark has no stored icon (%j)',
     (picture) => {
       const row = renderRow(picture)
       expect(row.querySelector('img')).toBeNull()
@@ -31,5 +33,28 @@ describe('BookmarkRow icon', () => {
   it('shows the stored icon', () => {
     const icon = 'data:image/png;base64,iVBORw0KGgo='
     expect(renderRow(icon).querySelector('img')).toHaveAttribute('src', icon)
+  })
+
+  describe('in Chrome', () => {
+    const { runtime } = chrome
+    beforeEach(() => {
+      Object.assign(chrome, {
+        runtime: {
+          getManifest: () => ({ permissions: ['favicon'] }),
+          getURL: (path: string) => `chrome-extension://id/${path}`
+        }
+      })
+    })
+    afterEach(() => void Object.assign(chrome, { runtime }))
+
+    it.each(['', REMOTE])(
+      'shows what the browser remembers (%j)',
+      (picture) => {
+        expect(renderRow(picture).querySelector('img')).toHaveAttribute(
+          'src',
+          'chrome-extension://id/_favicon/?pageUrl=https%3A%2F%2Fprivate.example%2Fpage&size=32'
+        )
+      }
+    )
   })
 })

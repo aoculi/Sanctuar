@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
+import { addPasswordAccount } from '../../helpers/auth'
 import { testUsers } from '../../helpers/fixtures'
 import { clearDatabase, createTestDatabase } from '../../helpers/setup'
 import { generateHeaders } from '../../helpers/utils'
@@ -55,7 +56,7 @@ describe('GET /vault/manifest', () => {
     clearDatabase(sqlite)
     clearRateLimits()
     // Register and login
-    await client.auth.register.$post({ json: testUsers.alice })
+    await addPasswordAccount(sqlite, testUsers.alice)
     const loginRes = await client.auth.login.$post({
       json: testUsers.alice
     })
@@ -178,7 +179,7 @@ describe('GET /vault/manifest', () => {
     const aliceManifest: any = await aliceRes.json()
 
     // Register and login as bob
-    await client.auth.register.$post({ json: testUsers.bob })
+    await addPasswordAccount(sqlite, testUsers.bob)
     const bobLoginRes = await client.auth.login.$post({
       json: testUsers.bob
     })

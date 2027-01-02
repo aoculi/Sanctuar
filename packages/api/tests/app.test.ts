@@ -2,6 +2,7 @@
 // body limits
 import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { config } from '../src/config'
+import { addPasswordAccount } from './helpers/auth'
 import { testUsers } from './helpers/fixtures'
 import { clearDatabase, createTestDatabase } from './helpers/setup'
 
@@ -80,7 +81,7 @@ describe('API server', () => {
   })
 
   it('still accepts a chunked login', async () => {
-    await post('/auth/register', JSON.stringify(testUsers.alice))
+    await addPasswordAccount(sqlite, testUsers.alice)
     const res = await post(
       '/auth/login',
       chunked(JSON.stringify(testUsers.alice))
@@ -129,7 +130,7 @@ describe('API server', () => {
   })
 
   it('accepts a manifest of the maximum size but nothing much larger', async () => {
-    await post('/auth/register', JSON.stringify(testUsers.alice))
+    await addPasswordAccount(sqlite, testUsers.alice)
     const login = await post('/auth/login', JSON.stringify(testUsers.alice))
     const { token } = (await login.json()) as { token: string }
 
