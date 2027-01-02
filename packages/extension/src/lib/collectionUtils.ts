@@ -20,7 +20,7 @@ export type CollectionTreeNode = {
 /**
  * Sort collections by manual order, falling back to alphabetical
  */
-function sortByOrder(collections: Collection[]): Collection[] {
+export function sortByOrder(collections: Collection[]): Collection[] {
   if (!collections || collections.length === 0) return []
   return [...collections].sort((a, b) => {
     const orderA = a.order ?? Number.MAX_SAFE_INTEGER

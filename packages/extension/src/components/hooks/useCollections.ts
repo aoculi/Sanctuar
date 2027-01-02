@@ -161,46 +161,6 @@ export function useCollections() {
     [manifest, validateCollection, save]
   )
 
-  const deleteCollection = useCallback(
-    async (id: string) => {
-      if (!manifest) return
-
-      const collections = manifest.collections || []
-
-      // Check if collection has children
-      const hasChildren = collections.some((c) => c.parentId === id)
-      if (hasChildren) {
-        throw new Error(
-          'Cannot delete collection with child collections. Please move or delete child collections first.'
-        )
-      }
-
-      // Remove collection from collections array
-      const updatedCollections = collections.filter(
-        (collection) => collection.id !== id
-      )
-
-      // Remove collectionId from all bookmarks that reference this collection.
-      // Does not set updated_at: this is not an edit, and must not win over one
-      // made on another device (see lib/conflictResolution)
-      const updatedItems = (manifest.items || []).map((item) => {
-        if (item.collectionId === id) {
-          // Remove collectionId property by creating a new object without it
-          const { collectionId, ...rest } = item
-          return rest
-        }
-        return item
-      })
-
-      await save({
-        ...manifest,
-        collections: updatedCollections,
-        items: updatedItems
-      })
-    },
-    [manifest, save]
-  )
-
   const getCollection = useCallback(
     (id: string): Collection | undefined => {
       return manifest?.collections?.find((collection) => collection.id === id)
@@ -240,7 +200,6 @@ export function useCollections() {
     collections: manifest?.collections || [],
     createCollection,
     updateCollection,
-    deleteCollection,
     getCollection,
     reorderCollections
   }

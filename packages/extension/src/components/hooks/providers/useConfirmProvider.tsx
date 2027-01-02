@@ -24,9 +24,15 @@ export type ConfirmOptions = {
   signal?: AbortSignal
 }
 
+type Choices<T extends string> = Omit<ConfirmOptions, 'confirmLabel'> & {
+  choices: { value: T; label: string }[]
+}
 type Confirm = (options: ConfirmOptions) => Promise<boolean>
+/** @returns null if it was cancelled */
+type Choose = <T extends string>(options: Choices<T>) => Promise<T | null>
 
 export const ConfirmContext = createContext<Confirm | null>(null)
+const ChooseContext = createContext<Choose | null>(null)
 
 /** Ask before doing something: `if (await confirm({ … })) …` */
 export function useConfirm() {
@@ -37,39 +43,57 @@ export function useConfirm() {
   return context
 }
 
-export function ConfirmProvider({ children }: { children: ReactNode }) {
-  const [options, setOptions] = useState<ConfirmOptions | null>(null)
-  const [isOpen, setIsOpen] = useState(false)
-  const resolveRef = useRef<((confirmed: boolean) => void) | null>(null)
+/** Ask which of several things to do */
+export function useChoose() {
+  const context = useContext(ChooseContext)
+  if (!context) {
+    throw new Error('useChoose must be used within a ConfirmProvider')
+  }
+  return context
+}
 
-  const confirm = useCallback<Confirm>((nextOptions) => {
-    resolveRef.current?.(false)
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [options, setOptions] = useState<Choices<string> | null>(null)
+  const [isOpen, setIsOpen] = useState(false)
+  const resolveRef = useRef<((choice: string | null) => void) | null>(null)
+
+  const ask = useCallback((nextOptions: Choices<string>) => {
+    resolveRef.current?.(null)
     setOptions(nextOptions)
     setIsOpen(true)
-    return new Promise<boolean>((resolve) => {
+    return new Promise<string | null>((resolve) => {
       resolveRef.current = resolve
       nextOptions.signal?.addEventListener('abort', () => {
         // Unless it is another question by now
-        if (resolveRef.current === resolve) answerRef.current(false)
+        if (resolveRef.current === resolve) answerRef.current(null)
       })
     })
   }, [])
+  const confirm = useCallback<Confirm>(
+    async ({ confirmLabel, ...rest }) => {
+      const choices = [{ value: 'confirm', label: confirmLabel }]
+      return (await ask({ ...rest, choices })) !== null
+    },
+    [ask]
+  )
 
-  const answer = (confirmed: boolean) => {
+  const answer = (choice: string | null) => {
     setIsOpen(false)
-    resolveRef.current?.(confirmed)
+    resolveRef.current?.(choice)
     resolveRef.current = null
   }
   const answerRef = useLatest(answer)
 
   return (
     <ConfirmContext.Provider value={confirm}>
-      {children}
+      <ChooseContext.Provider value={ask as Choose}>
+        {children}
+      </ChooseContext.Provider>
       <Dialog
         title={options?.title ?? ''}
         description={options?.description}
         open={isOpen}
-        onClose={() => answer(false)}
+        onClose={() => answer(null)}
         width={380}
         showCloseButton={false}
       >
@@ -79,13 +103,15 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             type='button'
             variant='ghost'
             color='light'
-            onClick={() => answer(false)}
+            onClick={() => answer(null)}
           >
             {options?.cancelLabel ?? 'Cancel'}
           </Button>
-          <Button type='button' onClick={() => answer(true)}>
-            {options?.confirmLabel}
-          </Button>
+          {options?.choices.map(({ value, label }) => (
+            <Button key={value} type='button' onClick={() => answer(value)}>
+              {label}
+            </Button>
+          ))}
         </div>
       </Dialog>
     </ConfirmContext.Provider>

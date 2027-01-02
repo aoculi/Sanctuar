@@ -19,8 +19,8 @@
  *   many is easy to delete again; a lost edit cannot be recovered. Adding
  *   something to a tag or collection counts as editing it. These do not count:
  *   a new `order`, `updated_at` or `picture` (the icon, which the extension sets
- *   by itself), and a bookmark losing its tag or collection because that tag or
- *   collection was deleted.
+ *   by itself), and a bookmark losing its tag or collection, or a collection
+ *   moving up, because the tag or collection it was in was deleted.
  * - Moved on one side, while the other deleted the collection it was in: moved.
  *
  * The trash is merged with the list, as one set of bookmarks:
@@ -31,7 +31,8 @@
  * - Deleted for good on one side, and not restored on the other: gone.
  *
  * Links are then repaired: bookmarks lose the tags and collections the merge
- * deleted, and a collection whose parent is gone moves to the top level.
+ * deleted, and a collection whose parent is gone moves up to the closest one that
+ * is still there, or to the top level.
  */
 import {
   asLive,
@@ -141,6 +142,46 @@ function undoUnlink(
   }
 }
 
+/** The closest collection above that `has` accepts */
+function getAncestor(
+  parentId: string | undefined,
+  before: Map<string, Collection>,
+  has: (id: string) => boolean
+): string | undefined {
+  const seen = new Set<string>()
+  while (parentId && !has(parentId)) {
+    if (seen.has(parentId)) return undefined
+    seen.add(parentId)
+    parentId = before.get(parentId)?.parentId
+  }
+  return parentId || undefined
+}
+
+/**
+ * Put collections back in the one they only left because it was deleted. What
+ * does not survive the merge is left again by `repairParents`.
+ */
+function undoMoveUp(base: Side, side: Side): Side {
+  const collections = new Map(
+    [...side.collections].map(([id, collection]): [string, Collection] => {
+      const parentId = base.collections.get(id)?.parentId
+      if (
+        !parentId ||
+        side.collections.has(parentId) ||
+        !base.collections.has(parentId)
+      ) {
+        return [id, collection]
+      }
+      const above = getAncestor(parentId, base.collections, (ancestor) =>
+        side.collections.has(ancestor)
+      )
+      const onlyMovedUp = (collection.parentId || undefined) === above
+      return [id, onlyMovedUp ? { ...collection, parentId } : collection]
+    })
+  )
+  return { ...side, collections }
+}
+
 /** Ids of the tags and collections that `side` put something new in */
 function newlyUsed(base: Side, side: Side): Set<string> {
   const used = new Set<string>()
@@ -237,8 +278,19 @@ function mergeList<T extends Entry>(
   return merged
 }
 
-/** Move collections to the top level when their parent is gone or a loop */
-function repairParents(collections: Map<string, Collection>) {
+/** Move collections up when their parent is gone, or to the top level in a loop */
+function repairParents(
+  collections: Map<string, Collection>,
+  before: Map<string, Collection>
+) {
+  for (const { parentId, ...collection } of [...collections.values()]) {
+    if (!parentId || collections.has(parentId)) continue
+    const above = getAncestor(parentId, before, (id) => collections.has(id))
+    collections.set(
+      collection.id,
+      above ? { ...collection, parentId: above } : collection
+    )
+  }
   for (const collection of collections.values()) {
     const seen = new Set([collection.id])
     let parentId = collection.parentId
@@ -246,10 +298,7 @@ function repairParents(collections: Map<string, Collection>) {
       seen.add(parentId)
       parentId = collections.get(parentId)?.parentId
     }
-    const isLoop = parentId === collection.id
-    const isOrphan =
-      !!collection.parentId && !collections.has(collection.parentId)
-    if (isLoop || isOrphan) {
+    if (parentId === collection.id) {
       const { parentId: _, ...topLevel } = collection
       collections.set(collection.id, topLevel)
     }
@@ -298,7 +347,10 @@ export function undoRollback(
  */
 export function threeWayMerge(input: ThreeWayMergeInput): ConflictResolution {
   const base = toSide(input.base)
-  const sides = { local: toSide(input.local), remote: toSide(input.remote) }
+  const sides = {
+    local: undoMoveUp(base, toSide(input.local)),
+    remote: undoMoveUp(base, toSide(input.remote))
+  }
   const conflicts: string[] = []
   let bothReordered = false
   const conflictIn = (kind: string) => (id: string, field: string) => {
@@ -330,7 +382,7 @@ export function threeWayMerge(input: ThreeWayMergeInput): ConflictResolution {
     editedOrUsed,
     conflictIn('collection')
   )
-  repairParents(collections)
+  repairParents(collections, base.collections)
 
   const deletedOn = (side: Side): Deleted => ({
     tags: missingFrom(base.tags, side.tags),
