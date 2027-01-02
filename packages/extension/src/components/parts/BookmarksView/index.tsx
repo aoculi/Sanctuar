@@ -1,5 +1,5 @@
 import { BookmarkPlus } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useMemo, useRef, useState } from 'react'
 
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
@@ -36,7 +36,7 @@ interface BookmarksViewProps {
 }
 
 export default function BookmarksView({
-  searchQuery,
+  searchQuery: typedQuery,
   selectedTags: requestedTags,
   onSearchChange,
   onSelectedTagsChange
@@ -58,6 +58,8 @@ export default function BookmarksView({
       ),
     [requestedTags, manifest]
   )
+  // Typing comes first: the results follow as soon as they are ready
+  const searchQuery = useDeferredValue(typedQuery)
   const visibleBookmarks = useMemo(
     () =>
       filterVisibleBookmarks(manifest?.items ?? [], {
@@ -120,7 +122,7 @@ export default function BookmarksView({
       {/* Top section - full width */}
       <div className={styles.topSection}>
         <SmartSearch
-          searchQuery={searchQuery}
+          searchQuery={typedQuery}
           selectedTags={selectedTags}
           onSearchChange={onSearchChange}
           onSelectedTagsChange={onSelectedTagsChange}
@@ -194,9 +196,7 @@ export default function BookmarksView({
                 />
               )}
               <PinnedList
-                searchQuery={searchQuery}
-                selectedTags={selectedTags}
-                selectedCollectionId={selectedCollectionId}
+                bookmarks={visibleBookmarks}
                 sort={sort}
                 open={pinnedOpen}
                 onOpenChange={setPinnedOpen}
@@ -206,9 +206,7 @@ export default function BookmarksView({
                 onToggleSelect={handleToggleSelect}
               />
               <BookmarkList
-                searchQuery={searchQuery}
-                selectedTags={selectedTags}
-                selectedCollectionId={selectedCollectionId}
+                bookmarks={visibleBookmarks}
                 sort={sort}
                 onEdit={setEditingBookmark}
                 onAddTags={tagModal.openForBookmark}

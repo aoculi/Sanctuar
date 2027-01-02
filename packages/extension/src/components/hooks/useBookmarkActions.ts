@@ -28,11 +28,23 @@ export function useBookmarkActions() {
     try {
       await updateBookmark(bookmark.id, { pinned: !bookmark.pinned })
       // The row moved to the other list
-      recoverFocus(() =>
-        findRows()
-          .find((row) => row.dataset.bookmarkRow === bookmark.id)
-          ?.querySelector<HTMLElement>('[data-action="pin"]')
-      )
+      recoverFocus(() => {
+        const row = findRows().find(
+          (row) => row.dataset.bookmarkRow === bookmark.id
+        )
+        const link = row?.querySelector<HTMLElement>('a')
+        // Far from the screen, a row gets its buttons once it has the focus
+        const toPin = (framesLeft: number) => {
+          const pin = row?.querySelector<HTMLElement>('[data-action="pin"]')
+          if (pin) pin.focus()
+          else if (framesLeft > 0 && document.activeElement === link) {
+            requestAnimationFrame(() => toPin(framesLeft - 1))
+          }
+        }
+        link?.focus()
+        toPin(30)
+        return null
+      })
     } catch (error) {
       toast.error(`Failed to update bookmark: ${errorText(error)}`)
     }

@@ -24,6 +24,8 @@ interface BookmarkRowProps {
   getDragIds?: () => string[]
   selected?: boolean
   onToggleSelect?: () => void
+  /** Far from the screen: only what can be read, found and followed */
+  isLight?: boolean
 }
 
 export default function BookmarkRow({
@@ -35,7 +37,8 @@ export default function BookmarkRow({
   onDelete,
   getDragIds,
   selected = false,
-  onToggleSelect
+  onToggleSelect,
+  isLight: isFar = false
 }: BookmarkRowProps) {
   const tagMap = useMemo(() => createTagMap(tags), [tags])
   const hostname = getHostname(bookmark.url)
@@ -59,11 +62,13 @@ export default function BookmarkRow({
   const title = bookmark.title || '(Untitled)'
   // Saved by an earlier version: the browser won't run it from here
   const isBlocked = isBookmarklet(bookmark.url)
+  // Without a link, the checkbox and buttons are all that Tab can reach
+  const isLight = isFar && !isBlocked
 
   const content = (
     <>
       <div className={styles.favicon}>
-        {faviconUrl ? (
+        {isLight ? null : faviconUrl ? (
           <img
             src={faviconUrl}
             alt=''
@@ -89,19 +94,21 @@ export default function BookmarkRow({
 
   return (
     <div
-      className={`${styles.wrapper} ${selected ? styles.selected : ''}`}
+      className={`${styles.wrapper} ${selected ? styles.selected : ''} ${isLight ? styles.light : ''}`}
       data-bookmark-row={bookmark.id}
       draggable
       onDragStart={handleDragStart}
     >
       <div className={styles.leftSection}>
-        <div className={styles.checkboxWrapper}>
-          <Checkbox
-            checked={selected}
-            onChange={onToggleSelect}
-            aria-label={`Select ${title}`}
-          />
-        </div>
+        {!isLight && (
+          <div className={styles.checkboxWrapper}>
+            <Checkbox
+              checked={selected}
+              onChange={onToggleSelect}
+              aria-label={`Select ${title}`}
+            />
+          </div>
+        )}
       </div>
 
       <div className={styles.component}>
@@ -119,57 +126,59 @@ export default function BookmarkRow({
           </a>
         )}
 
-        <div className={styles.rightSection}>
-          <div className={styles.tags}>
-            {bookmarkTags.map((tag) => (
-              <TagItem
-                key={tag.id}
-                tagId={tag.id}
-                tagName={tag.name}
-                tags={tags}
-                size='small'
-              />
-            ))}
-            {remainingTags > 0 && (
-              <span className={styles.tagMore}>+{remainingTags}</span>
-            )}
-          </div>
+        {!isLight && (
+          <div className={styles.rightSection}>
+            <div className={styles.tags}>
+              {bookmarkTags.map((tag) => (
+                <TagItem
+                  key={tag.id}
+                  tagId={tag.id}
+                  tagName={tag.name}
+                  tags={tags}
+                  size='small'
+                />
+              ))}
+              {remainingTags > 0 && (
+                <span className={styles.tagMore}>+{remainingTags}</span>
+              )}
+            </div>
 
-          <div className={styles.actions}>
-            <ActionBtn
-              icon={Plus}
-              label='Tags'
-              size='sm'
-              onClick={onAddTags}
-              title='Add tags'
-              aria-label={`Add tags to ${title}`}
-            />
-            <ActionBtn
-              icon={bookmark.pinned ? PinOff : Pin}
-              active={bookmark.pinned}
-              size='sm'
-              onClick={onTogglePin}
-              title={bookmark.pinned ? 'Unpin' : 'Pin'}
-              aria-label={`${bookmark.pinned ? 'Unpin' : 'Pin'} ${title}`}
-              data-action='pin'
-            />
-            <ActionBtn
-              icon={Edit}
-              size='sm'
-              onClick={onEdit}
-              title='Edit'
-              aria-label={`Edit ${title}`}
-            />
-            <ActionBtn
-              icon={Trash2}
-              danger
-              size='sm'
-              onClick={onDelete}
-              title='Delete'
-              aria-label={`Delete ${title}`}
-            />
+            <div className={styles.actions}>
+              <ActionBtn
+                icon={Plus}
+                label='Tags'
+                size='sm'
+                onClick={onAddTags}
+                title='Add tags'
+                aria-label={`Add tags to ${title}`}
+              />
+              <ActionBtn
+                icon={bookmark.pinned ? PinOff : Pin}
+                active={bookmark.pinned}
+                size='sm'
+                onClick={onTogglePin}
+                title={bookmark.pinned ? 'Unpin' : 'Pin'}
+                aria-label={`${bookmark.pinned ? 'Unpin' : 'Pin'} ${title}`}
+                data-action='pin'
+              />
+              <ActionBtn
+                icon={Edit}
+                size='sm'
+                onClick={onEdit}
+                title='Edit'
+                aria-label={`Edit ${title}`}
+              />
+              <ActionBtn
+                icon={Trash2}
+                danger
+                size='sm'
+                onClick={onDelete}
+                title='Delete'
+                aria-label={`Delete ${title}`}
+              />
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   )

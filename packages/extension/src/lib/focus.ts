@@ -1,21 +1,46 @@
+/** The page can be updated a little after the action is done */
+const RECOVER_MS = 500
+
+function isFocusLost(): boolean {
+  const active = document.activeElement
+  return (
+    !active ||
+    active === document.body ||
+    !active.isConnected ||
+    // A dialog that is fading out
+    !!active.closest('[role="dialog"][data-state="closed"]')
+  )
+}
+
+let stopRecovering = () => {}
+
 /**
  * Some actions remove the button they were started from, which sends keyboard
  * users back to the top of the page. Once the page is updated, move the focus
- * to `getTarget()` instead, unless it is already somewhere useful.
+ * to `getTarget()` instead, unless it is already somewhere useful or the user
+ * has gone on.
  */
 export function recoverFocus(
   getTarget: () => HTMLElement | null | undefined
 ): void {
-  requestAnimationFrame(() => {
-    const active = document.activeElement
-    const isLost =
-      !active ||
-      active === document.body ||
-      !active.isConnected ||
-      // A dialog that is fading out
-      !!active.closest('[role="dialog"][data-state="closed"]')
-    if (isLost) getTarget()?.focus()
-  })
+  stopRecovering()
+  const end = performance.now() + RECOVER_MS
+  const goneOn = new AbortController()
+  stopRecovering = () => goneOn.abort()
+  for (const type of ['keydown', 'pointerdown']) {
+    document.addEventListener(type, stopRecovering, {
+      capture: true,
+      signal: goneOn.signal
+    })
+  }
+
+  const check = () => {
+    if (goneOn.signal.aborted) return
+    if (isFocusLost()) getTarget()?.focus()
+    if (performance.now() < end) requestAnimationFrame(check)
+    else goneOn.abort()
+  }
+  requestAnimationFrame(check)
 }
 
 const TABBABLE = 'a[href], button, input, select, textarea, [tabindex]'

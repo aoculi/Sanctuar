@@ -134,7 +134,9 @@ export default function BookmarkForm({
   const hasChanges = useMemo(() => {
     const saved = { ...emptyFormData, ...initialData }
     return (Object.keys(emptyFormData) as (keyof BookmarkFormData)[]).some(
-      (key) => JSON.stringify(form[key]) !== JSON.stringify(saved[key])
+      // A field that was never filled in is the same as an empty one
+      (key) =>
+        JSON.stringify(form[key] || '') !== JSON.stringify(saved[key] || '')
     )
   }, [form, initialData])
   const leave = useCloseGuard({ hasChanges, isSaving: isSubmitting })

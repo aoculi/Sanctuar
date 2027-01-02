@@ -20,7 +20,8 @@ vi.mock(
     (await import('../../helpers/manifest-provider')).manifestProviderMock
 )
 
-const ask = () => screen.queryByRole('dialog', { name: 'Discard your changes?' })
+const ask = () =>
+  screen.queryByRole('dialog', { name: 'Discard your changes?' })
 
 const WAYS_OUT: [string, (user: UserEvent) => Promise<void>][] = [
   ['Escape', (user) => user.keyboard('{Escape}')],
@@ -65,7 +66,9 @@ describe.each(WAYS_OUT)('leaving a form with %s', (_, leave) => {
   it('closes a new bookmark at once when nothing was typed', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 })
     showLibrary()
-    await user.click(screen.getAllByRole('button', { name: /add bookmark/i })[0]!)
+    await user.click(
+      screen.getAllByRole('button', { name: /add bookmark/i })[0]!
+    )
     await screen.findByRole('dialog', { name: 'Add Bookmark' })
 
     await leave(user)
@@ -75,7 +78,9 @@ describe.each(WAYS_OUT)('leaving a form with %s', (_, leave) => {
   it('asks first when something was typed, and keeps it', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 })
     showLibrary()
-    await user.click(screen.getAllByRole('button', { name: /add bookmark/i })[0]!)
+    await user.click(
+      screen.getAllByRole('button', { name: /add bookmark/i })[0]!
+    )
     await user.type(await screen.findByLabelText('Note'), 'a long note')
 
     await leave(user)

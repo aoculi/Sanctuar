@@ -166,6 +166,11 @@
   }
 }
 
+/* As high and as wide as with the checkbox and the rest */
+.light .leftSection {
+  width: 31px;
+}
+
 /* Narrow list (the lists are the containers): tags and actions go below */
 @container (max-width: 520px) {
   .component {
@@ -194,5 +199,9 @@
     opacity: 1;
     width: auto;
     margin-left: auto;
+  }
+  /* Room for the actions that it will show */
+  .light .component {
+    padding-bottom: 37px;
   }
 }

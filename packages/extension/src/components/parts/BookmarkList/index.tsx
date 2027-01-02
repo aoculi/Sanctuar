@@ -1,23 +1,24 @@
-import { useMemo } from 'react'
+import { memo, type RefObject, useMemo } from 'react'
 
-import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
-import { useBookmarkActions } from '@/components/hooks/useBookmarkActions'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useDragReorder, type SimpleDropZone } from '@/components/hooks/useDragReorder'
+import { useLatest } from '@/components/hooks/useLatest'
+import { useNearRows } from '@/components/hooks/useNearRows'
 import { useTags } from '@/components/hooks/useTags'
 import { sortBookmarks, type BookmarkSort } from '@/lib/bookmarkSort'
 import type { Bookmark } from '@/lib/types'
-import { filterVisibleBookmarks } from '@/lib/visibleBookmarks'
 
-import BookmarkRow from '@/components/parts/Bookmarks/BookmarkRow'
+import LibraryRow, {
+  type LibraryRowProps,
+  useRowActions
+} from '@/components/parts/Bookmarks/LibraryRow'
 
 import styles from './styles.module.css'
 
 interface BookmarkListProps {
-  searchQuery: string
-  selectedTags: string[]
-  selectedCollectionId: string | null
+  /** What the library shows, pinned ones included */
+  bookmarks: Bookmark[]
   /** Rows can only be reordered by hand in 'manual' */
   sort?: BookmarkSort
   onEdit?: (bookmark: Bookmark) => void
@@ -27,19 +28,21 @@ interface BookmarkListProps {
 }
 
 export default function BookmarkList({
-  searchQuery,
-  selectedTags,
-  selectedCollectionId,
+  bookmarks,
   sort = 'manual',
   onEdit,
   onAddTags,
   selectedIds = new Set(),
   onToggleSelect
 }: BookmarkListProps) {
-  const { bookmarks, reorderBookmarks } = useBookmarks()
-  const { togglePin, removeBookmark } = useBookmarkActions()
+  const { reorderBookmarks } = useBookmarks()
   const { tags } = useTags()
-  const { settings } = useSettings()
+  const actions = useRowActions({
+    onEdit,
+    onAddTags,
+    selectedIds,
+    onToggleSelect
+  })
   const toast = useToast()
   const canReorder = sort === 'manual'
 
@@ -55,25 +58,15 @@ export default function BookmarkList({
     getDropZoneForTarget
   } = useDragReorder<SimpleDropZone>()
 
-  const filteredBookmarks = useMemo(() => {
-    const filtered = filterVisibleBookmarks(bookmarks, {
-      tags,
-      searchQuery,
-      selectedTags,
-      collectionId: selectedCollectionId,
-      showHidden: settings.showHiddenBookmarks
-    }).filter((bookmark) => !bookmark.pinned)
-
-    return sortBookmarks(filtered, sort)
-  }, [
-    bookmarks,
-    tags,
-    searchQuery,
-    selectedTags,
-    selectedCollectionId,
-    settings.showHiddenBookmarks,
-    sort
-  ])
+  const filteredBookmarks = useMemo(
+    () =>
+      sortBookmarks(
+        bookmarks.filter((bookmark) => !bookmark.pinned),
+        sort
+      ),
+    [bookmarks, sort]
+  )
+  const { listRef, shownRows, isNear } = useNearRows(filteredBookmarks)
 
   const handleDrop = async (e: React.DragEvent, targetId: string) => {
     e.preventDefault()
@@ -105,46 +98,83 @@ export default function BookmarkList({
     clearDragState()
   }
 
-  const getDropZoneClass = (bookmarkId: string) => {
-    const zone = getDropZoneForTarget(bookmarkId)
-    if (!zone) return ''
-    return zone === 'above' ? styles.dropAbove : styles.dropBelow
-  }
+  const drag = useLatest({
+    canReorder,
+    handleDragStart,
+    handleDragOver,
+    handleDragLeave,
+    handleDrop,
+    handleDragEnd
+  })
 
   if (filteredBookmarks.length === 0) {
     return null
   }
 
   return (
-    <div className={styles.component}>
-      {filteredBookmarks.map((bookmark: Bookmark) => (
-        <div
+    <div ref={listRef} className={styles.component}>
+      {shownRows.map((bookmark: Bookmark, index) => (
+        <ListItem
           key={bookmark.id}
-          className={`${styles.itemWrapper} ${isDragging(bookmark.id) ? styles.dragging : ''} ${getDropZoneClass(bookmark.id)}`}
-          draggable
-          onDragStart={() => canReorder && handleDragStart(bookmark.id)}
-          onDragOver={(e) => canReorder && handleDragOver(e, bookmark.id)}
-          onDragLeave={handleDragLeave}
-          onDrop={(e) => handleDrop(e, bookmark.id)}
-          onDragEnd={handleDragEnd}
-        >
-          <BookmarkRow
-            bookmark={bookmark}
-            tags={tags}
-            onTogglePin={() => togglePin(bookmark)}
-            onEdit={onEdit ? () => onEdit(bookmark) : undefined}
-            onDelete={() => removeBookmark(bookmark)}
-            onAddTags={onAddTags ? () => onAddTags(bookmark) : undefined}
-            getDragIds={() =>
-              selectedIds.has(bookmark.id) ? [...selectedIds] : [bookmark.id]
-            }
-            selected={selectedIds.has(bookmark.id)}
-            onToggleSelect={
-              onToggleSelect ? () => onToggleSelect(bookmark.id) : undefined
-            }
-          />
-        </div>
+          bookmark={bookmark}
+          tags={tags}
+          selected={selectedIds.has(bookmark.id)}
+          isLight={!isNear(index)}
+          actions={actions}
+          isDragged={isDragging(bookmark.id)}
+          dropZone={getDropZoneForTarget(bookmark.id)}
+          drag={drag}
+        />
       ))}
     </div>
   )
 }
+
+interface DragHandlers {
+  canReorder: boolean
+  handleDragStart: (id: string) => void
+  handleDragOver: (e: React.DragEvent, id: string) => void
+  handleDragLeave: () => void
+  handleDrop: (e: React.DragEvent, id: string) => void
+  handleDragEnd: () => void
+}
+
+interface ListItemProps extends LibraryRowProps {
+  isDragged: boolean
+  dropZone: SimpleDropZone | null
+  /** An object that never changes, so that only changed rows are drawn again */
+  drag: RefObject<DragHandlers>
+}
+
+const ListItem = memo(function ListItem({
+  isDragged,
+  dropZone,
+  drag,
+  ...row
+}: ListItemProps) {
+  const { id } = row.bookmark
+  const dropZoneClass =
+    dropZone === 'above'
+      ? styles.dropAbove
+      : dropZone === 'below'
+        ? styles.dropBelow
+        : ''
+
+  return (
+    <div
+      className={`${styles.itemWrapper} ${isDragged ? styles.dragging : ''} ${dropZoneClass}`}
+      draggable
+      onDragStart={() =>
+        drag.current.canReorder && drag.current.handleDragStart(id)
+      }
+      onDragOver={(e) =>
+        drag.current.canReorder && drag.current.handleDragOver(e, id)
+      }
+      onDragLeave={() => drag.current.handleDragLeave()}
+      onDrop={(e) => drag.current.handleDrop(e, id)}
+      onDragEnd={() => drag.current.handleDragEnd()}
+    >
+      <LibraryRow {...row} />
+    </div>
+  )
+})
