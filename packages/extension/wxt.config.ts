@@ -30,10 +30,11 @@ export default defineConfig({
     description: 'A secure, privacy-focused local vault for managing and organizing your browser bookmarks.',
     host_permissions: ['<all_urls>'],
     // MV3 needs "scripting" to read the active tab's meta description;
-    // Firefox MV2 uses tabs.executeScript, already covered by <all_urls>
+    // Firefox MV2 uses tabs.executeScript, already covered by <all_urls>.
+    // "favicon": the icons that Chrome remembers, without a request (lib/icons)
     permissions:
       manifestVersion === 3
-        ? ['storage', 'tabs', 'scripting', 'alarms']
+        ? ['storage', 'tabs', 'scripting', 'alarms', 'favicon']
         : ['storage', 'tabs'],
     // First one where storage.local has room for the largest vault, and after
     // storage.session appeared (Firefox: see strict_min_version)
@@ -48,7 +49,7 @@ export default defineConfig({
     },
     content_security_policy: {
       extension_pages:
-        "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; worker-src 'self';"
+        "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; worker-src 'self'; img-src 'self' data: blob:;"
     },
     browser_specific_settings: {
       chrome: {

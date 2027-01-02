@@ -3,6 +3,7 @@
  * Handles getting current tab data and creating bookmark drafts
  */
 
+import { downloadIcon, getTabIcon } from '@/lib/icons'
 import type { Bookmark } from '@/lib/types'
 import { normalizeDescription } from '@/lib/validation'
 
@@ -16,6 +17,7 @@ export type CaptureResult =
   | { ok: false; error: string }
 
 export type MetadataResponse =
+  /** `favicon` is the image itself, as a data: URL */
   | { ok: true; title: string; favicon: string; description: string }
   | { ok: false; error: string }
 
@@ -142,6 +144,7 @@ export async function captureAllTabs(): Promise<BookmarkDraft[]> {
 
     // Filter and convert tabs to bookmark drafts
     const bookmarks: BookmarkDraft[] = []
+    const icons: Promise<string>[] = []
     for (const tab of tabs) {
       if (!tab?.url || !tab?.title) {
         continue
@@ -155,12 +158,17 @@ export async function captureAllTabs(): Promise<BookmarkDraft[]> {
         url: tab.url,
         title: tab.title,
         note: '',
-        picture: tab.favIconUrl || '',
+        picture: '',
         tags: []
       })
+      icons.push(getTabIcon(tab))
     }
 
-    return bookmarks
+    const pictures = await Promise.all(icons)
+    return bookmarks.map((bookmark, i) => ({
+      ...bookmark,
+      picture: pictures[i]
+    }))
   } catch (error) {
     console.error('Error capturing all tabs:', error)
     return []
@@ -229,7 +237,10 @@ export async function captureCurrentPage(): Promise<CaptureResult> {
       }
     }
 
-    const description = await readTabDescription(tab.id)
+    const [description, picture] = await Promise.all([
+      readTabDescription(tab.id),
+      getTabIcon(tab)
+    ])
 
     return {
       ok: true,
@@ -238,7 +249,7 @@ export async function captureCurrentPage(): Promise<CaptureResult> {
         title: tab.title,
         note: '',
         description,
-        picture: tab.favIconUrl || '',
+        picture,
         tags: []
       }
     }
@@ -401,7 +412,9 @@ export async function fetchMetadata(url: string): Promise<MetadataResponse> {
 
     const html = await response.text()
     const title = extractTitle(html, response.url || url)
-    const favicon = extractFavicon(html, response.url || url)
+    const favicon = await downloadIcon(
+      extractFavicon(html, response.url || url)
+    )
     const description = extractDescription(html)
 
     return {
