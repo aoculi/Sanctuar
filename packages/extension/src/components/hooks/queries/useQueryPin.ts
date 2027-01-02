@@ -3,7 +3,7 @@
  */
 
 import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
@@ -27,6 +27,15 @@ export const useQueryPin = () => {
   const { session } = useAuthSession()
   const [phase, setPhase] = useState<PinPhase>('idle')
   const [lockState, setLockState] = useState<LockState | null>(null)
+
+  // After too many wrong PINs, the form must say so as soon as it opens, and not
+  // only after yet another one
+  useEffect(() => {
+    if (!session.userId) return
+    getLockState(session.userId)
+      .then((state) => setLockState((current) => current ?? state))
+      .catch(() => {})
+  }, [session.userId])
 
   const unlockWithPinMutation = useMutation({
     mutationKey: QUERY_KEYS.unlockWithPin(),
