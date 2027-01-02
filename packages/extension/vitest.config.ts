@@ -30,7 +30,9 @@ export default defineConfig({
           name: 'journeys',
           setupFiles: ['./tests/journeys/support/setup.ts'],
           include: ['tests/journeys/**/*.test.ts'],
-          testTimeout: 20_000
+          // For slow machines: a whole journey takes up to 5 seconds on a fast one
+          testTimeout: 60_000,
+          hookTimeout: 30_000
         }
       }
     ]

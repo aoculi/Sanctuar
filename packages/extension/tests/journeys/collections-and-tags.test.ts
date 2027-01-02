@@ -10,6 +10,7 @@ import {
   createAccount,
   createCollection,
   dialog,
+  dragCollection,
   expectClosed,
   expectList,
   expectListed,
@@ -89,6 +90,53 @@ describe('Collections', () => {
     await other.view.findByRole('button', {
       name: collectionNamed('Plants', 0)
     })
+  })
+
+  it('can be dragged to another place, and into another one', async () => {
+    await createCollection(library, 'Garden')
+    await createCollection(library, 'Travel')
+    await createCollection(library, 'Work')
+    const names = (page: Page) =>
+      page.view
+        .getAllByRole('button', {
+          name: /^(Kitchen|Garden|Travel|Work) ?, \d+ bookmarks?$/
+        })
+        .map((button) => button.textContent?.split(',')[0].trim())
+    const expectOrder = (page: Page, ...wanted: string[]) =>
+      waitFor(() => expect(names(page)).toEqual(wanted))
+    // New ones come first
+    await expectOrder(library, 'Work', 'Travel', 'Garden', 'Kitchen')
+
+    await dragCollection(library, 'Work', 'above', 'Garden')
+    await expectOrder(library, 'Travel', 'Work', 'Garden', 'Kitchen')
+    await dragCollection(library, 'Travel', 'below', 'Work')
+    await expectOrder(library, 'Work', 'Travel', 'Garden', 'Kitchen')
+    await dragCollection(library, 'Kitchen', 'above', 'Travel')
+    await expectOrder(library, 'Work', 'Kitchen', 'Travel', 'Garden')
+    await dragCollection(library, 'Garden', 'into', 'Work')
+    await expectOrder(library, 'Work', 'Garden', 'Kitchen', 'Travel')
+    await dragCollection(library, 'Work', 'into', 'Garden')
+    await expectMessage('Cannot move a collection into its own descendant')
+
+    const other = await onAnotherDevice({ login })
+    await expectOrder(other, 'Work', 'Garden', 'Kitchen', 'Travel')
+  })
+
+  it('can have an icon', async () => {
+    await openCollection(library, 'Kitchen')
+    const icon = (page: Page) =>
+      page.view.getByRole('button', { name: collectionNamed('Kitchen', 0) })
+        .firstElementChild!.innerHTML
+    const before = icon(library)
+    await press(library.view, 'Change icon')
+    await user.click((await dialog('Select Icon')).getAllByRole('button')[3])
+    await waitFor(() => expect(icon(library)).not.toBe(before))
+
+    const other = await onAnotherDevice({ login })
+    await other.view.findByRole('button', {
+      name: collectionNamed('Kitchen', 0)
+    })
+    expect(icon(other)).toBe(icon(library))
   })
 
   it('can be deleted without its bookmarks', async () => {
@@ -187,6 +235,12 @@ describe('Tags', () => {
     const sourdough = await row(other, 'Sourdough')
     await sourdough.findByText('bread')
     expect(sourdough.queryByText('baking')).toBeNull()
+    await choose(other, 'Tags')
+    await press(other.view, 'Edit tag bread')
+    const color = (await dialog('Edit Tag')).getByRole('button', {
+      name: 'Select color #ffadad'
+    })
+    expect(color.className).toMatch(/selected/)
   })
 
   it('can be deleted, and the bookmarks stay', async () => {

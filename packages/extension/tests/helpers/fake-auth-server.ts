@@ -372,7 +372,14 @@ export class FakeAuthServer {
 
     if (!user || !session) {
       if (!token) return error(401, ERROR_MESSAGES.MISSING_AUTH_HEADER)
-      const code = this.ended.get(token) ?? SESSION_ERROR_CODES.TOKEN_INVALID
+      let code = this.ended.get(token) ?? SESSION_ERROR_CODES.TOKEN_INVALID
+      // The access token ended long before: only these look at the session too
+      if (
+        code === SESSION_ERROR_CODES.SESSION_EXPIRED &&
+        !['POST /auth/refresh', 'POST /auth/logout'].includes(route)
+      ) {
+        code = SESSION_ERROR_CODES.TOKEN_INVALID
+      }
       return error(401, ENDINGS[code] ?? ERROR_MESSAGES.INVALID_TOKEN, code)
     }
     if (route === 'POST /auth/logout') {

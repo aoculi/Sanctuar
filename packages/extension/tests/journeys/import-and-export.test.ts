@@ -7,6 +7,7 @@ import {
   collectionNamed,
   createAccount,
   createCollection,
+  dragCollection,
   expectList,
   expectListed,
   expectMessage,
@@ -67,6 +68,28 @@ describe('Importing the bookmarks of a browser', () => {
     await expectList(other, ['Sourdough'])
   })
 
+  it('can leave the folders out', async () => {
+    const settings = await openSettings('Import')
+    await user.click(
+      settings.view.getByLabelText('Preserve folder structure as Collections')
+    )
+    await user.upload(
+      settings.element.querySelector<HTMLInputElement>('input[type=file]')!,
+      new File([BROWSER_FILE], 'bookmarks.html')
+    )
+    await press(settings.view, 'Import Bookmarks')
+    await expectMessage(/^Successfully imported 2 bookmarks, 1 tag\./)
+    settings.close()
+    const library = await inLibrary()
+    await expectListed(library, 'News & weather', 'Sourdough')
+    await library.view.findByRole('button', {
+      name: collectionNamed('Uncategorized', 2)
+    })
+    expect(
+      library.view.queryByRole('button', { name: collectionNamed('Kitchen') })
+    ).toBeNull()
+  })
+
   it('does not import the same pages twice, unless asked to', async () => {
     ;(
       await importFile(BROWSER_FILE, /^Successfully imported 2 bookmarks/)
@@ -116,28 +139,47 @@ it('What is exported can be imported in a new account, with its collections', as
   await createCollection(library, 'Kitchen')
   await openCollection(library, 'Kitchen')
   await addBookmark(library, { title: 'Sourdough' })
+  await createCollection(library, 'Cakes')
+  await openCollection(library, 'Cakes')
+  await addBookmark(library, { title: 'Brownies' })
+  await dragCollection(library, 'Cakes', 'into', 'Kitchen')
+  await sam.settle()
   library.close()
 
   const settings = await openSettings('Export')
-  await settings.view.findByText('Ready to export 2 bookmarks')
+  await settings.view.findByText('Ready to export 3 bookmarks')
   await press(settings.view, 'Export Bookmarks')
   await expectMessage('Bookmarks exported successfully')
   const [file] = sam.downloads
+  await user.click(
+    settings.view.getByLabelText('Export with Collections as folders')
+  )
+  await press(settings.view, 'Export Bookmarks')
+  await waitFor(() => expect(sam.downloads).toHaveLength(2))
+  const withoutFolders = await sam.downloads[1].content.text()
+  expect(withoutFolders).toContain('Sourdough')
+  expect(withoutFolders).not.toContain('Kitchen')
   expect(file.name).toMatch(/^sanctuar-bookmarks-\d{4}-\d\d-\d\d\.html$/)
 
   const kim = await openBrowser()
   ;(await createAccount('library', { login: `kim-${login}` })).close()
   const imported = await importFile(
     await file.content.text(),
-    /^Successfully imported 2 bookmarks, 1 collection/
+    /^Successfully imported 3 bookmarks, 2 collections/
   )
   imported.close()
   const other = await inLibrary()
-  await expectListed(other, 'Tom & "Jerry"', 'Sourdough')
+  await expectListed(other, 'Tom & "Jerry"', 'Sourdough', 'Brownies')
   await user.click(other.view.getByRole('link', { name: /Jerry/ }))
   expect(kim.opened).toEqual(['https://tom.example/?a=1&b=2'])
+  await openCollection(other, 'Cakes')
+  await expectList(other, ['Brownies'])
   await openCollection(other, 'Kitchen')
   await expectList(other, ['Sourdough'])
+  const kitchen = other.view
+    .getByRole('button', { name: collectionNamed('Kitchen') })
+    .closest('[draggable]')
+  expect(kitchen?.nextElementSibling).toHaveTextContent('Cakes')
   await other.view.findByRole('button', {
     name: collectionNamed('Uncategorized', 1)
   })

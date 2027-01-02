@@ -359,7 +359,7 @@ describe('Finding a bookmark', () => {
     await fillTags(form, 'baking')
     await press(form, 'Save')
     await expectClosed()
-    await addBookmark(library, { title: 'Chess' }, { title: 'Atlas' })
+    await addBookmark(library, { title: 'Atlas' }, { title: 'Chess' })
   })
 
   it('by words of its title, address or note', async () => {
@@ -388,11 +388,11 @@ describe('Finding a bookmark', () => {
     await sortBy('Title (A to Z)')
     await expectList(library, ['Atlas', 'Chess', 'Sourdough'])
     await sortBy('Oldest first')
-    await expectList(library, ['Sourdough', 'Chess', 'Atlas'])
+    await expectList(library, ['Sourdough', 'Atlas', 'Chess'])
     await reopen()
-    await expectList(library, ['Sourdough', 'Chess', 'Atlas'])
+    await expectList(library, ['Sourdough', 'Atlas', 'Chess'])
     await sortBy('Newest first')
-    await expectList(library, ['Atlas', 'Chess', 'Sourdough'])
+    await expectList(library, ['Chess', 'Atlas', 'Sourdough'])
   })
 
   it('opens it in a new tab', async () => {

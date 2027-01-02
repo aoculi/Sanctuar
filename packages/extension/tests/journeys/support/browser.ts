@@ -4,6 +4,7 @@ import { vi } from 'vitest'
 
 import { ChromeStorage } from '../../helpers/chrome-storage'
 import { installLocks } from '../../helpers/locks'
+import wxtConfig from '../../../wxt.config'
 import { browserFetch, EXTENSION_ID } from './network'
 import { server } from './server'
 
@@ -39,6 +40,17 @@ const USER_AGENTS = {
 const ENTRY_POINTS = {
   popup: () => import('@/entrypoints/popup/main'),
   library: () => import('@/entrypoints/app/main')
+}
+
+/** What the extension may use, as written in its manifest */
+const PERMISSIONS = {
+  chrome: permissionsOf({ browser: 'chrome', manifestVersion: 3 }),
+  firefox: permissionsOf({ browser: 'firefox', manifestVersion: 2 })
+}
+function permissionsOf(target: { browser: string; manifestVersion: number }) {
+  const { manifest } = wxtConfig
+  if (typeof manifest !== 'function') throw new Error('Not the expected config')
+  return (manifest(target as never) as { permissions: string[] }).permissions
 }
 
 declare global {
@@ -106,11 +118,16 @@ export class Browser {
   private inFlight = 0
 
   private events = new Map<string, Set<(...args: any[]) => unknown>>()
-  private timers: ReturnType<typeof setInterval>[] = []
+  /** Of the background */
+  private timers: { id: ReturnType<typeof setInterval>; run: () => void }[] = []
+  private alarms = new Set<string>()
   /** Limits of the server are per address */
   address = `10.0.${++lastAddress >> 8}.${lastAddress & 255}`
 
+  private chrome: ReturnType<Browser['makeChrome']>
+
   constructor(private product: keyof typeof USER_AGENTS = 'chrome') {
+    this.chrome = this.makeChrome()
     this.storage.seed({ api_url: `http://127.0.0.1:${server.port}` })
   }
 
@@ -118,7 +135,8 @@ export class Browser {
   use() {
     current = this
     vi.stubGlobal('chrome', this.chrome)
-    vi.stubGlobal('browser', undefined)
+    vi.stubGlobal('browser', this.isFirefox ? this.chrome : undefined)
+    this.showConnection()
     vi.stubGlobal('fetch', this.fetch)
     // What a popup does when it is done
     vi.stubGlobal('close', () =>
@@ -162,9 +180,9 @@ export class Browser {
       .default as unknown as () => void
     const realSetInterval = globalThis.setInterval
     globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
-      const timer = realSetInterval(...args)
-      this.timers.push(timer)
-      return timer
+      const id = realSetInterval(...args)
+      this.timers.push({ id, run: args[0] as () => void })
+      return id
     }) as typeof setInterval
     background()
     globalThis.setInterval = realSetInterval
@@ -198,8 +216,9 @@ export class Browser {
 
   private stop() {
     this.closePages()
-    this.timers.forEach(clearInterval)
+    this.timers.forEach(({ id }) => clearInterval(id))
     this.timers = []
+    this.alarms.clear()
     this.events.clear()
     this.storage.closeBrowser()
     this.badge.clear()
@@ -214,6 +233,8 @@ export class Browser {
   /** At the end of a test */
   destroy() {
     this.stop()
+    this.isOnline = true
+    this.showConnection()
     this.waiting.splice(0).forEach((go) => go())
   }
 
@@ -221,11 +242,15 @@ export class Browser {
 
   setOnline(isOnline: boolean) {
     this.isOnline = isOnline
+    this.showConnection()
+    window.dispatchEvent(new Event(isOnline ? 'online' : 'offline'))
+  }
+
+  private showConnection() {
     Object.defineProperty(window.navigator, 'onLine', {
       configurable: true,
-      value: isOnline
+      value: this.isOnline
     })
-    window.dispatchEvent(new Event(isOnline ? 'online' : 'offline'))
   }
 
   /**
@@ -334,8 +359,20 @@ export class Browser {
     for (const listener of [...this.listenersOf(name)]) listener(...args)
   }
 
-  /** Chrome runs the background every minute for this, also when it was stopped */
-  ringAlarm = () => this.emit('alarm', { name: 'auto-lock' })
+  /**
+   * What the background does by itself when time passes. Chrome stops it after 30
+   * seconds, and only an alarm wakes it up. In Firefox its timers keep running.
+   */
+  runBackground() {
+    if (this.isFirefox) {
+      for (const { run } of this.timers) run()
+      return
+    }
+    if (this.alarms.size === 0) {
+      throw new Error('Nothing wakes the background up: it set no alarm')
+    }
+    for (const name of this.alarms) this.emit('alarm', { name })
+  }
 
   /** The user goes to this page, in the tab in front */
   visit(tab: Omit<Tab, 'id'>) {
@@ -352,7 +389,12 @@ export class Browser {
     return opened
   }
 
-  private chrome = (() => {
+  private get isFirefox() {
+    return this.product === 'firefox'
+  }
+
+  private makeChrome() {
+    const permissions = PERMISSIONS[this.product]
     const answer = <T>(result: T, callback: Callback<T>) => {
       if (!callback) return Promise.resolve(result)
       queueMicrotask(() => callback(result))
@@ -363,7 +405,7 @@ export class Browser {
       lastError: undefined as { message: string } | undefined,
       getURL: (path: string) =>
         `chrome-extension://${EXTENSION_ID}/${path.replace(/^\//, '')}`,
-      getManifest: () => ({ version: '0.0.0', permissions: [] }),
+      getManifest: () => ({ version: '0.0.0', permissions }),
       onMessage: this.event('message'),
       sendMessage: (message: unknown, callback?: (reply?: unknown) => void) => {
         const sender = { id: EXTENSION_ID, url: runtime.getURL('popup.html') }
@@ -375,6 +417,14 @@ export class Browser {
           .includes(true)
         if (!willAnswer) reply()
       }
+    }
+    const describe = (id: number) =>
+      this.tabs.find((tab) => tab.id === id)?.description
+    const action = {
+      setIcon: async () => {},
+      setBadgeBackgroundColor: async () => {},
+      setBadgeText: async (badge: { text: string; tabId?: number }) =>
+        void this.badge.set(badge.tabId, badge.text)
     }
     return {
       storage: this.storage.api,
@@ -392,27 +442,29 @@ export class Browser {
           Promise.resolve(this.tabs.find((tab) => tab.id === id)),
         create: ({ url }: { url: string }) => void this.opened.push(url),
         onActivated: this.event('tabActivated'),
-        onUpdated: this.event('tabUpdated')
+        onUpdated: this.event('tabUpdated'),
+        ...(this.isFirefox && {
+          executeScript: async (id: number) => [describe(id)]
+        })
       },
-      scripting: {
-        executeScript: async ({ target }: { target: { tabId: number } }) => [
-          {
-            result: this.tabs.find((tab) => tab.id === target.tabId)
-              ?.description
-          }
-        ]
-      },
+      ...(permissions.includes('scripting') && {
+        scripting: {
+          executeScript: async ({ target }: { target: { tabId: number } }) => [
+            { result: describe(target.tabId) }
+          ]
+        }
+      }),
       permissions: { request: async () => this.allowsSites },
-      action: {
-        setIcon: async () => {},
-        setBadgeBackgroundColor: async () => {},
-        setBadgeText: async (badge: { text: string; tabId?: number }) =>
-          void this.badge.set(badge.tabId, badge.text)
-      },
-      alarms: { create: () => {}, onAlarm: this.event('alarm') },
+      ...(this.isFirefox ? { browserAction: action } : { action }),
+      ...(permissions.includes('alarms') && {
+        alarms: {
+          create: (name: string) => void this.alarms.add(name),
+          onAlarm: this.event('alarm')
+        }
+      }),
       windows: { WINDOW_ID_NONE: -1, onFocusChanged: this.event('focus') }
     }
-  })()
+  }
 }
 
 const browsers: Browser[] = []

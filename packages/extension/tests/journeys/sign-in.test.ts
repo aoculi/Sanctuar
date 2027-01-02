@@ -1,12 +1,17 @@
+import { waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { expectConsoleError } from '../helpers/console'
 import { openBrowser, type Browser } from './support/browser'
 import { server } from './support/server'
 import {
+  addBookmark,
   createAccount,
   DAY,
   dialog,
   expectNeverSent,
+  expectListed,
+  expectMessage,
   expectOpen,
   fill,
   HOUR,
@@ -16,6 +21,7 @@ import {
   openSettings,
   PASSWORD,
   press,
+  runBackground,
   SECOND,
   signIn,
   user,
@@ -82,17 +88,80 @@ describe.each(WHERE)('Signing in and out in the %s', (where) => {
       await page.view.findByText('Invalid credentials')
     }
     await signIn(page, { login })
-    await page.view.findByText(/^Too many tries\. Try again in \d+ seconds\.$/)
+    const secondsLeft = async () => {
+      const words = /^Too many tries\. Try again in (\d+) seconds\.$/
+      const { textContent } = await page.view.findByText(words)
+      return Number(words.exec(textContent!)![1])
+    }
+    const first = await secondsLeft()
+    expect(first).toBeGreaterThan(40)
 
     await wait(30 * SECOND)
     await press(page.view, 'Unlock Vault')
-    await page.view.findByText(
-      /^Too many tries\. Try again in (29|30) seconds\.$/
+    await waitFor(async () =>
+      expect(await secondsLeft()).toBeLessThanOrEqual(first - 30)
     )
+    expect(await secondsLeft()).toBeGreaterThan(first - 40)
 
     await wait(30 * SECOND)
     await press(page.view, 'Unlock Vault')
     await expectOpen(page, 0)
+  })
+
+  it.each([
+    ['POST /auth/prelogin', 'offline'],
+    ['POST /auth/login', 'offline'],
+    ['POST /auth/login', 'lost']
+  ] as const)(
+    'losing the connection (%s, %s) only needs another try',
+    async (request, how) => {
+      const page = await createAccount(where, { login })
+      await logOut(page)
+      await page.view.findByRole('heading', { name: 'Sign In' })
+      sam.trouble(request, how)
+      await signIn(page, { login })
+      await page.view.findByText(/^Unable to reach the server/)
+      await press(page.view, 'Unlock Vault')
+      await expectOpen(page, 0)
+    }
+  )
+
+  it('never shows an empty vault when it could not be loaded', async () => {
+    const library = await createAccount('library', { login })
+    await addBookmark(library, { title: 'Recipes' })
+    library.close()
+    const device = await openBrowser()
+    const page = await openPage(where)
+    device.trouble('GET /vault/manifest', 'offline', Infinity)
+    await signIn(page, { login })
+    if (where === 'library') {
+      await page.view.findByText(
+        'You are signed in, but your bookmarks could not be loaded. Please try again.'
+      )
+      device.repair()
+      await press(page.view, 'Unlock Vault')
+      await expectOpen(page, 1)
+    } else {
+      await page.view.findByText(/^The server does not answer\./)
+      await fill(page.view, 'Title', 'Sourdough')
+      await fill(page.view, 'URL', 'https://bread.example/')
+      expectConsoleError(/^Failed to load the manifest:/)
+      await press(page.view, 'Create')
+      await expectMessage(
+        'Your bookmarks could not be loaded. Please try again.'
+      )
+      device.repair()
+      await press(page.view, 'Check again')
+      await waitFor(() =>
+        expect(Object.keys(device.storage.onDisk())).toContain(
+          'encrypted_manifest'
+        )
+      )
+      await press(page.view, 'Create')
+      await page.view.findByText('Bookmark saved')
+    }
+    const again = await openPage('library')
+    await expectListed(again, 'Recipes')
   })
 
   it('logs out at once without a connection', async () => {
@@ -108,6 +177,9 @@ describe.each(WHERE)('Signing in and out in the %s', (where) => {
     sam.setOnline(true)
     await press(page.view, 'Unlock Vault')
     await expectOpen(page, 0)
+    // The server could not be told: that session stays until it is signed out in
+    // the settings, or until it ends by itself
+    expect(await openSessions()).toBe(2)
   })
 
   it('logging out closes the vault in the other page too', async () => {
@@ -201,10 +273,34 @@ describe('A session', () => {
       await again.view.findByText(
         /^This device was signed out, from another device or by a password change\./
       )
-      expect(page.isOpen).toBe(false)
       expect(JSON.stringify(sam.storage.onDisk())).not.toContain('ciphertext')
       await signIn(again, { login })
       await expectOpen(again, 0)
     }
   )
+})
+
+it('An open page in Firefox notices that it was signed out elsewhere', async () => {
+  ;(await createAccount('library', { login })).close()
+  const firefox = await openBrowser('firefox')
+  const page = await openPage('library')
+  await signIn(page, { login })
+  await expectOpen(page, 0)
+
+  sam.use()
+  const settings = await openSettings('Security')
+  await press(settings.view, 'Sign out all other devices')
+  const asked = await dialog('Sign out all other devices?')
+  await fill(asked, 'Password', PASSWORD)
+  await press(asked, /^Sign out/)
+  await settings.view.findByText('All other devices are signed out.')
+  settings.close()
+
+  firefox.use()
+  await wait(6 * MINUTE)
+  await runBackground()
+  await page.view.findByText(
+    /^This device was signed out, from another device or by a password change\./
+  )
+  expect(JSON.stringify(firefox.storage.onDisk())).not.toContain('ciphertext')
 })

@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BOOKMARKLET_ERROR } from '@/lib/validation'
 
-import { button, dataTransfer, renderLibrary } from '../../helpers/library'
+import { dataTransfer } from '../../helpers/drag'
+import { button, renderLibrary } from '../../helpers/library'
 import { bookmark, collection, manifest, tag } from '../../helpers/manifest'
 import {
   changeElsewhere,

@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 import { FakeAuthServer } from '../helpers/fake-auth-server'
 import { browserFetch } from './support/network'
 import { server } from './support/server'
-import { MINUTE, SECOND, wait } from './support/steps'
+import { DAY, MINUTE, SECOND, wait } from './support/steps'
 
 type Options = { token?: string; body?: object; ifMatch?: string }
 type Answer = { status: number; body: any; retryAfter: boolean }
@@ -84,12 +84,14 @@ async function compare(
   story: (
     ask: Ask,
     login: string,
-    makeOlder: (password: string) => unknown
+    makeOlder: (password: string) => unknown,
+    endBySelf: (what: 'access token' | 'session') => unknown
   ) => Promise<void>
 ) {
   const run = async (
     send: Ask,
-    { makeOlder }: Pick<typeof server, 'makeOlder'> | FakeAuthServer
+    { makeOlder }: Pick<typeof server, 'makeOlder'> | FakeAuthServer,
+    endBySelf: (what: 'access token' | 'session') => unknown
   ) => {
     const answers: Record<string, unknown> = {}
     let step = 0
@@ -105,7 +107,8 @@ async function compare(
         return answer
       },
       login,
-      (password) => makeOlder(login, password)
+      (password) => makeOlder(login, password),
+      endBySelf
     )
     return answers
   }
@@ -123,7 +126,8 @@ async function compare(
           { address, userAgent: USER_AGENT }
         )
       ),
-    server
+    server,
+    (what) => wait(what === 'session' ? 31 * DAY : 61 * MINUTE)
   )
   const pretended = await run(
     async (route, options = {}) =>
@@ -133,7 +137,11 @@ async function compare(
           toInit(route, options)
         )
       ),
-    fake
+    fake,
+    (what) => {
+      if (what === 'session') fake.endSessions(() => true, 'session_expired')
+      else fake.sessions.forEach((session) => (session.tokenExpired = true))
+    }
   )
   expect(pretended).toEqual(real)
 }
@@ -264,6 +272,25 @@ describe('The fake server answers like the real one', () => {
       })
       await ask('GET /vault', { token: body.token })
       await ask('GET /vault', { token })
+    }))
+
+  it('to a device that comes back after an hour, and after a month', () =>
+    compare(async (ask, login, _makeOlder, endBySelf) => {
+      const token = await setUp(ask, login)
+      await endBySelf('access token')
+      await ask('GET /vault', { token })
+      const { body } = await ask('POST /auth/refresh', { token })
+      await ask('GET /vault', { token: body.token })
+      await endBySelf('session')
+      for (const route of [
+        'GET /vault',
+        'GET /auth/session',
+        'POST /auth/refresh',
+        'POST /auth/logout'
+      ]) {
+        await ask(route, { token: body.token })
+      }
+      server.takeErrors()
     }))
 
   it('about the vault and its key', () =>

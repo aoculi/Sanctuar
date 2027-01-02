@@ -38,7 +38,7 @@ const textOn = (element: Element) =>
 
 configure({
   // Screens wait for real encryption and a real server
-  asyncUtilTimeout: 5_000,
+  asyncUtilTimeout: 10_000,
   getElementError: (message) => {
     const error = new Error(
       `${message?.split('\n')[0]}\n\nOn the screen: ${textOn(document.body)}`

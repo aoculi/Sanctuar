@@ -111,7 +111,8 @@ describe.each(WHERE)('Creating an account in the %s', (where) => {
     const page = await openPage(where)
     await signUp(page, { login, ...form })
     await page.view.findByText(message)
-    expect(sam.sent('POST /auth/register')).toEqual([])
+    await sam.settle()
+    expect(sam.requests).toEqual([])
   })
 
   it('makes one account from a double click', async () => {

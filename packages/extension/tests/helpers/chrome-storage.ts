@@ -13,6 +13,10 @@ type Items = Record<string, unknown>
 const areaOf = (key: string): Area =>
   SESSION_AREA_KEYS.includes(key) ? 'session' : 'local'
 
+/** What is stored is a copy, and only what JSON can hold, as in Chrome */
+const copy = <T>(value: T): T =>
+  value === undefined ? value : JSON.parse(JSON.stringify(value))
+
 /** `chrome.storage` of one browser profile, in memory */
 export class ChromeStorage {
   private stores: Record<Area, Map<string, unknown>> = {
@@ -35,7 +39,7 @@ export class ChromeStorage {
   /** Put each item in the storage area it belongs to */
   seed(items: Items) {
     for (const [key, value] of Object.entries(items)) {
-      this.stores[areaOf(key)].set(key, value)
+      this.stores[areaOf(key)].set(key, copy(value))
     }
   }
 
@@ -54,8 +58,8 @@ export class ChromeStorage {
     const change = (key: string, newValue: unknown) => {
       const oldValue = store.get(key)
       if (newValue === undefined) store.delete(key)
-      else store.set(key, newValue)
-      return { oldValue, newValue }
+      else store.set(key, copy(newValue))
+      return { oldValue, newValue: copy(newValue) }
     }
     const notify = (changes: Changes): void => {
       if (Object.keys(changes).length === 0) return
@@ -79,7 +83,7 @@ export class ChromeStorage {
                 : Object.keys(keys)
         const found = wanted.filter((key) => store.has(key))
         return answer(
-          Object.fromEntries(found.map((key) => [key, store.get(key)])),
+          Object.fromEntries(found.map((key) => [key, copy(store.get(key))])),
           callback
         )
       },

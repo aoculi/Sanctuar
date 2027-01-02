@@ -58,7 +58,8 @@ it('a bookmark saved here is on my other device', async () => {
 - Do and check what a user can: press, type, read. Ask the server (`server.rows`) only for what nobody can see, such as "the PIN is gone there too".
 - `support/steps.ts` has the steps, `support/browser.ts` the browser: `restart()`, `setOnline(false)`, `trouble('PUT /vault/manifest', 'lost')`, tabs, downloads.
 - Use a new login in each test: the tests of a file share a server.
-- Time only passes with `wait(ms)`, in the browser and on the server.
+- Time only passes with `wait(ms)`, in the browser and on the server. Timers do not notice: after that, call `runBackground()` for what the background does by itself, or `stayIdle(ms)` for both.
+- `openBrowser('firefox')` has what Firefox has: no alarms, and timers in the background instead.
 - Each browser has its own address, so the limits per address are real. Do not switch them off: if a test needs more tries, the user would too.
 - One browser is in front at a time: `switchTo(browser)`. Two of them cannot both have a dialog open.
 
@@ -77,6 +78,7 @@ Helpers, in `helpers/`:
 - `app.tsx`: `authenticate('register')`, `openPage(<App />)`
 - `device.ts`: what the browser holds: `session()`, `keystore()`, `localCopy()`
 - `library.tsx`, `manifest-provider.tsx`: the list of bookmarks without a server
+- `drag.ts`: what a dragged thing carries
 - `chrome-storage.ts`: `closeBrowser()` empties what is only in memory
 - `manifest.ts`, `fixtures.ts`: bookmarks, collections, sessions
 

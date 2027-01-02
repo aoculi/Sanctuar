@@ -1,8 +1,16 @@
 /** What a user does, for the journeys to read like a story */
-import { screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  createEvent,
+  fireEvent,
+  screen,
+  waitFor,
+  within
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect } from 'vitest'
 
+import { dataTransfer } from '../../helpers/drag'
 import { moveClock } from '../../../../api/tests/journeys/clock'
 import {
   currentBrowser,
@@ -155,8 +163,15 @@ export async function setPin(pin = PIN) {
 /** Nobody touches the computer for longer than the auto-lock waits */
 export async function stayIdle(ms = 21 * MINUTE) {
   await wait(ms)
-  currentBrowser().ringAlarm()
+  await runBackground()
 }
+
+/** What the background does by itself, such as locking, and until it is done */
+export const runBackground = () =>
+  act(async () => {
+    currentBrowser().runBackground()
+    await new Promise((done) => setTimeout(done, 50))
+  })
 
 // --- Bookmarks in the library ------------------------------------------------
 
@@ -272,6 +287,30 @@ export async function createCollection(page: Page, name: string) {
     `${name}{Enter}`
   )
   await page.view.findByRole('button', { name: collectionNamed(name) })
+}
+
+/** Drag a collection onto the upper or the lower edge of another, or its middle */
+export async function dragCollection(
+  page: Page,
+  name: string,
+  where: 'above' | 'into' | 'below',
+  target: string
+) {
+  const entry = (wanted: string) =>
+    page.view
+      .getByRole('button', { name: collectionNamed(wanted) })
+      .closest<HTMLElement>('[draggable]')!
+  const place = entry(target)
+  // Nothing has a size here
+  place.getBoundingClientRect = () => new DOMRect(0, 0, 200, 40)
+  const clientY = { above: 2, into: 20, below: 38 }[where]
+  const transfer = { dataTransfer: dataTransfer() }
+  // happy-dom leaves the place of the mouse out of its events
+  const drag = (type: 'dragStart' | 'dragOver' | 'drop', on: HTMLElement) =>
+    fireEvent(on, Object.assign(createEvent[type](on, transfer), { clientY }))
+  drag('dragStart', entry(name))
+  drag('dragOver', place)
+  drag('drop', place)
 }
 
 /** Add tags in the form of a bookmark, which creates those that do not exist */

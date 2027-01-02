@@ -1,7 +1,12 @@
 import { screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { openBrowser, type Browser, type Page } from './support/browser'
+import {
+  currentBrowser,
+  openBrowser,
+  type Browser,
+  type Page
+} from './support/browser'
 import { expectConsoleError } from '../helpers/console'
 import { server } from './support/server'
 import {
@@ -18,6 +23,7 @@ import {
   PASSWORD,
   PIN,
   press,
+  runBackground,
   setPin,
   signIn,
   stayIdle,
@@ -47,6 +53,15 @@ async function expectLocked(page: Page) {
   expect(page.element).not.toHaveTextContent('Recipes')
 }
 
+/** Not just still on the screen: a lock would have taken the key by now */
+async function expectStillOpen(page: Page) {
+  expect(Object.keys(currentBrowser().storage.inMemory())).toContain('keystore')
+  await expectOpen(page, 1)
+  expect(
+    page.view.queryByRole('heading', { name: 'Unlock your vault' })
+  ).toBeNull()
+}
+
 const pinsOnServer = async () =>
   (
     await server.rows(
@@ -60,10 +75,7 @@ describe.each(WHERE)('Without a PIN, in the %s', (where) => {
     const page = await openPage(where)
     await expectOpen(page, 1)
     await stayIdle(19 * MINUTE)
-    await expectOpen(page, 1)
-    expect(
-      page.view.queryByRole('heading', { name: 'Unlock your vault' })
-    ).toBeNull()
+    await expectStillOpen(page)
 
     await stayIdle(2 * MINUTE)
     await expectLocked(page)
@@ -99,9 +111,21 @@ it('Using the vault keeps it open', async () => {
     await user.click(
       await library.view.findByLabelText('Search bookmarks or tags')
     )
-    sam.ringAlarm()
+    await runBackground()
   }
+  await expectStillOpen(library)
+})
+
+it('In Firefox, the vault locks by itself too', async () => {
+  const firefox = await openBrowser('firefox')
+  const library = await openPage('library')
+  await signIn(library, { login })
   await expectOpen(library, 1)
+  await stayIdle(19 * MINUTE)
+  await expectStillOpen(library)
+  await stayIdle(2 * MINUTE)
+  await library.view.findByRole('heading', { name: 'Unlock your vault' })
+  expect(Object.keys(firefox.storage.inMemory())).toEqual([])
 })
 
 it('The time until the lock can be changed in the settings', async () => {
@@ -114,7 +138,7 @@ it('The time until the lock can be changed in the settings', async () => {
   const library = await openPage('library')
   await expectOpen(library, 1)
   await stayIdle(59 * MINUTE)
-  await expectOpen(library, 1)
+  await expectStillOpen(library)
   await stayIdle(2 * MINUTE)
   await expectLocked(library)
 })

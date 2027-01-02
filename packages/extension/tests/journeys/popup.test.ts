@@ -183,8 +183,22 @@ describe('Saving the page in front', () => {
     )
     await popup.view.findByText('Bookmark saved')
     await sam.settle()
+    // The other one made the account
+    expect(sam.sent('PUT /vault/manifest')).toHaveLength(2)
     popup.close()
     await expectList(await inLibrary(), ['Sourdough'])
+  })
+
+  it('can hide it from the list', async () => {
+    const popup = await inPopup()
+    await user.click(await popup.view.findByLabelText(/^Hide from list/))
+    await press(popup.view, 'Create')
+    await popup.view.findByText('Bookmark saved')
+    popup.close()
+    const library = await inLibrary()
+    await library.view.findByText('The only bookmark here is hidden')
+    await press(library.view, 'Hidden')
+    await expectList(library, ['Sourdough'])
   })
 
   it('keeps the form when the server cannot be reached, to try again', async () => {
@@ -267,6 +281,25 @@ describe('The popup settings', () => {
 })
 
 describe('From the menu of the popup', () => {
+  it.each([
+    ['Tags', 'tags', 'Search or create tag'],
+    ['Settings', 'settings', 'API Base URL'],
+    ['Help', 'help', 'Getting Started with Sanctuar']
+  ] as const)('opens %s in the library', async (entry, route, shown) => {
+    const popup = await inPopup()
+    await choose(popup, entry)
+    expect(sam.opened).toEqual([
+      expect.stringMatching(new RegExp(`/app\\.html\\?route=${route}$`))
+    ])
+    popup.close()
+    const { view } = await sam.openLibrary(route)
+    await waitFor(() =>
+      expect(
+        view.queryByText(shown) ?? view.queryByLabelText(shown)
+      ).toBeVisible()
+    )
+  })
+
   it('saves all open tabs, except those that are saved or cannot be', async () => {
     const popup = await inPopup()
     await press(popup.view, 'Create')
