@@ -10,6 +10,7 @@ import {
   expectOpen,
   fill,
   HOUR,
+  logOut,
   MINUTE,
   openPage,
   openSettings,
@@ -19,8 +20,7 @@ import {
   signIn,
   user,
   wait,
-  WHERE,
-  type Where
+  WHERE
 } from './support/steps'
 
 let sam: Browser
@@ -40,20 +40,10 @@ const openSessions = async () =>
     )
   ).length
 
-const logOut = async (where: Where, page: Awaited<ReturnType<typeof openPage>>) => {
-  if (where === 'popup') {
-    await press(page.view, 'Menu')
-    await user.click(await page.view.findByText('Logout'))
-  } else {
-    await press(page.view, 'Main menu')
-    await user.click(await page.view.findByText('Sign out'))
-  }
-}
-
 describe.each(WHERE)('Signing in and out in the %s', (where) => {
   it('opens the same vault again, and leaves nothing behind in between', async () => {
     const page = await createAccount(where, { login })
-    await logOut(where, page)
+    await logOut(page)
     await page.view.findByRole('heading', { name: 'Sign In' })
     await sam.settle()
 
@@ -71,7 +61,7 @@ describe.each(WHERE)('Signing in and out in the %s', (where) => {
 
   it('refuses a wrong password and an unknown login with the same words', async () => {
     const page = await createAccount(where, { login })
-    await logOut(where, page)
+    await logOut(page)
 
     await signIn(page, { login, password: 'not the password' })
     await page.view.findByText('Invalid credentials')
@@ -106,7 +96,7 @@ describe.each(WHERE)('Signing in and out in the %s', (where) => {
   it('logs out at once without a connection', async () => {
     const page = await createAccount(where, { login })
     sam.setOnline(false)
-    await logOut(where, page)
+    await logOut(page)
     await page.view.findByRole('heading', { name: 'Sign In' })
     expect(Object.keys(sam.storage.inMemory())).toEqual([])
     expect(JSON.stringify(sam.storage.onDisk())).not.toContain('ciphertext')
@@ -122,7 +112,7 @@ describe.each(WHERE)('Signing in and out in the %s', (where) => {
     const page = await createAccount(where, { login })
     const other = await openPage(where === 'popup' ? 'library' : 'popup')
     await expectOpen(other)
-    await logOut(where, page)
+    await logOut(page)
     await other.view.findByRole('heading', { name: 'Sign In' })
   })
 })
@@ -174,8 +164,6 @@ describe('A session', () => {
         await sam.settle()
       }
       const page = await openPage(where)
-      await page.view.findByText('Your bookmarks are still here')
-      await press(page.view, 'Sign in again')
       await page.view.findByText(
         /^You have been signed in on this device for a long time\./
       )

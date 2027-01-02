@@ -53,8 +53,15 @@ export class Server {
     return server
   }
 
-  /** What the API wrote to its error log. Empty unless something broke */
-  errors = ''
+  private errors = ''
+
+  /** What the API wrote to its error log since the last time */
+  takeErrors() {
+    const { errors } = this
+    this.errors = ''
+    // Each request with a token that expired, which is how a device finds out
+    return errors.replaceAll(/^Token verification failed: .*\n/gm, '')
+  }
 
   stop() {
     this.process.kill()

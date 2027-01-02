@@ -1,5 +1,5 @@
 /** What a user does, for the journeys to read like a story */
-import { within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect } from 'vitest'
 
@@ -32,6 +32,8 @@ export const press = async (view: View, name: Name) =>
 /** Replace what a field contains */
 export async function fill(view: View, label: Name, text: string) {
   const field = await view.findByLabelText(label)
+  // Forms are disabled while they wait for the server
+  await waitFor(() => expect(field).toBeEnabled())
   await user.clear(field)
   if (text) await user.type(field, text)
 }
@@ -108,6 +110,91 @@ export async function openSettings(
   await user.click(await page.view.findByRole('tab', { name: tab }))
   return page
 }
+
+/** An entry of the main menu of the popup or the library */
+export async function choose(page: Page, entry: Name) {
+  const isPopup = page.kind === 'popup'
+  await press(page.view, isPopup ? 'Menu' : 'Main menu')
+  // The menu of the popup is outside of the page
+  const menu = isPopup ? screen : page.view
+  await user.click(await menu.findByRole('menuitem', { name: entry }))
+}
+
+export const logOut = (page: Page) =>
+  choose(page, page.kind === 'popup' ? 'Logout' : 'Sign out')
+
+/** Set a PIN in the settings */
+export async function setPin(pin = PIN) {
+  const settings = await openSettings('Security')
+  await user.click(
+    await settings.view.findByLabelText('Use PIN code (6 digits)')
+  )
+  const setup = await dialog('Setup PIN')
+  await typePin(setup, pin)
+  await setup.findByText('Confirm your PIN')
+  await typePin(setup, pin)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await settings.view.findByText(
+    'Unlocks the vault after an auto-lock or a browser restart.'
+  )
+  settings.close()
+}
+
+/** Nobody touches the computer for longer than the auto-lock waits */
+export async function stayIdle(ms = 21 * MINUTE) {
+  await wait(ms)
+  currentBrowser().ringAlarm()
+}
+
+// --- Bookmarks in the library ------------------------------------------------
+
+type BookmarkInput = { title: string; url?: string }
+
+const webAddress = ({ title, url }: BookmarkInput) =>
+  url ?? `https://${title.toLowerCase().replace(/\W+/g, '-')}.example/`
+
+/** Add a bookmark by hand, and wait until it is saved */
+export async function addBookmark(page: Page, ...bookmarks: BookmarkInput[]) {
+  for (const bookmark of bookmarks) {
+    await press(page.view, 'Add bookmark')
+    const form = await dialog('Add Bookmark')
+    await fill(form, 'Title', bookmark.title)
+    await fill(form, 'URL', webAddress(bookmark))
+    await press(form, 'Save')
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await expectListed(page, bookmark.title)
+  }
+}
+
+/** Titles in the list in front, in order */
+export const titles = (page: Page) =>
+  [
+    ...page.element.querySelectorAll(
+      '[data-bookmark-row] a, [data-trash-row] a'
+    )
+  ].map((link) => link.querySelector('span')?.textContent ?? link.textContent)
+
+export const expectListed = (page: Page, ...wanted: string[]) =>
+  waitFor(() => expect(titles(page)).toEqual(expect.arrayContaining(wanted)))
+
+/** Exactly these, in this order */
+export const expectList = (page: Page, wanted: string[]) =>
+  waitFor(() => expect(titles(page)).toEqual(wanted))
+
+/** Answer the question in the dialog */
+export async function answer(question: Name, button: Name) {
+  await press(await dialog(question), button)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+}
+
+export async function deleteBookmark(page: Page, title: string) {
+  await press(page.view, `Delete ${title}`)
+  await answer('Delete this bookmark?', 'Delete bookmark')
+  await page.view.findByText('Bookmark deleted')
+}
+
+export const openCollection = async (page: Page, name: string) =>
+  press(page.view, collectionNamed(name))
 
 /** A new account, signed in on the browser in front, and its open page */
 export async function createAccount(where: Where = 'library', form?: Form) {

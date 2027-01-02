@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
 import { configure } from '@testing-library/react'
-import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, vi } from 'vitest'
 
 import { installClock, removeClock } from '../../../../api/tests/journeys/clock'
 import { closeAllBrowsers } from './browser'
-import { startServer, stopServer } from './server'
+import { takeUnexpectedErrors, watchConsole } from './console'
+import { server, startServer, stopServer } from './server'
 
 vi.mock('hash-wasm', async (importOriginal) => {
   const { withLightArgon2 } = await import('../../helpers/light-argon2')
@@ -47,18 +48,22 @@ configure({
   }
 })
 
+// One clock for the whole file, as the one of its server
+beforeAll(installClock)
 beforeAll(startServer)
 afterAll(stopServer)
+afterAll(removeClock)
 
 beforeEach(() => {
   // As in a browser: nothing is waited for on behalf of the test, which looks for
   // what appears on the screen
   ;(globalThis as any).IS_REACT_ACT_ENVIRONMENT = false
-  installClock()
+  watchConsole()
 })
 
 afterEach(() => {
   closeAllBrowsers()
-  removeClock()
   document.body.replaceChildren()
+  expect(takeUnexpectedErrors(), 'errors in the console').toEqual([])
+  expect(server.takeErrors(), 'errors of the server').toBe('')
 })
