@@ -285,11 +285,8 @@ export class FakeAuthServer {
     if (session.tokenExpired) return error(401, 'Expired', 'token_invalid')
     const isOther = (s: Session) =>
       s.userId === user.userId && s.id !== session.id
-    if (route.startsWith('DELETE /auth/sessions/')) {
-      const id = route.split('/').pop()
-      return this.endSessions((s) => isOther(s) && s.id === id)
-        ? { status: 200, body: { ok: true } }
-        : error(404, 'Session not found')
+    if (route.startsWith('DELETE /auth/sessions')) {
+      return error(403, 'Update the extension')
     }
     const pinRoute =
       /^(PUT|POST|DELETE) \/pin\/([\w-]{16,64})(\/unlock)?$/.exec(route)
@@ -357,8 +354,20 @@ export class FakeAuthServer {
           }
         }
 
-      case 'DELETE /auth/sessions':
-        return { status: 200, body: { ended: this.endSessions(isOther) } }
+      case 'POST /auth/sessions/end':
+        if (!user.authKey) return error(409, 'Upgrade this account first')
+        if (body.auth_key !== user.authKey) {
+          return error(403, 'Invalid credentials')
+        }
+        if (!body.session_id && !body.all_others) return error(400, 'Invalid')
+        return {
+          status: 200,
+          body: {
+            ended: this.endSessions(
+              (s) => isOther(s) && (!body.session_id || s.id === body.session_id)
+            )
+          }
+        }
 
       case 'GET /vault':
         return { status: 200, body: { vault_id: user.userId } }

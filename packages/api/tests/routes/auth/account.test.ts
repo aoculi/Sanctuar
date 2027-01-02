@@ -403,8 +403,12 @@ describe('an account that is missing but was not deleted', () => {
 describe('active sessions', () => {
   const list = async (token: string) =>
     (await request('GET', '/auth/sessions', token)).body.sessions as any[]
-  const end = (token: string, id = '') =>
-    request('DELETE', `/auth/sessions${id && `/${id}`}`, token)
+  /** Ends one session, or all others */
+  const end = (token: string, id?: string, authKey = alice.authKey) =>
+    request('POST', '/auth/sessions/end', token, {
+      auth_key: authKey,
+      ...(id === undefined ? { all_others: true } : { session_id: id })
+    })
   const refused = {
     status: 401,
     body: { code: 'session_revoked' }
@@ -470,7 +474,10 @@ describe('active sessions', () => {
     const third = await login(alice)
     const { id } = (await list(alice.token)).find((s) => s.browser === 'Chrome')
 
-    expect((await end(alice.token, id)).status).toBe(200)
+    expect(await end(alice.token, id)).toEqual({
+      status: 200,
+      body: { ended: 1 }
+    })
     for (const [method, path] of [
       ['GET', '/vault/manifest'],
       ['PUT', '/vault/manifest'],
@@ -484,7 +491,96 @@ describe('active sessions', () => {
       expect((await request('GET', '/vault', token)).status).toBe(200)
     }
     // Ended already
-    expect((await end(alice.token, id)).status).toBe(404)
+    expect(await end(alice.token, id)).toEqual({
+      status: 200,
+      body: { ended: 0 }
+    })
+  })
+
+  it('needs the login key to end others', async () => {
+    const other = await login(alice, CHROME)
+    const { id } = (await list(alice.token)).find((s) => s.browser === 'Chrome')
+    for (const target of [id, undefined]) {
+      const wrong = await end(alice.token, target, randomLoginKey())
+      expect(wrong.status).toBe(403)
+    }
+    for (const body of [
+      {},
+      { session_id: id },
+      { all_others: true },
+      // Which one is meant must be clear
+      { auth_key: alice.authKey },
+      { auth_key: alice.authKey, all_others: false },
+      { auth_key: alice.authKey, all_others: true, session_id: id },
+      { auth_key: alice.authKey, session_id: '' }
+    ]) {
+      const { status } = await request(
+        'POST',
+        '/auth/sessions/end',
+        alice.token,
+        body
+      )
+      expect(status).toBe(400)
+    }
+    expect((await request('GET', '/vault', other)).status).toBe(200)
+  })
+
+  it('refuses earlier extensions, and not with a 404 or 401', async () => {
+    const other = await login(alice, CHROME)
+    const { id } = (await list(alice.token)).find((s) => s.browser === 'Chrome')
+    for (const path of ['', `/${id}`, '/s_unknown']) {
+      const answer = await request(
+        'DELETE',
+        `/auth/sessions${path}`,
+        alice.token
+      )
+      expect(answer.status).toBe(403)
+      expect(answer.body.error).toContain('Update the extension')
+    }
+    expect((await request('GET', '/vault', other)).status).toBe(200)
+  })
+
+  it('asks accounts that still use a password to sign in again', async () => {
+    sqlite.run('UPDATE users SET auth_scheme = 1 WHERE user_id = ?', [
+      alice.userId
+    ])
+    expect((await end(alice.token)).status).toBe(409)
+  })
+
+  it('limits the attempts of a session', async () => {
+    clearRateLimits()
+    const statuses = []
+    for (let i = 0; i < 6; i++) {
+      const { status } = await rawRequest(
+        'POST',
+        '/auth/sessions/end',
+        alice.token,
+        { auth_key: randomLoginKey(), all_others: true }
+      )
+      statuses.push(status)
+    }
+    expect(statuses).toEqual([403, 403, 403, 403, 403, 429])
+  })
+
+  it('ends nothing if the password changed or the session ended meanwhile', async () => {
+    const other = await login(alice, CHROME)
+    const revoke = (authHash: string) =>
+      sessionRepository.revokeOtherSessions(
+        alice.userId,
+        authHash,
+        getJwtId(alice.token)
+      )
+    const { auth_hash } = sqlite
+      .query<
+        { auth_hash: string },
+        [string]
+      >('SELECT auth_hash FROM users WHERE user_id = ?')
+      .get(alice.userId)!
+    expect(revoke('another hash')).toBeUndefined()
+
+    await request('POST', '/auth/logout', alice.token)
+    expect(revoke(auth_hash)).toBeUndefined()
+    expect((await request('GET', '/vault', other)).status).toBe(200)
   })
 
   it('ends all others', async () => {
@@ -504,7 +600,7 @@ describe('active sessions', () => {
   it('never ends the session of someone else', async () => {
     const [bobs] = await list(bob.token)
     const unknown = await end(alice.token, 's_unknown')
-    expect(unknown.status).toBe(404)
+    expect(unknown).toEqual({ status: 200, body: { ended: 0 } })
     expect(await end(alice.token, bobs.id)).toEqual(unknown)
     expect(await end(alice.token, getJwtId(bob.token))).toEqual(unknown)
     expect((await request('GET', '/vault', bob.token)).status).toBe(200)
@@ -524,6 +620,7 @@ describe('active sessions', () => {
       expect((await request('DELETE', '/auth/sessions', token)).status).toBe(
         401
       )
+      expect((await end(token as string)).status).toBe(401)
     }
     expect(await list(alice.token)).toHaveLength(1)
   })

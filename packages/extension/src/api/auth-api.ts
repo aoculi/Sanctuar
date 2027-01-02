@@ -133,15 +133,21 @@ export const fetchActiveSessions = () =>
     (r) => r.data.sessions
   )
 
-/** Signs out another device */
-export const fetchEndSession = (id: string) =>
-  apiClient(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
+/** One other device, or all but this one */
+export type EndSessionsTarget = { session_id: string } | { all_others: true }
 
-/** Signs out all devices but this one */
-export const fetchEndOtherSessions = () =>
-  apiClient<{ ended: number }>('/auth/sessions', { method: 'DELETE' }).then(
-    (r) => r.data.ended
-  )
+/**
+ * Signs out other devices. 0 if there was nothing left to end. Servers of earlier
+ * versions answer 404
+ */
+export const fetchEndSessions = (
+  input: { auth_key: string } & EndSessionsTarget
+) =>
+  apiClient<{ ended: number }>('/auth/sessions/end', {
+    method: 'POST',
+    body: input,
+    signal: AbortSignal.timeout(60_000)
+  }).then((r) => r.data)
 
 /** Takes the token because the stored session is already gone by then */
 export const fetchLogout = (token: string) =>

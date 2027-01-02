@@ -460,20 +460,43 @@ export const listSessions = async (
 }
 
 /**
- * End one of the user's other sessions
- * @throws ConflictError for the current session, which logs out instead
- * @returns False if the user has no such active session
+ * Sign out other devices of an account with a login key
+ * @param sessionId - The session to end. All but the current one if undefined
+ * @throws ForbiddenError if the login key is wrong
+ * @throws ConflictError if the account still uses a password, if its login or the
+ *   current session changed at the same time, or for the current session, which
+ *   logs out instead
+ * @returns How many sessions were ended. 0 if the user has no such active session
  */
-export const endSession = async (
+export const endOtherSessions = async (
   userId: string,
   currentJwtId: string,
-  sessionId: string
-): Promise<boolean> => {
+  loginKey: string,
+  sessionId?: string
+): Promise<number> => {
+  const user = await userRepository.findUserById(userId)
+  if (!user) throw createForbiddenError()
+  if (user.authScheme !== AUTH_SCHEME.LOGIN_KEY) {
+    throw createConflictError(ERROR_MESSAGES.UPGRADE_REQUIRED)
+  }
+  if (!verifyLoginKey(user.authHash, loginKey)) throw createForbiddenError()
+
   const current = await sessionRepository.findSessionByJwtId(currentJwtId)
-  if (current?.sessionId === sessionId) {
+  if (sessionId !== undefined && current?.sessionId === sessionId) {
     throw createConflictError(ERROR_MESSAGES.USE_LOGOUT)
   }
-  return sessionRepository.revokeUserSession(userId, sessionId)
+
+  const ended = sessionRepository.revokeOtherSessions(
+    userId,
+    user.authHash,
+    currentJwtId,
+    sessionId
+  )
+  if (ended === undefined) {
+    throw createConflictError(ERROR_MESSAGES.CREDENTIALS_CHANGED)
+  }
+  console.log(`${ended} other sessions ended for user: ${userId}`)
+  return ended
 }
 
 /**

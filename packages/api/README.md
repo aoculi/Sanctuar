@@ -128,7 +128,9 @@ Servers from before these codes never send one, so they never make a device eras
 
 `GET /auth/sessions` lists the sessions a user can still use. For each one the server stores the browser and system as one word each (such as "Firefox" and "Linux", see `src/libs/device.ts`), and when it was created and last used. It does not store the User-Agent header or the IP address. "Last used" is the last login or refresh, so it can be an hour old for a device in use.
 
-`DELETE /auth/sessions/:id` ends another session, and `DELETE /auth/sessions` all others. The ended device is refused at its next request. Until then, while it is offline, it can still open the copy of the vault it has, but only until its browser closes: after that, a [PIN unlock](#pin-unlock) needs the server (except with a PIN set up before the server held half of it, until its first unlock online). Its row in `device_pins` stays, because only a valid session can use it.
+`POST /auth/sessions/end {auth_key, session_id}` ends another session, and `{auth_key, all_others: true}` all others. Like a password change, this needs the login key (scheme 2 only, and the same rate limit): with a stolen session alone, a thief could otherwise keep the owner signed out. The current session needs no proof to end itself, with `POST /auth/logout`. Earlier versions used `DELETE /auth/sessions` and `DELETE /auth/sessions/:id` without it. Those answer 403 now, and must not be removed: the extension took a 404 for "already signed out".
+
+The ended device is refused at its next request. Until then, while it is offline, it can still open the copy of the vault it has, but only until its browser closes: after that, a [PIN unlock](#pin-unlock) needs the server (except with a PIN set up before the server held half of it, until its first unlock online). Its row in `device_pins` stays, because only a valid session can use it.
 
 ### Deleting an account
 
@@ -304,8 +306,9 @@ POST   /auth/logout            (Bearer token; expired access token OK if server 
 POST   /auth/refresh           (Bearer token; expired access token OK if server session valid)
 GET    /auth/session           (requires Bearer token, non-expired)
 GET    /auth/sessions          (requires Bearer token)
-DELETE /auth/sessions          (requires Bearer token; ends all but the current one)
-DELETE /auth/sessions/:id      (requires Bearer token)
+POST   /auth/sessions/end      (requires Bearer token and login key)
+DELETE /auth/sessions          (always 403, for earlier extensions)
+DELETE /auth/sessions/:id      (always 403, for earlier extensions)
 
 # User
 POST   /user/wmk               (requires Bearer token)

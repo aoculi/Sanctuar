@@ -20,7 +20,7 @@ import * as sessionRepository from '../repositories/session.repository'
 import {
   changePassword,
   deleteAccount,
-  endSession,
+  endOtherSessions,
   listSessions,
   loginUser,
   logoutUser,
@@ -151,6 +151,20 @@ const changePasswordSchema = z
   })
 
 const deleteAccountSchema = z.object({ auth_key: loginKeyField })
+
+// Ending all of them must be asked for, and not be what a missing ID means
+const endSessionsSchema = z.union([
+  z.object({
+    auth_key: loginKeyField,
+    session_id: z.string().min(1).max(64),
+    all_others: z.undefined().optional()
+  }),
+  z.object({
+    auth_key: loginKeyField,
+    all_others: z.literal(true),
+    session_id: z.undefined().optional()
+  })
+])
 
 /**
  * Answer for errors that the auth service throws on purpose, 500 for others
@@ -503,56 +517,63 @@ auth.get('/sessions', requireAuth, async (c) => {
 })
 
 /**
- * DELETE /auth/sessions
+ * POST /auth/sessions/end
  *
- * End all sessions of the user except the current one
+ * Sign out other devices. Needs the login key: with a stolen session alone, a
+ * thief could otherwise keep the owner signed out.
+ * - Rate limited: 5 attempts per minute per session, shared with password changes
  *
  * Auth: Authorization: Bearer <token>
+ *
+ * Request body:
+ *   - auth_key: base64, 32 bytes, current login key
+ *   and either
+ *   - session_id: string, the session to end
+ *   or
+ *   - all_others: true, to end all sessions except the current one
  *
  * Response 200:
  *   { "ended": 2 }
+ *   0 if the user has no such active session. Same answer for the sessions of
+ *   other users
  *
  * Errors:
+ *   - 400: Invalid input
  *   - 401: Invalid, expired, or revoked token
+ *   - 403: Wrong login key
+ *   - 409: Account still uses a password, its login or the current session changed
+ *          at the same time, or this is the current session: use POST /auth/logout
+ *   - 413: Request body too large
+ *   - 429: Too many requests (rate limited)
  *   - 500: Server error
  */
-auth.delete('/sessions', requireAuth, async (c) => {
-  try {
-    const { userId, jwtId } = c.req.raw as any
-    const ended = await sessionRepository.revokeOtherUserSessions(userId, jwtId)
-    return c.json({ ended }, 200)
-  } catch (error) {
-    return authErrorResponse(c, 'Session revocation error', error)
+auth.post(
+  '/sessions/end',
+  requireAuthForCredentials,
+  zValidator('json', endSessionsSchema, createValidationErrorHandler()),
+  async (c) => {
+    try {
+      const { userId, jwtId } = c.req.raw as any
+      const { auth_key, session_id } = c.req.valid('json')
+      const ended = await endOtherSessions(userId, jwtId, auth_key, session_id)
+      return c.json({ ended }, 200)
+    } catch (error) {
+      return authErrorResponse(c, 'Session revocation error', error)
+    }
   }
-})
+)
 
 /**
- * DELETE /auth/sessions/:id
+ * DELETE /auth/sessions, DELETE /auth/sessions/:id
  *
- * End another session of the user
- *
- * Auth: Authorization: Bearer <token>
- *
- * Response 200:
- *   { "ok": true }
- *
- * Errors:
- *   - 401: Invalid, expired, or revoked token
- *   - 404: The user has no such active session. Same answer for the sessions of
- *          other users
- *   - 409: This is the current session: use POST /auth/logout
- *   - 500: Server error
+ * Earlier versions of the extension end other sessions with these, without the
+ * password. Always 403, and never removed: those versions take a 404 for "already
+ * signed out", and would tell the user that a device lost access.
  */
-auth.delete('/sessions/:id', requireAuth, async (c) => {
-  try {
-    const { userId, jwtId } = c.req.raw as any
-    return (await endSession(userId, jwtId, c.req.param('id') as string))
-      ? c.json({ ok: true }, 200)
-      : c.json({ error: ERROR_MESSAGES.SESSION_NOT_FOUND }, 404)
-  } catch (error) {
-    return authErrorResponse(c, 'Session revocation error', error)
-  }
-})
+const refuseToEndSessions = (c: Context) =>
+  c.json({ error: ERROR_MESSAGES.UPDATE_TO_SIGN_OUT }, 403)
+auth.delete('/sessions', requireAuth, refuseToEndSessions)
+auth.delete('/sessions/:id', requireAuth, refuseToEndSessions)
 
 /**
  * POST /auth/logout
