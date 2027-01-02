@@ -25,6 +25,7 @@ import { openVaultData, protectLocalCopy } from '@/lib/localCopy'
 import { createEmptyManifest, encryptManifest } from '@/lib/manifest'
 import { updateSession } from '@/lib/sessionBootstrap'
 import {
+  accountCreatedError,
   registerAccount,
   signIn,
   switchToLoginKey,
@@ -188,7 +189,11 @@ export const useQueryAuth = () => {
       // Before the account exists
       await protectLocalCopy()
       const result = await registerAccount(variables)
-      await openVault(variables, result)
+      await openVault(variables, result).catch((error) => {
+        // Signing in also completes a vault that is only half made. Errors of this
+        // device, unlike those of the API, say themselves what to do
+        throw error instanceof Error ? error : accountCreatedError(error)
+      })
       return result.loginData
     },
     onSettled: () => {

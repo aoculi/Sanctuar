@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
 import { config } from '../../../src/config'
@@ -16,6 +16,8 @@ mock.module('../../../src/database/db', () => ({ db }))
 const authRoutes = (await import('../../../src/routes/auth.routes')).default
 const { clearRateLimits } =
   await import('../../../src/middleware/rate-limit.middleware')
+const sessionRepository =
+  await import('../../../src/repositories/session.repository')
 
 // Keys and salts that are malformed: login-key.test.ts
 describe('POST /auth/register', () => {
@@ -45,6 +47,51 @@ describe('POST /auth/register', () => {
       t: config.argon2.kdf.timeCost,
       p: config.argon2.kdf.parallelism
     })
+  })
+
+  const logIn = ({ login, auth_key }: ReturnType<typeof newAccount>) =>
+    client.auth.login.$post({ json: { login, auth_key } })
+
+  it('answers like a login, with a session that works', async () => {
+    const account = newAccount(login)
+    const registered: any = await (await register(account)).json()
+    const loggedIn: any = await (await logIn(account)).json()
+    expect(Object.keys(registered).sort()).toEqual(Object.keys(loggedIn).sort())
+    expect(registered).toMatchObject({ wrapped_mk: null, key_id: null })
+
+    const session = await app.request('/auth/session', {
+      headers: { Authorization: `Bearer ${registered.token}` }
+    })
+    expect(session.status).toBe(200)
+    expect(await session.json()).toMatchObject({ user_id: registered.user_id })
+  })
+
+  it('signs in with the last try that the address has left', async () => {
+    const account = newAccount(login)
+    const { maxAttempts } = config.rateLimit.auth
+    for (let i = 1; i < maxAttempts; i++) {
+      expect((await logIn(account)).status).toBe(401)
+    }
+    const res = await register(account)
+    expect(res.status).toBe(201)
+    expect((await res.json()).token).toBeString()
+    // Passwords cannot be guessed more often than before
+    expect((await logIn(account)).status).toBe(429)
+  })
+
+  it('still says that the account exists if opening a session fails', async () => {
+    const account = newAccount(login)
+    const broken = spyOn(sessionRepository, 'createSession').mockImplementation(
+      () => {
+        throw new Error('disk full')
+      }
+    )
+    const res = await register(account)
+    broken.mockRestore()
+    expect(res.status).toBe(201)
+    const data: any = await res.json()
+    expect(Object.keys(data).sort()).toEqual(['auth_scheme', 'kdf', 'user_id'])
+    expect((await logIn(account)).status).toBe(200)
   })
 
   it('returns 409 when the login already exists', async () => {

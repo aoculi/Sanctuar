@@ -254,7 +254,7 @@ auth.post(
  *
  * Register a new user credential on the API
  * - The client makes the salts and derives the login key. The password is refused
- * - Returns KDF info for client to derive UEK later
+ * - Also logs in, so that the limit on logins cannot refuse it right after
  * - Rate limited: 5 attempts per minute per IP
  *
  * Request body:
@@ -263,18 +263,8 @@ auth.post(
  *   - kdf_salt: base64, 32 bytes, the salt auth_key was derived with
  *   - hkdf_salt: base64, 16 bytes
  *
- * Response 201:
- *   {
- *     "user_id": "u_xxxxx",
- *     "auth_scheme": 2,
- *     "kdf": {
- *       "algo": "argon2id",
- *       "salt": "<base64>",
- *       "m": 536870912,
- *       "t": 3,
- *       "p": 1
- *     }
- *   }
+ * Response 201: same as POST /auth/login, with "wrapped_mk": null. Only user_id,
+ *   auth_scheme and kdf if the session could not be opened: log in then
  *
  * Errors:
  *   - 400: Invalid input
@@ -290,8 +280,11 @@ auth.post(
   zValidator('json', registerSchema, registerErrorHandler),
   async (c) => {
     try {
-      // Return success with user_id and KDF parameters
-      return c.json(await registerUser(c.req.valid('json')), 201)
+      const account = await registerUser(c.req.valid('json'), describeDevice(c))
+      if ('token' in account) {
+        rememberAddress(account.user_id, getClientKey(c), 'signIn')
+      }
+      return c.json(account, 201)
     } catch (error) {
       return authErrorResponse(c, 'Registration error', error)
     }

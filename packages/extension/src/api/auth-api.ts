@@ -36,10 +36,9 @@ export const fetchPrelogin = (login: string) =>
     anonymous: true
   }).then((r) => r.data)
 
-export type RegisterResponse = {
-  user_id: string
-  kdf: KdfParams
-}
+/** Without a token on older servers, or if opening a session failed: log in then */
+export type RegisterResponse = Pick<LoginResponse, 'user_id' | 'kdf'> &
+  Partial<LoginResponse>
 
 export type RegisterInput = {
   login: string

@@ -45,6 +45,13 @@ describe('cors middleware', () => {
     )
   })
 
+  it('lets the extension read how long to wait', async () => {
+    const res = await get('http://localhost:5173')
+    expect(res.headers.get('Access-Control-Expose-Headers')).toContain(
+      'Retry-After'
+    )
+  })
+
   it('accepts requests without an Origin', async () => {
     expect((await get()).status).toBe(200)
   })

@@ -75,9 +75,7 @@ async function createLoginKeyAccount({ login, password } = alice) {
     hkdf_salt: hkdfSalt
   })
   expect(registered.status).toBe(201)
-  const { token } = await json(
-    post('/auth/login', { login, auth_key: keys.loginKey })
-  )
+  const { token } = (await registered.json()) as { token: string }
   const masterKey = randomBytes(32)
   const wrappedMk = wrapMasterKey(masterKey, keys.uek)
   await post('/user/wmk', { wrapped_mk: wrappedMk }, token)

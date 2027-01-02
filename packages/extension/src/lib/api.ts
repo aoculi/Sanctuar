@@ -40,6 +40,8 @@ export type ApiError = {
   details?: unknown
   /** Why a token was refused, see packages/api/README.md */
   code?: string
+  /** With a 429: seconds until the server accepts such requests again */
+  retryAfter?: number
 }
 
 /** Long enough for a slow connection, as it starts again with each byte received */
@@ -58,6 +60,13 @@ export function createApiError(
     message,
     details
   }
+}
+
+/** Rounded up, so that it is never too early */
+export function formatWait(seconds: number): string {
+  const inMinutes = seconds > 90
+  const count = Math.max(1, Math.ceil(inMinutes ? seconds / 60 : seconds))
+  return `${count} ${inMinutes ? 'minute' : 'second'}${count === 1 ? '' : 's'}`
 }
 
 /**
@@ -282,6 +291,11 @@ async function sendRequest<T>(
       errorData?.details
     )
     if (typeof errorData?.code === 'string') apiError.code = errorData.code
+    const retryAfter = response.headers.get('Retry-After')
+    if (response.status === 429 && retryAfter && /^\d+$/.test(retryAfter)) {
+      apiError.retryAfter = Number(retryAfter)
+      apiError.message = `Too many tries. Try again in ${formatWait(apiError.retryAfter)}.`
+    }
     throw apiError
   }
 
