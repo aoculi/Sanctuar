@@ -47,6 +47,8 @@ export type AuthSession = {
    * ends it.
    */
   unknownToServer?: boolean
+  /** With `unknownToServer`: it does know the session, which started too long ago */
+  isTooOld?: boolean
 }
 
 type AuthSessionContextType = {

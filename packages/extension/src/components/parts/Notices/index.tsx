@@ -105,7 +105,7 @@ export function UnreadableVaultNotice() {
 }
 
 /**
- * The vault is open, but the server does not know the session: nothing can be
+ * The vault is open, but the server does not accept the session: nothing can be
  * saved, and this device may hold the last copy. See lib/sessionEnd.
  */
 export function UnknownSessionNotice({
@@ -115,11 +115,40 @@ export function UnknownSessionNotice({
 }) {
   const { session } = useAuthSession()
   if (!session.unknownToServer) return null
+  if (session.isTooOld) return <OldSessionNotice />
   return where === 'popup' ? <PopupNotice /> : <LibraryNotice />
 }
 
 const UNKNOWN_SESSION =
   'The server does not know this session, so changes cannot be saved. Your bookmarks are still on this device.'
+
+/** Locks only: signing in replaces the copy if the server has all of it */
+function useSignInAgain() {
+  const { logOut, logoutDialog } = useLogout()
+  const signInAgain = async () => {
+    if (await getStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST)) await lockVault()
+    // There was no room on disk: locking would lose what is open
+    else logOut()
+  }
+  return { signInAgain, logoutDialog }
+}
+
+function OldSessionNotice() {
+  const { signInAgain, logoutDialog } = useSignInAgain()
+  return (
+    <Notice
+      actions={
+        <Button size='sm' onClick={signInAgain}>
+          Sign in again
+        </Button>
+      }
+    >
+      You have been signed in on this device for a long time. To save changes,
+      please sign in again. Copy anything you are still typing first.
+      {logoutDialog}
+    </Notice>
+  )
+}
 
 /** The popup closes too easily to export from it */
 function PopupNotice() {
@@ -138,14 +167,7 @@ function PopupNotice() {
 
 function LibraryNotice() {
   const { handleExport, isExporting } = useBookmarkExport()
-  const { logOut, logoutDialog } = useLogout()
-
-  // Locks only: signing in replaces the copy if the server has all of it
-  const signInAgain = async () => {
-    if (await getStorageItem(STORAGE_KEYS.ENCRYPTED_MANIFEST)) await lockVault()
-    // There was no room on disk: locking would lose what is open
-    else logOut()
-  }
+  const { signInAgain, logoutDialog } = useSignInAgain()
 
   return (
     <Notice

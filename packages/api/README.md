@@ -108,10 +108,11 @@ A 401 about the token or session has a `code` that says what the device should d
 | `token_invalid` | The access token expired | Refreshes it, then repeats the request. It also tries that for a 401 without a code, as earlier versions of the server sent none here |
 | `session_revoked` | Signed out from another device, or the password changed | Erases its copy of the vault and shows the sign-in form, which says why. The PIN works again after signing in, unless an earlier version set it up |
 | `session_expired` | Not used for 30 days | Same |
+| `session_too_old` | In use, but started more than 180 days ago | Keeps its copy and what is open, and asks the user to sign in again |
 | `account_deleted` | The account was deleted | Erases everything about the account |
 | none | The session is unknown, for example after restoring an older backup | Erases nothing, says so, and lets the user open and export its copy: see below |
 
-Only the three codes that end a session erase anything. `token_invalid` in the answer to `/auth/refresh` itself, as from a server with another `JWT_SECRET`, counts as no code.
+Only `session_revoked`, `session_expired` and `account_deleted` erase anything. `token_invalid` in the answer to `/auth/refresh` itself, as from a server with another `JWT_SECRET`, counts as no code.
 
 **A server that does not know the session** may have an empty or older database, so the device may hold the last copy of the vault. The extension then marks the session as unknown and keeps its encrypted copy:
 
@@ -123,6 +124,10 @@ Only the three codes that end a session erase anything. `token_invalid` in the a
 A database restored from a backup more than 30 days old can answer `session_expired` for a device that was in use since, and that device then erases its copy. Export the bookmarks on one device before restoring such a backup.
 
 Servers from before these codes never send one, so they never make a device erase its copy. A device that was signed out there by a password change also shows this message, and keeps its encrypted copy until its user signs in again or deletes it. The last password used on that device still opens it. Update the server to have such devices erased.
+
+**Maximum length:** a session ends 180 days after the login, however much it is used (`sessionMaxAge` in `src/config`), so that a stolen token cannot be renewed forever. The next sign-in works like the one for an unknown session: it merges what only this device has, or stops before replacing it. Extensions from before this code treat it like a 401 without one. A device that was also unused for 30 days gets `session_expired`, and erases its copy.
+
+**Clean-up:** when it starts and once a day, the server deletes sessions that expired more than 365 days ago (`src/services/session-cleanup.service.ts`). They are not deleted sooner because a device whose session is missing gets a 401 without a code, and would keep a copy that it should erase.
 
 ### Active sessions
 
@@ -255,7 +260,7 @@ All data is base64-validated and size-bounded (manifest 5 MB).
 
 ## Security
 
-- **Auth hashing**: Server-side Argon2id (128 MiB, 3 iters) for password verification; older hashes are upgraded at login. At most 256 MiB is used by concurrent hashes (one 512 MiB hash at a time for accounts not upgraded yet), then requests wait, then get a 503
+- **Auth hashing**: Server-side Argon2id (128 MiB, 3 iters) for password verification; older hashes are upgraded at login. At most 256 MiB is used by concurrent hashes (one 512 MiB hash at a time for accounts not upgraded yet, with two more waiting at most), then requests wait, then get a 503. Checking such an older hash brings the process to about 560 MiB for a second, right or wrong password, so `max_memory_restart` in `pm2.json` must stay well above that
 - **Login keys**: accounts on scheme 2 never send their password (see [Login keys](#login-keys)). Accounts on scheme 1 send it until the extension switches them, which it does automatically at their next login
 - **Wrapped master key**: `POST /user/wmk` can set it once. Only a password change replaces it, together with the salt and login key it belongs to
 - **Body limits**: 16 KB on `/auth` endpoints with a body, 8 MB elsewhere, checked before parsing

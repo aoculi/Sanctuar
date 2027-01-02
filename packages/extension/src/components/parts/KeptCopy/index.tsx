@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
+import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
 import { useQueryLocalCopy } from '@/components/hooks/queries/useQueryLocalCopy'
 import { useLogout } from '@/components/hooks/useLogout'
@@ -29,6 +30,7 @@ export default function KeptCopy({
   onSignIn: () => void
 }) {
   const { isUnlocked, isLocked, canUnlockWithPin } = useUnlockState()
+  const { session } = useAuthSession()
   const open = useQueryLocalCopy()
   const { logOut, isLoggingOut, logoutDialog } = useLogout()
   const [password, setPassword] = useState('')
@@ -61,10 +63,9 @@ export default function KeptCopy({
           Your bookmarks are still here
         </Text>
         <Text size='2' color='light'>
-          The server does not know this session. Its database may have been
-          replaced, or its address changed. This device still has an encrypted
-          copy of your bookmarks. Open it and export them before you sign in
-          again.
+          {session.isTooOld
+            ? 'This device has an encrypted copy of your bookmarks. You can open and export it. To save changes, sign in again.'
+            : 'The server does not know this session. Its database may have been replaced, or its address changed. This device still has an encrypted copy of your bookmarks. Open it and export them before you sign in again.'}
         </Text>
       </div>
 

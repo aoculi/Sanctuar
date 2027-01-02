@@ -18,6 +18,7 @@ export const ERROR_MESSAGES = {
   INVALID_SESSION: 'Invalid session',
   SESSION_REVOKED: 'Session has been revoked',
   SESSION_EXPIRED: 'Session has expired',
+  SESSION_TOO_OLD: 'Sign in again: this session has reached its maximum length',
   UPDATE_TO_SIGN_UP:
     'Creating an account needs a newer version of the extension. Please update it.',
   UPDATE_TO_SIGN_OUT:
@@ -32,12 +33,15 @@ export const ERROR_MESSAGES = {
  * Sent as `code` along with a 401, for what the device has to do next:
  * - token_invalid: refresh the access token
  * - session_revoked, session_expired: sign in again
+ * - session_too_old: in use, but started too long ago. Keep the copy of the vault,
+ *   and sign in again
  * - account_deleted: erase everything about the account
  */
 export const SESSION_ERROR_CODES = {
   TOKEN_INVALID: 'token_invalid',
   SESSION_REVOKED: 'session_revoked',
   SESSION_EXPIRED: 'session_expired',
+  SESSION_TOO_OLD: 'session_too_old',
   ACCOUNT_DELETED: 'account_deleted'
 } as const
 

@@ -151,7 +151,7 @@ export async function apiClient<T = unknown>(
         console.error('Failed to sign out:', endError)
       })
     } else if (isUnexplainedRefusal(refusal) && path === REFRESH_PATH) {
-      await markSessionUnknown(token).catch((markError) => {
+      await markSessionUnknown(token, refusal).catch((markError) => {
         console.error('Failed to mark the session:', markError)
       })
     }
@@ -224,7 +224,11 @@ async function sendRequest<T>(
     // Handle network errors or other unknown errors
     const errorMessage =
       err instanceof Error ? err.message : 'Network request failed'
-    throw createApiError(-1, 'Network connection failed', 'NETWORK_ERROR_FAILED')
+    throw createApiError(
+      -1,
+      'Network connection failed',
+      'NETWORK_ERROR_FAILED'
+    )
   }
 
   const data = await parseResponseBody(response)

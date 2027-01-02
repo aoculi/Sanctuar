@@ -40,7 +40,12 @@ export const config = {
     // Short-lived access token (JWT exp); client refreshes regularly while active
     expiresIn: '1h',
     // Long-lived server session; PIN unlock after days offline uses POST /auth/refresh
-    sessionExpiresIn: '30d'
+    sessionExpiresIn: '30d',
+    // However much a session is used, the password is needed again after this
+    sessionMaxAge: '180d',
+    // Ended sessions are deleted this long after they expired. Until then, the
+    // server can still tell a device that turns up late why it was signed out
+    sessionKeptFor: '365d'
   },
 
   // Rate limiting configuration
@@ -88,7 +93,10 @@ export const config = {
       // (older 512 MB ones) runs alone.
       memoryBudget: 262144, // 256 MB in KiB
       // Requests allowed to wait for their turn before new ones get a 503
-      maxQueued: 16
+      maxQueued: 16,
+      // The same, for hashes that run alone. Each one holds up all others for
+      // about a second, and only accounts not upgraded yet have them
+      maxQueuedAlone: 2
     },
     // KDF parameters for UEK (User Encryption Key) - client-side derivation
     // IMPORTANT: These values are sent to the client and must be in KiB units

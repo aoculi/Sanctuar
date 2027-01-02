@@ -502,3 +502,63 @@ describe.each([true, false])('an answer with a code (open: %s)', (isOpen) => {
     }
   )
 })
+
+describe('a session that reached its maximum length', () => {
+  const NOTICE = /signed in on this device for a long time/
+  const tooOld = () => server.endSessions(() => true, 'session_too_old')
+  const fillForm = async (login: string) => {
+    await user.type(await screen.findByLabelText('Email or username'), login)
+    await user.type(screen.getByLabelText('Password'), `${PASSWORD}{Enter}`)
+  }
+
+  it.each(['library', 'popup'] as const)(
+    'keeps what is open, and goes on after a sign-in (%s)',
+    async (where) => {
+      const opened = where === 'library' ? 'Private title' : 'Popup is open'
+      tooOld()
+      const before = copy()
+      openPage(where)
+      expect(await screen.findByText(NOTICE)).toBeInTheDocument()
+      expect(await screen.findByText(opened)).toBeInTheDocument()
+      expect(copy()).toEqual(before)
+
+      // The form, not the offer to export the last copy
+      await user.click(await button('Sign in again'))
+      await fillForm('sam')
+      await waitFor(() => expect(session().unknownToServer).toBeUndefined())
+      expect(await screen.findByText(opened)).toBeInTheDocument()
+      expect(screen.queryByText(NOTICE)).toBeNull()
+      expect(session().isTooOld).toBeUndefined()
+      expect(copy().version).toBe(before.version)
+    }
+  )
+
+  it('keeps a change that only this device has', async () => {
+    // Saved here last, while the server was restored from a backup
+    server.manifests.get('u_sam')!.version = 2
+    tooOld()
+    closeBrowser()
+    openPage()
+    await fillForm('sam')
+    // Not replaced without asking: it can be opened and exported first
+    expect(await screen.findByText(KEPT)).toBeInTheDocument()
+    expect(screen.getByText(/Sign-in stopped/)).toBeInTheDocument()
+    await openWithPassword()
+    expect(await screen.findByText('Private title')).toBeInTheDocument()
+  })
+
+  it('does not let another account replace the copy', async () => {
+    await register('kim')
+    await saveBookmark()
+    await expireToken()
+    tooOld()
+    closeBrowser()
+    const before = copy()
+    openPage()
+    await fillForm('sam')
+    expect(
+      await screen.findByText(/bookmarks of another account/)
+    ).toBeInTheDocument()
+    expect(copy()).toEqual(before)
+  })
+})

@@ -7,6 +7,7 @@ import {
   sessions,
   users
 } from '../database/schema'
+import { getOldestSessionStart } from '../libs/jwt'
 
 /**
  * Find a session by JWT ID (jti)
@@ -57,9 +58,13 @@ export function createSession(
   )
 }
 
-/** Sessions that can still be used: neither ended nor expired */
+/** Sessions that can still be used: neither ended, nor expired, nor too old */
 const isActive = () =>
-  and(isNull(sessions.revokedAt), gte(sessions.expiresAt, Date.now()))
+  and(
+    isNull(sessions.revokedAt),
+    gte(sessions.expiresAt, Date.now()),
+    gte(sessions.createdAt, getOldestSessionStart())
+  )
 
 /**
  * List the active sessions of a user, last used first
@@ -152,8 +157,14 @@ export async function revokeSessionByJwtId(jwtId: string): Promise<void> {
  * @param beforeTimestamp - Delete sessions expired before this timestamp
  * @returns Number of deleted sessions
  */
-async function deleteExpiredSessions(beforeTimestamp: number): Promise<void> {
-  await db.delete(sessions).where(lt(sessions.expiresAt, beforeTimestamp))
+export async function deleteExpiredSessions(
+  beforeTimestamp: number
+): Promise<number> {
+  const deleted = await db
+    .delete(sessions)
+    .where(lt(sessions.expiresAt, beforeTimestamp))
+    .returning({ sessionId: sessions.sessionId })
+  return deleted.length
 }
 
 /**

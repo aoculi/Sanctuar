@@ -1,6 +1,7 @@
 import { Info, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
+import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { STORAGE_KEYS } from '@/lib/constants'
 import type { SignOutNotice as StoredNotice } from '@/lib/sessionEnd'
 import { clearStorageItem, getStorageItem } from '@/lib/storage'
@@ -29,8 +30,9 @@ function getText({ reason, vaultWasOpen, pinWasRemoved }: StoredNotice) {
   return sentences.join(' ')
 }
 
-/** Above the sign-in form: why the server signed this device out */
+/** Above the sign-in form: why the server signed this device out, or asks again */
 export default function SignOutNotice() {
+  const { session } = useAuthSession()
   const [notice, setNotice] = useState<StoredNotice | null>(null)
 
   useEffect(() => {
@@ -52,6 +54,17 @@ export default function SignOutNotice() {
     return () => chrome.storage.onChanged.removeListener(handleChange)
   }, [])
 
+  if (session.isTooOld) {
+    return (
+      <div className={styles.component} role='status'>
+        <Info size={14} className={styles.icon} />
+        <span>
+          You have been signed in on this device for a long time. For your
+          security, please sign in again. Your bookmarks are still here.
+        </span>
+      </div>
+    )
+  }
   if (!notice || !REASONS[notice.reason]) return null
 
   return (

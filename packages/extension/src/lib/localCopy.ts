@@ -45,9 +45,11 @@ export const LOCAL_COPY_ERRORS = {
 
 /** A sign-in was stopped, as it would have replaced the copy on this device */
 export class LocalCopyKeptError extends Error {
-  constructor() {
+  constructor(isOtherAccount = false) {
     super(
-      'Sign-in stopped: this server does not have the bookmarks that are on this device. Open and export them, or delete this copy, then sign in again.'
+      isOtherAccount
+        ? 'Sign-in stopped: this device still has the bookmarks of another account. Sign in to that account, or delete this copy first.'
+        : 'Sign-in stopped: this server does not have the bookmarks that are on this device. Open and export them, or delete this copy, then sign in again.'
     )
     this.name = 'LocalCopyKeptError'
   }
@@ -277,5 +279,9 @@ export async function protectLocalCopy(signIn?: NewSignIn): Promise<void> {
       if (!(await getSession())?.unknownToServer) throw error
     }
   }
-  throw new LocalCopyKeptError()
+  // Too old: the server does have that account
+  const { isTooOld } = (await getSession()) ?? {}
+  throw new LocalCopyKeptError(
+    isTooOld && signIn?.loginData.user_id !== session.userId
+  )
 }

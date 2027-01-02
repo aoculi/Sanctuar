@@ -7,6 +7,9 @@
  * empty or older database. This device may then hold the last copy: nothing is
  * erased, and lib/localCopy opens it. Servers of earlier versions never give a
  * reason, so they never make a device erase anything.
+ *
+ * A session that is in use but has reached its maximum length is treated the same
+ * way, in other words: what is open stays open until the user signs in again.
  */
 
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
@@ -58,15 +61,28 @@ export function isUnexplainedRefusal(error: unknown): boolean {
   )
 }
 
-/** Remember that the server does not know the session with this token */
-export function markSessionUnknown(token: string): Promise<void> {
+/** `code` of a 401 for a session that started too long ago */
+const TOO_OLD = 'session_too_old'
+
+/**
+ * Remember that the server does not accept the session with this token
+ * @param refusal - Its answer, which may say that the session is too old
+ */
+export function markSessionUnknown(
+  token: string,
+  refusal?: unknown
+): Promise<void> {
+  const isTooOld = (refusal as { code?: unknown } | null)?.code === TOO_OLD
   return withSessionLock(async () => {
     const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
-    if (session?.token !== token || session.unknownToServer) return
+    if (session?.token !== token) return
+    if (session.unknownToServer && !!session.isTooOld === isTooOld) return
     if (!(await hasVaultCopy())) return
+    const { isTooOld: _, ...known } = session
     await setStorageItem(STORAGE_KEYS.SESSION, {
-      ...session,
-      unknownToServer: true
+      ...known,
+      unknownToServer: true,
+      ...(isTooOld ? { isTooOld } : {})
     })
     // A logout does not wait for the lock: do not bring its session back
     if (!(await hasVaultCopy())) await clearStorageItem(STORAGE_KEYS.SESSION)
@@ -78,7 +94,7 @@ export function markSessionKnown(token: string): Promise<void> {
   return withSessionLock(async () => {
     const session = await getStorageItem<AuthSession>(STORAGE_KEYS.SESSION)
     if (session?.token !== token || !session.unknownToServer) return
-    const { unknownToServer: _, ...known } = session
+    const { unknownToServer: _, isTooOld: __, ...known } = session
     await setStorageItem(STORAGE_KEYS.SESSION, known)
     if (!(await hasVaultCopy())) await clearStorageItem(STORAGE_KEYS.SESSION)
   })

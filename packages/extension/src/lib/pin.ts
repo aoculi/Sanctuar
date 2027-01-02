@@ -63,7 +63,7 @@ export const PIN_ERRORS = {
   offline: 'No connection to the server.',
   signedOut: 'You were signed out. Please sign in again.',
   unknownSession:
-    'The server does not know this session, so the PIN does not work now. Use your password.'
+    'The server does not accept this session, so the PIN does not work now. Use your password.'
 }
 
 /** A wrong PIN. `attemptsLeft` is missing if the server did not count it */
