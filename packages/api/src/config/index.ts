@@ -127,11 +127,5 @@ export const config = {
 
     // Blob encoding: base64 (BLOB_ENCODING = "base64")
     // Client sends nonce and ciphertext as base64-encoded strings
-  },
-
-  // Bookmark/Tag item constraints (Phase 2)
-  items: {
-    // Maximum size for individual bookmark or tag items
-    maxSize: 65_536 // 64 KB (ITEM_MAX_SIZE)
   }
 }

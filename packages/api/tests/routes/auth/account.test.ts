@@ -12,7 +12,6 @@ import {
   randomWrappedMk
 } from '../../helpers/login-key-client'
 import { createTestDatabase } from '../../helpers/setup'
-import { makeBookmarkCreatePayload } from '../../helpers/utils'
 
 const { db, sqlite } = createTestDatabase()
 mock.module('../../../src/database/db', () => ({ db }))
@@ -23,11 +22,6 @@ const { clearRateLimits } =
   await import('../../../src/middleware/rate-limit.middleware')
 const vaultRepository =
   await import('../../../src/repositories/vault.repository')
-const { createBookmark } =
-  await import('../../../src/repositories/bookmark.repository')
-const { createTag } = await import('../../../src/repositories/tag.repository')
-const { createBookmarkTagLink } =
-  await import('../../../src/repositories/bookmark-tag.repository')
 const { setDevicePin } =
   await import('../../../src/repositories/device-pin.repository')
 const sessionRepository =
@@ -124,26 +118,24 @@ async function createAccount(name: string) {
     },
     first.etag
   )
-  const nonce = btoa('n'.repeat(24))
-  const item = `bm_${name}`
-  const tag = `tag_${name}`
-  const created = [
-    await request('POST', '/bookmarks', token, makeBookmarkCreatePayload(item)),
-    await request('POST', '/tags', token, {
-      tag_id: tag,
-      nonce_content: nonce,
-      ciphertext_content: btoa('tag'),
-      size: 27,
-      created_at: 1,
-      updated_at: 1
-    }),
-    await request('POST', '/bookmark-tags', token, {
-      item_id: item,
-      tag_id: tag,
-      created_at: 1
-    })
-  ]
-  expect(created.map(({ status }) => status)).toEqual([201, 201, 201])
+  // Unused tables, which an account may have rows in all the same
+  const vaultId = vault.vault_id as string
+  sqlite.run(
+    `INSERT INTO bookmarks (item_id, vault_id, nonce_content, ciphertext_content,
+       nonce_wrap, dek_wrapped, etag, size, created_at, updated_at)
+     VALUES (?, ?, x'00', x'00', x'00', x'00', 'e', 1, 1, 1)`,
+    [`bm_${name}`, vaultId]
+  )
+  sqlite.run(
+    `INSERT INTO tags (tag_id, vault_id, nonce_content, ciphertext_content, etag,
+       size, created_at, updated_at) VALUES (?, ?, x'00', x'00', 'e', 1, 1, 1)`,
+    [`tag_${name}`, vaultId]
+  )
+  sqlite.run(
+    `INSERT INTO bookmark_tags (vault_id, item_id, tag_id, created_at)
+     VALUES (?, ?, ?, 1)`,
+    [vaultId, `bm_${name}`, `tag_${name}`]
+  )
   const pin = { proof: randomLoginKey(), share: randomLoginKey() }
   await request('PUT', `/pin/pin_of_${name}_12345678`, token, pin)
   return {
@@ -152,7 +144,7 @@ async function createAccount(name: string) {
     token,
     wrappedMk,
     userId: registered.body.user_id as string,
-    vaultId: vault.vault_id as string
+    vaultId
   }
 }
 
@@ -327,11 +319,10 @@ describe('POST /auth/delete', () => {
   })
 
   it('writes nothing for requests that were already past the session check', async () => {
-    const stored = (await vaultRepository.findVaultByUserId(alice.userId))!
     await deleteAccount(alice)
     const after = dump()
 
-    const { userId, vaultId } = alice
+    const { userId } = alice
     const saveManifest = () =>
       vaultRepository.saveManifest(userId, 'vlt_new', () => ({
         etag: 'e',
@@ -352,25 +343,6 @@ describe('POST /auth/delete', () => {
     ).toThrow()
     expect(() => vaultRepository.findOrCreateVault(userId, 'vlt_new')).toThrow()
 
-    const item = {
-      vaultId: stored.vaultId,
-      nonceContent: Buffer.alloc(24),
-      ciphertextContent: Buffer.alloc(1),
-      etag: 'e',
-      size: 1,
-      createdAt: 1,
-      updatedAt: 1
-    }
-    const wrap = { nonceWrap: Buffer.alloc(24), dekWrapped: Buffer.alloc(32) }
-    await expect(
-      createBookmark({ itemId: 'late', ...item, ...wrap })
-    ).rejects.toThrow('Vault not found')
-    await expect(createTag({ tagId: 'late', ...item })).rejects.toThrow(
-      'Vault not found'
-    )
-    await expect(
-      createBookmarkTagLink({ vaultId, itemId: 'i', tagId: 't', createdAt: 1 })
-    ).rejects.toThrow('Vault not found')
     const session = {
       sessionId: 's_late',
       userId,

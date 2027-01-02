@@ -198,6 +198,10 @@ export const manifestLineage = sqliteTable(
   ]
 )
 
+// bookmarks, tags and bookmark_tags are unused: the vault is one encrypted
+// manifest, and no extension ever wrote here. Their routes are gone. The tables
+// stay: taking them out of this file makes the next migration drop them, and an
+// older version of the API, after a rollback, needs them to delete an account
 export const bookmarks = sqliteTable('bookmarks', {
   itemId: text('item_id').primaryKey(),
   vaultId: text('vault_id')
