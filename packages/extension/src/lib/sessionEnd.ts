@@ -104,7 +104,7 @@ export function markSessionKnown(token: string): Promise<void> {
 async function erase(userId: string, reason: SessionEndReason): Promise<void> {
   // This device may be lost. Its PIN may stay, as the server gives its half only
   // to a signed-in device. But a PIN set up by an earlier version opens the vault
-  // key, which never changes, with what is on this device alone.
+  // key, which may still be the current one, with what is on this device alone.
   const removesPin =
     reason !== 'account_deleted' && (await getPinStore(userId))?.version === 1
   const notice: SignOutNotice = {

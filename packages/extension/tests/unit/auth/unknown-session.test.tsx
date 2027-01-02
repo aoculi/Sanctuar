@@ -550,6 +550,20 @@ describe('a session that reached its maximum length', () => {
     }
   )
 
+  it('does not claim that the bookmarks are missing if it could not look', async () => {
+    tooOld()
+    closeBrowser()
+    const before = copy()
+    openPage()
+    server.override = (path) =>
+      path === '/vault/manifest' ? { status: 500, body: {} } : undefined
+    await fillForm('sam')
+    await waitFor(() => expect(server.paths()).toContain('/auth/logout'))
+    expect(screen.queryByText(/Sign-in stopped/)).toBeNull()
+    expect(copy()).toEqual(before)
+    server.override = () => undefined
+  })
+
   it('keeps a change that only this device has', async () => {
     // Saved here last, while the server was restored from a backup
     server.manifests.get('u_sam')!.version = 2

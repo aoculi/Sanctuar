@@ -107,6 +107,8 @@ export type NewSignIn = {
   loginData: LoginResponse
   uek: Uint8Array
   encryptedManifest: EncryptedManifest | null
+  /** Why there is no `encryptedManifest`, unless the server has none */
+  fetchError?: unknown
 }
 
 /** Does the server have this copy, or a later version? */
@@ -293,7 +295,8 @@ export async function protectLocalCopy(signIn?: NewSignIn): Promise<void> {
   const copy = await getCopy()
   if (!session?.token || !session.userId || !copy) return
   let isOtherVault = false
-  if (signIn?.loginData.user_id === session.userId) {
+  const isSameUser = signIn?.loginData.user_id === session.userId
+  if (signIn && isSameUser) {
     await whenCryptoReady()
     isOtherVault = !opensCopy(signIn, copy)
     if (!isOtherVault && hasCopy(signIn.encryptedManifest, copy)) return
@@ -311,9 +314,9 @@ export async function protectLocalCopy(signIn?: NewSignIn): Promise<void> {
       if (!(await getSession())?.unknownToServer) throw error
     }
   }
+  // Nobody knows yet what the server has
+  if (signIn?.fetchError && !isOtherVault && isSameUser) throw signIn.fetchError
   // Too old: the server does have that account
   const { isTooOld } = (await getSession()) ?? {}
-  throw new LocalCopyKeptError(
-    isTooOld && signIn?.loginData.user_id !== session.userId
-  )
+  throw new LocalCopyKeptError(isTooOld && !isSameUser)
 }

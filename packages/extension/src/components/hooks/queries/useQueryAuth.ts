@@ -67,6 +67,7 @@ export const useQueryAuth = () => {
       setPhase('fetching')
       let encryptedManifest: VaultManifestResponse | null = null
       let hasNoManifest = false
+      let fetchError: unknown
       try {
         encryptedManifest = await fetchVaultManifest(token).catch(() => null)
 
@@ -75,10 +76,16 @@ export const useQueryAuth = () => {
           await fetchVault(token)
           encryptedManifest = await fetchVaultManifest(token).catch((error) => {
             hasNoManifest = (error as ApiError)?.status === 404
+            if (!hasNoManifest) fetchError = error
             return null
           })
         }
-        await protectLocalCopy({ loginData, uek, encryptedManifest })
+        await protectLocalCopy({
+          loginData,
+          uek,
+          encryptedManifest,
+          fetchError
+        })
       } catch (error) {
         fetchLogout(token).catch(() => {})
         throw error

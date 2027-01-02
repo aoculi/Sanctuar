@@ -125,7 +125,7 @@ export function storeRefreshedToken(
     if (!current?.token) return null
     if (current.token !== refreshedFrom) return current
 
-    const { unknownToServer: _, ...known } = current
+    const { unknownToServer: _, isTooOld: __, ...known } = current
     const updated: AuthSession = {
       ...known,
       token: refreshed.token,
