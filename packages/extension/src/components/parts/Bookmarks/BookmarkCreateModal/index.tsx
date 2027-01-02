@@ -79,6 +79,7 @@ export default function BookmarkCreateModal({
       <BookmarkForm
         initialData={{ url: '', collectionId }}
         onSubmit={handleSubmit}
+        onCancel={onClose}
         isSubmitting={isSubmitting}
         submitLabel='Save'
       />

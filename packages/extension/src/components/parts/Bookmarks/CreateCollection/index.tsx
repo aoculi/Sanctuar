@@ -16,6 +16,7 @@ export default function CreateCollection() {
   const containerRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const collectionNameRef = useRef(collectionName)
+  const isSavingRef = useRef(false)
 
   // Keep ref in sync with state
   useEffect(() => {
@@ -30,6 +31,9 @@ export default function CreateCollection() {
       return
     }
 
+    // Enter and then a click outside must not create it twice
+    if (isSavingRef.current) return
+    isSavingRef.current = true
     try {
       await createCollection({
         name: trimmedName
@@ -37,11 +41,12 @@ export default function CreateCollection() {
       setIsCreating(false)
       setCollectionName('')
     } catch (error) {
+      // The field stays open with the name, to try again
       toast.error(
         `Failed to create collection: ${(error as Error).message ?? 'Unknown error'}`
       )
-      setIsCreating(false)
-      setCollectionName('')
+    } finally {
+      isSavingRef.current = false
     }
   }, [createCollection, toast])
 

@@ -16,11 +16,13 @@ export type ConfirmOptions = {
   title: string
   description?: string
   confirmLabel: string
+  /** Default: "Cancel" */
+  cancelLabel?: string
 }
 
 type Confirm = (options: ConfirmOptions) => Promise<boolean>
 
-const ConfirmContext = createContext<Confirm | null>(null)
+export const ConfirmContext = createContext<Confirm | null>(null)
 
 /** Ask before doing something: `if (await confirm({ … })) …` */
 export function useConfirm() {
@@ -70,7 +72,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             color='light'
             onClick={() => answer(false)}
           >
-            Cancel
+            {options?.cancelLabel ?? 'Cancel'}
           </Button>
           <Button type='button' onClick={() => answer(true)}>
             {options?.confirmLabel}

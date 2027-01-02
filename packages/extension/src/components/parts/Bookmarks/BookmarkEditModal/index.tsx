@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import type { Bookmark } from '@/lib/types'
@@ -20,10 +22,12 @@ export default function BookmarkEditModal({
 }: BookmarkEditModalProps) {
   const { updateBookmark } = useBookmarks()
   const toast = useToast()
+  const [isSubmitting, setIsSubmitting] = useState(false)
 
   const handleSubmit = async (data: BookmarkFormData) => {
     if (!bookmark) return
 
+    setIsSubmitting(true)
     try {
       await updateBookmark(bookmark.id, {
         url: data.url,
@@ -41,6 +45,8 @@ export default function BookmarkEditModal({
         'Failed to update bookmark: ' +
           ((error as Error).message ?? 'Unknown error')
       )
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
@@ -67,6 +73,8 @@ export default function BookmarkEditModal({
             }}
             savedUrl={bookmark.url}
             onSubmit={handleSubmit}
+            onCancel={onClose}
+            isSubmitting={isSubmitting}
             submitLabel='Save'
           />
         </div>

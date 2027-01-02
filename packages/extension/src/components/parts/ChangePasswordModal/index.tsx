@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 
+import { useCloseGuard } from '@/components/hooks/useCloseGuard'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { changePassword } from '@/lib/changePassword'
 import { validateNewPassword } from '@/lib/registration'
@@ -21,15 +22,7 @@ type ChangePasswordModalProps = {
 }
 
 /** Its own component, so closing the dialog forgets what was typed */
-function ChangePasswordForm({
-  isSaving,
-  setIsSaving,
-  onDone
-}: {
-  isSaving: boolean
-  setIsSaving: (isSaving: boolean) => void
-  onDone: () => void
-}) {
+function ChangePasswordForm({ onDone }: { onDone: () => void }) {
   const toast = useToast()
   const queryClient = useQueryClient()
   const strengthId = useId()
@@ -40,6 +33,11 @@ function ChangePasswordForm({
   })
   const [showFieldErrors, setShowFieldErrors] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [isSaving, setIsSaving] = useState(false)
+  const leave = useCloseGuard({
+    hasChanges: Object.values(fields).some(Boolean),
+    isSaving
+  })
 
   const errors = {
     currentPassword: fields.currentPassword
@@ -123,10 +121,21 @@ function ChangePasswordForm({
         {...fieldProps('confirmPassword', 'Confirm new password')}
         autoComplete='new-password'
       />
-      <Button type='submit' disabled={isSaving}>
-        {isSaving && <Loader2 className={styles.spinner} />}
-        {isSaving ? 'Changing...' : 'Change password'}
-      </Button>
+      <div className={styles.actions}>
+        <Button
+          type='button'
+          variant='ghost'
+          color='light'
+          onClick={() => leave(onDone)}
+          disabled={isSaving}
+        >
+          Cancel
+        </Button>
+        <Button type='submit' disabled={isSaving}>
+          {isSaving && <Loader2 className={styles.spinner} />}
+          {isSaving ? 'Changing...' : 'Change password'}
+        </Button>
+      </div>
     </form>
   )
 }
@@ -135,23 +144,9 @@ export function ChangePasswordModal({
   open,
   onClose
 }: ChangePasswordModalProps) {
-  const [isSaving, setIsSaving] = useState(false)
-
   return (
-    <Dialog
-      open={open}
-      title='Change password'
-      width={400}
-      // Stay until the result is known
-      onClose={() => {
-        if (!isSaving) onClose()
-      }}
-    >
-      <ChangePasswordForm
-        isSaving={isSaving}
-        setIsSaving={setIsSaving}
-        onDone={onClose}
-      />
+    <Dialog open={open} title='Change password' width={400} onClose={onClose}>
+      <ChangePasswordForm onDone={onClose} />
     </Dialog>
   )
 }

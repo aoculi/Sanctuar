@@ -30,20 +30,20 @@ export default function CollectionHeader({
   const confirm = useConfirm()
   const latest = useLatest({ deleteCollection })
 
-  const [isEditingName, setIsEditingName] = useState(false)
-  const [editingName, setEditingName] = useState('')
+  // With its collection: a name that could not be saved stays here, and must
+  // not end up on the next collection that is opened
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(
+    null
+  )
+  const isEditingName = !!editing && editing.id === collectionId
   const [isIconModalOpen, setIsIconModalOpen] = useState(false)
-  const editingNameRef = useRef('')
+  const isSavingName = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const nameRef = useRef<HTMLButtonElement>(null)
 
   const collection = collectionId
     ? collections.find((c) => c.id === collectionId)
     : null
-
-  useEffect(() => {
-    editingNameRef.current = editingName
-  }, [editingName])
 
   useEffect(() => {
     if (isEditingName && inputRef.current) {
@@ -95,27 +95,32 @@ export default function CollectionHeader({
   const Icon = getIconByName(collection.icon)
 
   const startEditing = () => {
-    setEditingName(collection.name)
-    setIsEditingName(true)
+    setEditing({ id: collection.id, name: collection.name })
   }
 
   const saveEditing = async () => {
-    const trimmedName = editingNameRef.current.trim()
-    if (!trimmedName) {
+    // Leaving the field after Enter must not save twice
+    if (isSavingName.current) return
+    const trimmedName = editing?.name.trim()
+    if (!trimmedName || trimmedName === collection.name) {
       cancelEditing()
       return
     }
+    isSavingName.current = true
     try {
       await updateCollection(collection.id, { name: trimmedName })
+      // Unless more was typed meanwhile
+      setEditing((now) => (now?.name.trim() === trimmedName ? null : now))
     } catch (error) {
+      // The field stays open with the name, to try again
       toast.error(`Failed to update collection: ${(error as Error).message}`)
+    } finally {
+      isSavingName.current = false
     }
-    cancelEditing()
   }
 
   const cancelEditing = () => {
-    setIsEditingName(false)
-    setEditingName('')
+    setEditing(null)
   }
 
   const handleKeyDown = async (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -128,7 +133,7 @@ export default function CollectionHeader({
     } else {
       return
     }
-    // The field is replaced by the name
+    // The field is replaced by the name, unless it could not be saved
     recoverFocus(() => nameRef.current)
   }
 
@@ -177,8 +182,10 @@ export default function CollectionHeader({
             type='text'
             className={styles.input}
             aria-label='Collection name'
-            value={editingName}
-            onChange={(e) => setEditingName(e.target.value)}
+            value={editing.name}
+            onChange={(e) =>
+              setEditing({ id: collection.id, name: e.target.value })
+            }
             onKeyDown={handleKeyDown}
             onBlur={saveEditing}
           />

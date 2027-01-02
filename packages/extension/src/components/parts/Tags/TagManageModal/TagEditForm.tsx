@@ -2,6 +2,7 @@ import { ArrowLeft, Loader2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { useToast } from '@/components/hooks/providers/useToastProvider'
+import { useCloseGuard } from '@/components/hooks/useCloseGuard'
 import { useTags } from '@/components/hooks/useTags'
 import type { Tag } from '@/lib/types'
 import { validateTagName } from '@/lib/validation'
@@ -38,6 +39,8 @@ export default function TagEditForm({ tag, onClose }: TagEditFormProps) {
     [form, tag]
   )
 
+  const leave = useCloseGuard({ hasChanges, isSaving })
+
   const handleSave = async () => {
     const error = validateTagName(form.name)
     if (error) {
@@ -63,8 +66,9 @@ export default function TagEditForm({ tag, onClose }: TagEditFormProps) {
     <div className={styles.editForm}>
       <button
         className={styles.backButton}
-        onClick={onClose}
+        onClick={() => leave(onClose)}
         type='button'
+        disabled={isSaving}
       >
         <ArrowLeft size={16} />
         <Text size='2'>Back to list</Text>
@@ -90,7 +94,12 @@ export default function TagEditForm({ tag, onClose }: TagEditFormProps) {
       </div>
 
       <div className={styles.editActions}>
-        <Button onClick={onClose} color='black' size='sm'>
+        <Button
+          onClick={() => leave(onClose)}
+          color='black'
+          size='sm'
+          disabled={isSaving}
+        >
           Cancel
         </Button>
         <Button
