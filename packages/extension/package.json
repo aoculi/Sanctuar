@@ -19,8 +19,9 @@
     "compile": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:auth": "vitest run tests/unit/auth tests/unit/unlock tests/unit/lib/auth-routing.test.ts tests/unit/lib/session-bootstrap.test.ts tests/integration",
-    "test:unit": "vitest run tests/unit",
+    "test:auth": "vitest run tests/unit/auth tests/unit/unlock tests/unit/lib/auth-routing.test.ts tests/unit/lib/session-bootstrap.test.ts",
+    "test:unit": "vitest run --project unit",
+    "test:journeys": "vitest run --project journeys",
     "postinstall": "wxt prepare"
   },
   "dependencies": {
