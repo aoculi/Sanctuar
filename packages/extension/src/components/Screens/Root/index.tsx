@@ -38,7 +38,7 @@ import styles from './styles.module.css'
 
 function RootContent() {
   useRouteGuard()
-  const { route } = useNavigation()
+  const { route, bookmarkRequests } = useNavigation()
   const { isLoading: authLoading } = useAuthSession()
   const { isLoading: unlockLoading } = useUnlockState()
   const { isLoading: manifestLoading } = useManifest()
@@ -60,7 +60,8 @@ function RootContent() {
         // The dialogs are inside, so locking the vault also closes them
         return (
           <ConfirmProvider>
-            <Bookmark />
+            {/* A new form, also when one is open already */}
+            <Bookmark key={bookmarkRequests} />
           </ConfirmProvider>
         )
     }
