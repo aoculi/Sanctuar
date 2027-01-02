@@ -28,14 +28,18 @@ export default defineConfig({
   manifest: ({ manifestVersion }) => ({
     name: 'Sanctuar',
     description: 'A secure, privacy-focused local vault for managing and organizing your browser bookmarks.',
-    host_permissions: ['<all_urls>'],
-    // MV3 needs "scripting" to read the active tab's meta description;
-    // Firefox MV2 uses tabs.executeScript, already covered by <all_urls>.
+    // Asked for when it is needed, see lib/siteAccess
+    ...(manifestVersion === 3
+      ? { optional_host_permissions: ['<all_urls>'] }
+      : { optional_permissions: ['<all_urls>'] }),
+    // "activeTab": read the description of the page that the popup is opened on.
+    // MV3 also needs "scripting" for that, Firefox MV2 has tabs.executeScript.
+    // "tabs": addresses and titles, for "Save all tabs" and the saved badge.
     // "favicon": the icons that Chrome remembers, without a request (lib/icons)
     permissions:
       manifestVersion === 3
-        ? ['storage', 'tabs', 'scripting', 'alarms', 'favicon']
-        : ['storage', 'tabs'],
+        ? ['storage', 'tabs', 'activeTab', 'scripting', 'alarms', 'favicon']
+        : ['storage', 'tabs', 'activeTab'],
     // First one where storage.local has room for the largest vault, and after
     // storage.session appeared (Firefox: see strict_min_version)
     ...(manifestVersion === 3 ? { minimum_chrome_version: '114' } : {}),

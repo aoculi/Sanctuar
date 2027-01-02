@@ -60,8 +60,9 @@ const DESCRIPTION_TIMEOUT_MS = 800
 
 /**
  * Read the description of an open tab from its DOM.
- * - Firefox MV2: tabs.executeScript (covered by the existing <all_urls> host permission)
+ * - Firefox MV2: tabs.executeScript
  * - Chrome MV3: scripting.executeScript (needs the "scripting" permission)
+ * "activeTab" allows both for the tab that the popup was opened on.
  * Returns '' when the page can't be scripted (internal pages, AMO, PDFs…).
  */
 async function readTabDescription(tabId: number | undefined): Promise<string> {
@@ -380,7 +381,7 @@ function extractDescription(html: string): string {
 }
 
 /**
- * Fetch metadata from a URL
+ * Fetch metadata from a URL. Needs access to the site (see lib/siteAccess)
  */
 export async function fetchMetadata(url: string): Promise<MetadataResponse> {
   try {
