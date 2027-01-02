@@ -40,14 +40,16 @@ export default function LockMessage({
   const keptCopy = useKeptCopy(login, register)
   const needsPasswordOnly = usePasswordUnlock(login, register)
 
-  const wantsPin = isAuthenticated && isLocked && canUnlockWithPin
+  // KeptCopy asks for the PIN itself, and the form must stay within reach
+  const canUsePin = canUnlockWithPin && !keptCopy.exists
+  const wantsPin = isAuthenticated && isLocked && canUsePin
   const [mode, setMode] = useState<Mode>(wantsPin ? 'pin' : 'login')
 
   // Signing in passes through "authenticated but still locked", and a PIN
   // unlock through "unlocked but nothing loaded yet". Keep the same form during
   // these steps, and after a failure, so its progress and errors stay visible.
   const holdForm = isBusy || login.isError || register.isError
-  const needsPassword = !isAuthenticated || (isLocked && !canUnlockWithPin)
+  const needsPassword = !isAuthenticated || (isLocked && !canUsePin)
   useEffect(() => {
     if (holdForm) return
     if (wantsPin) setMode('pin')

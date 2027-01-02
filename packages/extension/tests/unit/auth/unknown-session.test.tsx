@@ -518,8 +518,10 @@ describe('a session that reached its maximum length', () => {
       tooOld()
       const before = copy()
       openPage(where)
-      expect(await screen.findByText(NOTICE)).toBeInTheDocument()
-      expect(await screen.findByText(opened)).toBeInTheDocument()
+      await waitFor(() => {
+        expect(screen.getByText(NOTICE)).toBeInTheDocument()
+        expect(screen.getByText(opened)).toBeInTheDocument()
+      })
       expect(copy()).toEqual(before)
 
       // The form, not the offer to export the last copy
@@ -530,6 +532,21 @@ describe('a session that reached its maximum length', () => {
       expect(screen.queryByText(NOTICE)).toBeNull()
       expect(session().isTooOld).toBeUndefined()
       expect(copy().version).toBe(before.version)
+    }
+  )
+
+  it.each(['library', 'popup'] as const)(
+    'leads to the sign-in form with a PIN too (%s)',
+    async (where) => {
+      const { userId } = session()
+      const keystore = stored<KeystoreData>(STORAGE_KEYS.KEYSTORE)
+      await setupPin(PIN, keystore, userId!, userId!)
+      await setSettings({ useCodePin: true } as never, userId)
+      tooOld()
+      openPage(where)
+      await user.click(await button('Sign in again'))
+      await fillForm('sam')
+      await waitFor(() => expect(session().unknownToServer).toBeUndefined())
     }
   )
 
