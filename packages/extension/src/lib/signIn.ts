@@ -18,9 +18,10 @@ import {
   fetchPrelogin,
   fetchRegister,
   fetchUpgrade,
-  type LoginResponse
+  type LoginResponse,
+  type RegisterResponse
 } from '@/api/auth-api'
-import { createApiError, type ApiError } from '@/lib/api'
+import { createApiError, formatWait, type ApiError } from '@/lib/api'
 import { HKDF, KDF } from '@/lib/constants'
 import {
   base64ToUint8Array,
@@ -161,7 +162,30 @@ export async function switchToLoginKey(
   }
 }
 
-/** Create an account that never sends its password, and sign in to it */
+/** `code` of an error after which there is an account: signing in does the rest */
+export const ACCOUNT_CREATED = 'account_created'
+
+/** Registering again would only say that the login is taken */
+export function accountCreatedError({
+  status,
+  retryAfter
+}: ApiError): ApiError {
+  const next = retryAfter
+    ? `Wait ${formatWait(retryAfter)}, then sign in.`
+    : 'Sign in to continue.'
+  return {
+    ...createApiError(status, `Your account was created. ${next}`),
+    code: ACCOUNT_CREATED
+  }
+}
+
+const hasSession = (answer: RegisterResponse): answer is LoginResponse =>
+  !!answer?.token
+
+/**
+ * Create an account that never sends its password, and sign in to it
+ * @throws ApiError, with the code ACCOUNT_CREATED if the account exists all the same
+ */
 export async function registerAccount({
   login,
   password
@@ -179,14 +203,20 @@ export async function registerAccount({
   const uek = await deriveKeyFromPassword(password, kdfSalt)
   try {
     const auth_key = deriveLoginKey(uek)
-    await fetchRegister({ login, auth_key, ...salts }).catch((error) => {
-      throw statusOf(error) === 409
-        ? createApiError(409, SIGN_IN_ERRORS.loginTaken)
-        : error
-    })
+    const answer = await fetchRegister({ login, auth_key, ...salts }).catch(
+      (error) => {
+        throw statusOf(error) === 409
+          ? createApiError(409, SIGN_IN_ERRORS.loginTaken)
+          : error
+      }
+    )
     await rememberLoginKeyAccount(login)
 
-    const loginData = await fetchLogin({ login, auth_key })
+    const loginData = hasSession(answer)
+      ? answer
+      : await fetchLogin({ login, auth_key }).catch((error) => {
+          throw accountCreatedError(error)
+        })
     // The master key is about to be encrypted with this UEK: if the server
     // kept another salt, nothing could open it later
     if (

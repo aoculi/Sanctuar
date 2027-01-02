@@ -169,6 +169,9 @@ POST /auth/prelogin {login}
   → scheme 1: {auth_scheme: 1, salt: null}
   → unknown login: same answer as scheme 2, with a salt that never changes
 
+POST /auth/register {login, auth_key,          new account, scheme 2. Also logs in: the answer is
+                     kdf_salt, hkdf_salt}       that of a login, without a token if that part failed
+
 POST /auth/upgrade {password, auth_key}        scheme 1 → 2, after a password login
 POST /auth/password {auth_key, new_auth_key,   new password, scheme 2 only
                      new_kdf_salt, wrapped_mk}  → like a login; all earlier sessions end

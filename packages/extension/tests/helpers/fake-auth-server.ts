@@ -31,7 +31,11 @@ type Manifest = {
   etag?: string
 }
 
-type Reply = { status: number; body?: unknown }
+type Reply = {
+  status: number
+  body?: unknown
+  headers?: Record<string, string>
+}
 type Body = Record<string, string>
 
 const error = (status: number, message: string, code?: string): Reply => ({
@@ -56,6 +60,10 @@ export class FakeAuthServer {
   /** Tokens of ended sessions, with the code they are refused with */
   ended = new Map<string, string>()
   private tokens = 0
+  /** Sign-ups and logins together until a 429, as the server counts them */
+  triesLeft = Infinity
+  /** False is a server from before signing up also opened a session */
+  registerLogsIn = true
   /** False is a server from before the vault key could change */
   canRekey = true
   /** Real ids are random: give a second server another one for the same login */
@@ -139,7 +147,7 @@ export class FakeAuthServer {
       throw new TypeError('Failed to fetch')
     return new Response(
       reply.body === undefined ? null : JSON.stringify(reply.body),
-      { status: reply.status }
+      { status: reply.status, headers: reply.headers }
     )
   }
 
@@ -241,6 +249,16 @@ export class FakeAuthServer {
       (a) => a.userId === session?.userId
     )
 
+    if (
+      (route === 'POST /auth/register' || route === 'POST /auth/login') &&
+      --this.triesLeft < 0
+    ) {
+      return {
+        ...error(429, 'Too many requests. Please try again later.'),
+        headers: { 'Retry-After': '40' }
+      }
+    }
+
     switch (route) {
       case 'POST /auth/prelogin':
         return {
@@ -250,16 +268,23 @@ export class FakeAuthServer {
             : { auth_scheme: 2, salt: byLogin?.kdfSalt ?? btoa('f'.repeat(32)) }
         }
 
-      case 'POST /auth/register':
+      case 'POST /auth/register': {
         if (byLogin) return error(409, 'Login already exists')
-        this.accounts.set(body.login, {
+        const account = {
           userId: this.idOf(body.login),
           kdfSalt: body.kdf_salt,
           hkdfSalt: body.hkdf_salt,
           authKey: body.auth_key,
           wrappedMk: null
-        })
-        return { status: 201, body: { user_id: this.idOf(body.login) } }
+        }
+        this.accounts.set(body.login, account)
+        return {
+          status: 201,
+          body: this.registerLogsIn
+            ? this.loginAnswer(account)
+            : { user_id: account.userId }
+        }
+      }
 
       case 'POST /auth/login':
         if (!byLogin) return error(401, 'Invalid credentials')

@@ -65,6 +65,8 @@ beforeEach(async () => {
   clearDatabase(sqlite)
   clearRateLimits()
   await request('POST', '/auth/register', account)
+  // Each test opens its own
+  sqlite.run('DELETE FROM sessions')
 })
 afterEach(() => mock.restore())
 

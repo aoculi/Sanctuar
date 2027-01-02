@@ -1,7 +1,9 @@
 import { Loader2, Mail, TriangleAlert } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useAuthForm } from '@/components/hooks/useAuthForm'
+import { ACCOUNT_CREATED } from '@/lib/signIn'
 
 import SignOutNotice from '@/components/parts/SignOutNotice'
 import Button from '@/components/ui/Button'
@@ -25,6 +27,7 @@ type AuthFormProps = {
   title: string
   defaultButtonLabel: string
   linkText: string
+  /** Shows the other form */
   onLinkClick: () => void
   onSuccess: () => void
   mutation: UseMutationResult<LoginResponse, ApiError, Credentials, unknown>
@@ -62,8 +65,19 @@ export default function AuthForm({
 }: AuthFormProps) {
   const isRegister = mode === 'register'
   const strengthId = useId()
+  const toast = useToast()
   const { formData, fieldErrors, disabled, handleSubmit, handleChange, error } =
-    useAuthForm({ mode, onSuccess, mutation })
+    useAuthForm({
+      mode,
+      onSuccess,
+      // The message first: changing screens only keeps those just shown. It stays
+      // until the next sign-in, or until LockMessage closes
+      onAccountCreated: (message) => {
+        toast.info(message, { duration: null, group: ACCOUNT_CREATED })
+        onLinkClick()
+      },
+      mutation
+    })
 
   // Disabling the fields during the request drops the focus: after a failure,
   // put it back where the user most likely has something to correct

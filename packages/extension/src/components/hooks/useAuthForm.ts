@@ -7,13 +7,15 @@ import {
   validateRegistration,
   type RegistrationErrors
 } from '@/lib/registration'
-import type { Credentials } from '@/lib/signIn'
+import { ACCOUNT_CREATED, type Credentials } from '@/lib/signIn'
 
 export type AuthErrorType = 'general' | 'api-config' | 'network'
 
 export type UseAuthFormOptions = {
   mode: 'login' | 'register'
   onSuccess: () => void
+  /** Registered, but the rest failed: this form is of no more use */
+  onAccountCreated: (message: string) => void
   mutation: UseMutationResult<LoginResponse, ApiError, Credentials, unknown>
 }
 
@@ -22,7 +24,12 @@ export type AuthErrorState = {
   type: AuthErrorType
 }
 
-export function useAuthForm({ mode, onSuccess, mutation }: UseAuthFormOptions) {
+export function useAuthForm({
+  mode,
+  onSuccess,
+  onAccountCreated,
+  mutation
+}: UseAuthFormOptions) {
   const [formData, setFormData] = useState({
     login: '',
     password: '',
@@ -70,6 +77,12 @@ export function useAuthForm({ mode, onSuccess, mutation }: UseAuthFormOptions) {
         status?: number
         message?: string
         details?: Record<string, unknown>
+        code?: string
+      }
+
+      if (apiError.code === ACCOUNT_CREATED && apiError.message) {
+        onAccountCreated(apiError.message)
+        return
       }
 
       // The api url is not set in the settings

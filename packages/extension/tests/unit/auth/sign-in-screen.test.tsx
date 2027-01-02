@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,7 +10,10 @@ vi.mock('hash-wasm', async (importOriginal) => {
 vi.mock('@/components/hooks/usePopupSize', () => ({ default: () => {} }))
 vi.mock('@/components/parts/Header', () => ({ default: () => null }))
 
-import { AuthSessionProvider } from '@/components/hooks/providers/useAuthSessionProvider'
+import {
+  AuthSessionProvider,
+  useAuthSession
+} from '@/components/hooks/providers/useAuthSessionProvider'
 import {
   ManifestProvider,
   useManifest
@@ -20,7 +23,10 @@ import {
   useNavigation
 } from '@/components/hooks/providers/useNavigationProvider'
 import { ToastProvider } from '@/components/hooks/providers/useToastProvider'
-import { UnlockStateProvider } from '@/components/hooks/providers/useUnlockStateProvider'
+import {
+  UnlockStateProvider,
+  useUnlockState
+} from '@/components/hooks/providers/useUnlockStateProvider'
 import LockMessage from '@/components/parts/LockMessage'
 import Login from '@/components/Screens/Login'
 import Register from '@/components/Screens/Register'
@@ -51,6 +57,18 @@ beforeEach(() => {
   server = new FakeAuthServer().install()
 })
 
+/** Like Screens/App: shows the library as soon as any page unlocked the vault */
+function Library() {
+  const { isAuthenticated } = useAuthSession()
+  const { isLocked } = useUnlockState()
+  const { manifest } = useManifest()
+  return isAuthenticated && !isLocked && manifest ? (
+    <p>Library open</p>
+  ) : (
+    <LockMessage onUnlocked={() => {}} />
+  )
+}
+
 function Page({ where }: { where: 'popup' | 'library' }) {
   const { route, navigate } = useNavigation()
   const { manifest } = useManifest()
@@ -65,7 +83,8 @@ function Page({ where }: { where: 'popup' | 'library' }) {
 
 const show = (
   where: 'popup' | 'library' = 'popup',
-  route: '/login' | '/register' = '/login'
+  route: '/login' | '/register' = '/login',
+  page = <Page where={where} />
 ) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -74,7 +93,7 @@ const show = (
           <ManifestProvider>
             <ToastProvider>
               <NavigationProvider initialRoute={route}>
-                <Page where={where} />
+                {page}
                 <Toaster />
               </NavigationProvider>
             </ToastProvider>
@@ -152,20 +171,80 @@ describe('sign-up and sign-in', () => {
   it('completes a registration that stopped before the vault was made', async () => {
     server.override = (path, body) =>
       path === '/user/wmk' || body.ciphertext ? 'offline' : undefined
-    const { unmount } = show('popup', '/register')
+    show('popup', '/register')
     await submit()
-    await screen.findByText(/Could not initialize vault/)
-    await user.click(button('Create Account'))
-    expect(await screen.findByText(/sign in instead/)).toBeInTheDocument()
-    unmount()
+    await screen.findByText(/Your account was created/)
 
     server.override = () => undefined
     await chrome.storage.local.remove(Object.keys(getChromeStorageSnapshot()))
-    show()
     await submit()
     expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
     expect(server.manifests.size).toBe(1)
   })
+
+  describe.each(['popup', 'library'] as const)(
+    'creating an account (%s)',
+    (where) => {
+      async function signUp() {
+        show(where, where === 'popup' ? '/register' : '/login')
+        if (where === 'library') {
+          await user.click(await screen.findByText(/Create an account/))
+        }
+        await submit()
+      }
+
+      it('works with the last try before the limit', async () => {
+        server.triesLeft = 1
+        await signUp()
+        expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
+      })
+
+      it('says how long to wait, and works after that', async () => {
+        server.triesLeft = 0
+        await signUp()
+        expect(
+          await screen.findByText('Too many tries. Try again in 40 seconds.')
+        ).toBeInTheDocument()
+
+        server.triesLeft = 1
+        await user.click(button('Create Account'))
+        expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
+      })
+
+      it.each([
+        ['a login', '/auth/login', 'offline'],
+        ['the vault', '/vault', 'offline'],
+        ['the vault key', '/user/wmk', 'lost'],
+        ['the first save', 'PUT manifest', 'lost']
+      ] as const)(
+        'leads to the sign-in form if the connection fails at %s',
+        async (_name, failing, how) => {
+          server.registerLogsIn = failing !== '/auth/login'
+          server.override = (path, body) =>
+            path === failing ||
+            (failing === 'PUT manifest' && body.ciphertext !== undefined)
+              ? how
+              : undefined
+          await signUp()
+          expect(
+            await screen.findByText(
+              'Your account was created. Sign in to continue.'
+            )
+          ).toBeInTheDocument()
+          expect(
+            screen.getByRole('heading', { name: 'Sign In' })
+          ).toBeInTheDocument()
+          expect(screen.queryByLabelText('Confirm password')).toBeNull()
+
+          server.override = () => undefined
+          await submit()
+          expect(await screen.findByText('0 bookmarks')).toBeInTheDocument()
+          expect(screen.queryByText(/Your account was created/)).toBeNull()
+          expect(server.manifests.size).toBe(1)
+        }
+      )
+    }
+  )
 
   it('does not take a vault that failed to load for an empty one', async () => {
     const { unmount } = show('popup', '/register')
@@ -185,6 +264,44 @@ describe('sign-up and sign-in', () => {
     expect(server.requests.some((r) => r.body.includes('ciphertext'))).toBe(
       false
     )
+  })
+})
+
+describe('the message that the account was created', () => {
+  const MESSAGE = 'Your account was created. Sign in to continue.'
+  async function failAfterSignUp() {
+    server.override = (path) => (path === '/user/wmk' ? 'offline' : undefined)
+    await submit()
+    await screen.findByText(MESSAGE)
+    server.override = () => undefined
+  }
+
+  it('stays until the user signs in', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      show('popup', '/register')
+      await failAfterSignUp()
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000))
+      expect(screen.getByText(MESSAGE)).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves the library once the user signed in from the popup', async () => {
+    const library = show('library', '/login', <Library />)
+    await user.click(await screen.findByText(/Create an account/))
+    await failAfterSignUp()
+
+    const popup = show()
+    const inPopup = within(popup.container)
+    await user.type(await inPopup.findByLabelText('Email or username'), 'sam')
+    await user.type(inPopup.getByLabelText('Password'), `${PASSWORD}{Enter}`)
+
+    expect(
+      await within(library.container).findByText('Library open')
+    ).toBeInTheDocument()
+    expect(screen.queryByText(MESSAGE)).toBeNull()
   })
 })
 

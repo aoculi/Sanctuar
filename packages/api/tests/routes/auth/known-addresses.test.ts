@@ -33,6 +33,8 @@ const app = new Hono()
   .route('/vault', vaultRoutes)
 
 const HOME = '198.51.100.1'
+/** Where the accounts were created, which makes it a known address */
+const SIGN_UP = '198.51.100.9'
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
 const perLogin = config.rateLimit.login.maxAttempts
@@ -93,7 +95,7 @@ beforeEach(async () => {
   now = Date.now()
   wait(0)
   for (const account of [alice, bob]) {
-    expect((await send(HOME, '/auth/register', account)).status).toBe(201)
+    expect((await send(SIGN_UP, '/auth/register', account)).status).toBe(201)
   }
   // So that the sign-ups do not count
   wait(MINUTE)
@@ -177,13 +179,21 @@ describe('an address that the owner uses', () => {
     expect((await signIn('198.51.100.3', alice)).status).toBe(429)
   })
 
+  it('is also the one where the account was created', async () => {
+    const carol = newAccount('carol@example.com')
+    expect((await send(HOME, '/auth/register', carol)).status).toBe(201)
+    await attack(carol)
+    expect((await signIn(HOME, carol)).status).toBe(200)
+    expect((await signIn('198.51.100.2', carol)).status).toBe(429)
+  })
+
   it('is exempt for that account only', async () => {
     await getToken(HOME, alice)
     await attack(bob)
     expect((await signIn(HOME, bob)).status).toBe(429)
   })
 
-  it('is not one with a wrong password, or a sign-up', async () => {
+  it('is not one with a wrong password, or a refused sign-up', async () => {
     expect((await guess(HOME, alice)).status).toBe(401)
     expect((await send(HOME, '/auth/register', alice)).status).toBe(409)
     await attack(alice)
@@ -219,7 +229,7 @@ describe('an address that the owner uses', () => {
     const { auth_key } = alice
     const res = await send(HOME, '/auth/delete', { auth_key }, token)
     expect(res.status).toBe(200)
-    expect((await send(HOME, '/auth/register', alice)).status).toBe(201)
+    expect((await send(SIGN_UP, '/auth/register', alice)).status).toBe(201)
     await attack(alice)
     expect((await signIn(HOME, alice)).status).toBe(429)
   })

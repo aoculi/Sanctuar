@@ -24,6 +24,9 @@ export function isOriginAllowed(origin: string): boolean {
   }
 }
 
+/** What the extension may read. Browsers hide the others */
+const EXPOSED_HEADERS = 'ETag, Content-Type, Retry-After'
+
 export async function cors(c: Context, next: Next) {
   const origin = c.req.header('Origin') || ''
   const isAllowedOrigin = isOriginAllowed(origin)
@@ -42,7 +45,7 @@ export async function cors(c: Context, next: Next) {
   c.res.headers.set('Access-Control-Allow-Origin', allowOrigin)
   c.res.headers.set('Access-Control-Allow-Methods', allowMethods)
   c.res.headers.set('Access-Control-Allow-Headers', allowHeaders)
-  c.res.headers.set('Access-Control-Expose-Headers', 'ETag, Content-Type')
+  c.res.headers.set('Access-Control-Expose-Headers', EXPOSED_HEADERS)
   c.res.headers.set('Vary', 'Origin')
   if (isAllowedOrigin) {
     // Only advertise credentials when a specific origin is reflected
@@ -63,7 +66,7 @@ export async function cors(c: Context, next: Next) {
   c.res.headers.set('Access-Control-Allow-Origin', allowOrigin)
   c.res.headers.set('Access-Control-Allow-Methods', allowMethods)
   c.res.headers.set('Access-Control-Allow-Headers', allowHeaders)
-  c.res.headers.set('Access-Control-Expose-Headers', 'ETag, Content-Type')
+  c.res.headers.set('Access-Control-Expose-Headers', EXPOSED_HEADERS)
   c.res.headers.set('Vary', 'Origin')
   if (isAllowedOrigin) {
     c.res.headers.set('Access-Control-Allow-Credentials', 'true')

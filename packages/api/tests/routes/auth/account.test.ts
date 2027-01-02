@@ -100,7 +100,7 @@ async function createAccount(name: string) {
     kdf_salt: newKdfSalt(),
     hkdf_salt: newHkdfSalt()
   })
-  const token = await login({ login: name, authKey })
+  const token = registered.body.token as string
   const wrappedMk = randomWrappedMk()
   await request('POST', '/user/wmk', token, { wrapped_mk: wrappedMk })
   const { body: vault } = await request('GET', '/vault', token)

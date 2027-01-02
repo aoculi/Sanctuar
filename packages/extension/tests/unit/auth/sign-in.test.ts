@@ -12,6 +12,7 @@ import {
   deriveLoginKey
 } from '@/lib/crypto'
 import {
+  ACCOUNT_CREATED,
   registerAccount,
   SIGN_IN_ERRORS,
   signIn,
@@ -69,12 +70,50 @@ describe('new accounts', () => {
     })
   })
 
-  it.each(['kdfSalt', 'hkdfSalt'] as const)(
+  it('need no second request, which the limit could refuse', async () => {
+    server.triesLeft = 1
+    const { loginData } = await registerAccount(sam)
+    expect(loginData.token).toBeTruthy()
+    expect(server.paths()).toEqual(['/auth/prelogin', '/auth/register'])
+  })
+
+  it('say how long to wait if nothing was created', async () => {
+    server.triesLeft = 0
+    await expect(registerAccount(sam)).rejects.toMatchObject({
+      status: 429,
+      message: 'Too many tries. Try again in 40 seconds.'
+    })
+    expect(server.accounts.size).toBe(0)
+  })
+
+  it('sign in by themselves on a server that only registers', async () => {
+    server.registerLogsIn = false
+    const { loginData } = await registerAccount(sam)
+    expect(loginData.token).toBeTruthy()
+    expect(server.paths().at(-1)).toBe('/auth/login')
+  })
+
+  it.each([
+    ['limits logins', 'Wait 40 seconds, then sign in.'],
+    ['is out of reach', 'Sign in to continue.']
+  ])('say that they exist if such a server then %s', async (problem, next) => {
+    server.registerLogsIn = false
+    server.triesLeft = 1
+    if (problem === 'is out of reach') {
+      server.override = (path) =>
+        path === '/auth/login' ? 'offline' : undefined
+    }
+    await expect(registerAccount(sam)).rejects.toMatchObject({
+      code: ACCOUNT_CREATED,
+      message: `Your account was created. ${next}`
+    })
+  })
+
+  it.each(['kdf_salt', 'hkdf_salt'])(
     'stop before making a vault if the server kept another %s',
     async (field) => {
-      server.override = (path) => {
-        const account = server.accounts.get('sam')
-        if (path === '/auth/login') account![field] = btoa('x'.repeat(32))
+      server.override = (path, body) => {
+        if (path === '/auth/register') body[field] = btoa('x'.repeat(32))
         return undefined
       }
       await expect(registerAccount(sam)).rejects.toMatchObject({

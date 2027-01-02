@@ -50,18 +50,10 @@ export interface RegisterUserInput {
   hkdfSalt: Buffer
 }
 
-export interface RegisterUserOutput {
-  user_id: string
-  auth_scheme: number
-  kdf: {
-    algo: string
-    salt: string
-    m: number
-    t: number
-    p: number
-    hkdf_salt?: string | null
-  }
-}
+/** As for a login. Without a session if opening one failed: log in then */
+export type RegisterUserOutput =
+  | LoginUserOutput
+  | Pick<LoginUserOutput, 'user_id' | 'auth_scheme' | 'kdf'>
 
 export interface PreloginOutput {
   auth_scheme: number
@@ -152,10 +144,13 @@ export const prelogin = async (login: string): Promise<PreloginOutput> => {
  * - Hashes the login key
  * - Adds the KDF parameters for client-side UEK derivation
  * - Stores user credentials securely
+ * - Opens a session, so that no login is needed: the limit on logins could refuse
+ *   it, and leave the user with an account that looks as if it was not created
  * @throws Error if login already exists or registration fails
  */
 export const registerUser = async (
-  input: RegisterUserInput
+  input: RegisterUserInput,
+  device: Device
 ): Promise<RegisterUserOutput> => {
   const { login, loginKey, kdfSalt, hkdfSalt } = input
 
@@ -175,8 +170,9 @@ export const registerUser = async (
   const now = Date.now()
 
   // Insert user into database
+  let user: UserRow | undefined
   try {
-    await userRepository.createUser({
+    user = await userRepository.createUser({
       userId,
       login,
       authScheme: AUTH_SCHEME.LOGIN_KEY,
@@ -190,28 +186,28 @@ export const registerUser = async (
       createdAt: now,
       updatedAt: now
     })
-
-    console.log(`User registered successfully: ${userId}`)
-
-    // Return only what client needs for UEK derivation
-    return {
-      user_id: userId,
-      auth_scheme: AUTH_SCHEME.LOGIN_KEY,
-      kdf: {
-        algo: kdfParams.algo,
-        salt: kdfParams.salt,
-        m: kdfParams.m,
-        t: kdfParams.t,
-        p: kdfParams.p,
-        hkdf_salt: kdfParams.hkdfSalt
-      }
-    }
   } catch (error) {
     // Another request registered the same login since the check above
     if (await userRepository.loginExists(login)) throw createConflictError()
 
     logError('User registration failed', error)
-    throw new Error('Failed to register user')
+  }
+  if (!user) throw new Error('Failed to register user')
+  console.log(`User registered successfully: ${userId}`)
+
+  try {
+    const prepared = await prepareSession(userId, device)
+    if (sessionRepository.createSession(prepared.session, user.authHash)) {
+      return formatLogin(user, prepared)
+    }
+  } catch (error) {
+    // The account exists, so this must not look like a failed registration
+    logError('Opening a session after the registration failed', error)
+  }
+  return {
+    user_id: userId,
+    auth_scheme: user.authScheme,
+    kdf: formatKdfParams(user)
   }
 }
 

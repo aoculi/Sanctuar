@@ -5,10 +5,12 @@ import { useEffect, useState } from 'react'
 import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
+import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useUnlockState } from '@/components/hooks/providers/useUnlockStateProvider'
 import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import { useKeptCopy } from '@/components/hooks/useKeptCopy'
 import { usePasswordUnlock } from '@/components/hooks/usePasswordUnlock'
+import { ACCOUNT_CREATED } from '@/lib/signIn'
 
 import AuthForm from '@/components/AuthForm'
 import KeptCopy from '@/components/parts/KeptCopy'
@@ -36,9 +38,13 @@ export default function LockMessage({
   const { login, register, phase } = useQueryAuth()
   const { navigate } = useNavigation()
   const { manifest } = useManifest()
+  const toast = useToast()
   const isBusy = useIsMutating() > 0
   const keptCopy = useKeptCopy(login, register)
   const needsPasswordOnly = usePasswordUnlock(login, register)
+
+  // "Sign in to continue" is over, also if that happened in the popup
+  useEffect(() => () => toast.clearGroup(ACCOUNT_CREATED), [toast])
 
   // KeptCopy asks for the PIN itself, and the form must stay within reach
   const canUsePin = canUnlockWithPin && !keptCopy.exists
