@@ -5,6 +5,9 @@ import { config } from '../config'
 
 const PEER_ADDRESS = 'peerAddress'
 
+/** Key of a client whose address Bun does not tell */
+export const UNKNOWN_CLIENT = 'unknown'
+
 /** Write IPv4-mapped IPv6 addresses (::ffff:1.2.3.4) as plain IPv4 */
 function unmapIPv4(address: string): string {
   const mapped = address.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i)
@@ -101,7 +104,7 @@ function getPeerAddress(c: Context): string {
   const stored = c.get(PEER_ADDRESS) as string | undefined
   if (stored) return stored
   // Bun passes its server as the env; there is none in tests without a server
-  return c.env?.requestIP?.(c.req.raw)?.address ?? 'unknown'
+  return c.env?.requestIP?.(c.req.raw)?.address ?? UNKNOWN_CLIENT
 }
 
 /**
