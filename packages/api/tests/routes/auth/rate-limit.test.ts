@@ -81,33 +81,6 @@ describe('Rate Limiting', () => {
       expect(res.headers.get('X-RateLimit-Limit')).toBe('5')
       expect(res.headers.get('X-RateLimit-Remaining')).toBe('0')
     })
-
-    it('should rate limit per login identifier', async () => {
-      const sameLogin = 'duplicate@example.com'
-
-      // First attempt should succeed
-      const res1 = await client.auth.register.$post({
-        json: newAccount(sameLogin)
-      })
-      expect(res1.status).toBe(201)
-
-      // Next 4 attempts with same login should fail (409 conflict)
-      // but still count towards rate limit
-      for (let i = 0; i < 4; i++) {
-        await client.auth.register.$post({
-          json: newAccount(sameLogin)
-        })
-      }
-
-      // 6th attempt should be rate limited
-      const res6 = await client.auth.register.$post({
-        json: newAccount(sameLogin)
-      })
-
-      expect(res6.status).toBe(429)
-      const data: any = await res6.json()
-      expect(data.error).toContain('Too many requests')
-    })
   })
 
   describe('POST /auth/login - Rate Limiting', () => {
@@ -183,72 +156,6 @@ describe('Rate Limiting', () => {
       const retryAfter = parseInt(res.headers.get('Retry-After') || '0', 10)
       expect(retryAfter).toBeGreaterThan(0)
       expect(retryAfter).toBeLessThanOrEqual(60)
-    })
-
-    it('should rate limit per login identifier (account-specific)', async () => {
-      // Try to login 5 times with wrong password
-      for (let i = 0; i < 5; i++) {
-        await client.auth.login.$post({
-          json: {
-            login: testUsers.alice.login,
-            password: 'WrongPassword123!'
-          }
-        })
-      }
-
-      // 6th attempt should be rate limited even with correct password
-      const res = await client.auth.login.$post({
-        json: {
-          login: testUsers.alice.login,
-          password: testUsers.alice.password
-        }
-      })
-
-      expect(res.status).toBe(429)
-      const data: any = await res.json()
-      expect(data.error).toContain('Too many requests')
-    })
-
-    it('should rate limit per account (login) independently from IP limits', async () => {
-      // Register second user
-      await addPasswordAccount(sqlite, testUsers.bob)
-
-      // Make 3 attempts for alice (not enough to hit IP limit)
-      for (let i = 0; i < 3; i++) {
-        await client.auth.login.$post({
-          json: {
-            login: testUsers.alice.login,
-            password: 'WrongPassword123!'
-          }
-        })
-      }
-
-      // Make 2 more attempts with bob (total 5 from this IP, hitting IP limit)
-      for (let i = 0; i < 2; i++) {
-        await client.auth.login.$post({
-          json: {
-            login: testUsers.bob.login,
-            password: testUsers.bob.password
-          }
-        })
-      }
-
-      // Now both Alice and Bob should be rate limited by IP
-      const aliceRes = await client.auth.login.$post({
-        json: {
-          login: testUsers.alice.login,
-          password: testUsers.alice.password
-        }
-      })
-      expect(aliceRes.status).toBe(429)
-
-      const bobRes = await client.auth.login.$post({
-        json: {
-          login: testUsers.bob.login,
-          password: testUsers.bob.password
-        }
-      })
-      expect(bobRes.status).toBe(429)
     })
   })
 

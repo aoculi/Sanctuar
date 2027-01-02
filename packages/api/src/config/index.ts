@@ -50,9 +50,24 @@ export const config = {
 
   // Rate limiting configuration
   rateLimit: {
+    // Sign-ins and sign-ups per address, and checks of the password or login key
+    // per session
     auth: {
       maxAttempts: 5, // Maximum attempts per window
       windowMs: 60 * 1000 // 1 minute window
+    },
+    // Sign-ins per login, from all addresses together: it slows down guessing from
+    // many addresses. Well above the limit per address, so that a single one cannot
+    // block the owner. Against many, which anyone with IPv6 has, the owner's own
+    // addresses are exempt (see knownAddresses)
+    login: {
+      maxAttempts: 30,
+      windowMs: 60 * 1000
+    },
+    // Per session
+    refresh: {
+      maxAttempts: 30,
+      windowMs: 5 * 60 * 1000
     },
     // Salt lookup before a login. Cheap, and never limited per login: that would
     // let anyone block somebody else's logins.
@@ -66,6 +81,13 @@ export const config = {
       maxAttempts: 120,
       windowMs: 60 * 1000
     }
+  },
+
+  // Addresses where an account signed in or was used (see libs/known-addresses.ts)
+  knownAddresses: {
+    // One list for sign-ins and one for refreshes
+    maxPerList: 4,
+    keptForMs: 30 * 24 * 60 * 60 * 1000
   },
 
   // PIN unlock (see routes/pin.routes.ts)

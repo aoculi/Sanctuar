@@ -3,17 +3,24 @@ import { zValidator } from '@hono/zod-validator'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { config } from '../config'
+import { getClientKey } from '../libs/client-ip'
 import { describeDevice } from '../libs/device'
 import { ERROR_MESSAGES, ERROR_NAMES, logError } from '../libs/errors'
+import {
+  forgetAddresses,
+  rememberAddress,
+  rememberOnlyAddress
+} from '../libs/known-addresses'
 import { base64Bytes, createValidationErrorHandler } from '../libs/validation'
 import {
   requireAuth,
   requireAuthForRefresh
 } from '../middleware/auth.middleware'
 import {
-  rateLimitAuth,
+  rateLimitLogin,
   rateLimitPrelogin,
   rateLimitRefresh,
+  rateLimitRegister,
   requireAuthForCredentials,
   requireAuthForRekey
 } from '../middleware/rate-limit.middleware'
@@ -248,7 +255,7 @@ auth.post(
  * Register a new user credential on the API
  * - The client makes the salts and derives the login key. The password is refused
  * - Returns KDF info for client to derive UEK later
- * - Rate limited: 5 attempts per minute per IP/login
+ * - Rate limited: 5 attempts per minute per IP
  *
  * Request body:
  *   - login: string (email or username; unique)
@@ -279,7 +286,7 @@ auth.post(
  */
 auth.post(
   '/register',
-  rateLimitAuth,
+  rateLimitRegister,
   zValidator('json', registerSchema, registerErrorHandler),
   async (c) => {
     try {
@@ -298,7 +305,8 @@ auth.post(
  * - Verifies credentials against stored hash
  * - Creates session and generates JWT token
  * - Returns KDF info and wrapped master key (if exists)
- * - Rate limited: 5 attempts per minute per IP/login
+ * - Rate limited: 5 attempts per minute per IP, and 30 per login from all IPs
+ *   together, which does not stop those that the owner uses
  *
  * Request body:
  *   - login: string (email or username)
@@ -335,15 +343,14 @@ auth.post(
  */
 auth.post(
   '/login',
-  rateLimitAuth,
+  rateLimitLogin,
   zValidator('json', loginSchema, createValidationErrorHandler()),
   async (c) => {
     try {
+      const session = await loginUser(c.req.valid('json'), describeDevice(c))
+      rememberAddress(session.user_id, getClientKey(c), 'signIn')
       // Return session info and user data
-      return c.json(
-        await loginUser(c.req.valid('json'), describeDevice(c)),
-        200
-      )
+      return c.json(session, 200)
     } catch (error) {
       return authErrorResponse(c, 'Login error', error)
     }
@@ -444,6 +451,7 @@ auth.post(
         },
         describeDevice(c)
       )
+      rememberOnlyAddress(result.user_id, getClientKey(c))
       return c.json(result, 200)
     } catch (error) {
       return authErrorResponse(c, 'Password change error', error)
@@ -503,6 +511,7 @@ auth.post(
           etag: body.etag
         }
       )
+      rememberOnlyAddress(result.user_id, getClientKey(c))
       return c.json(result, 200)
     } catch (error) {
       const { name, message } = error as Error
@@ -552,6 +561,7 @@ auth.post(
     try {
       const userId = (c.req.raw as any).userId as string
       await deleteAccount(userId, c.req.valid('json').auth_key)
+      forgetAddresses(userId)
       return c.json({ ok: true }, 200)
     } catch (error) {
       return authErrorResponse(c, 'Account deletion error', error)
@@ -636,6 +646,7 @@ auth.post(
       const { userId, jwtId } = c.req.raw as any
       const { auth_key, session_id } = c.req.valid('json')
       const ended = await endOtherSessions(userId, jwtId, auth_key, session_id)
+      if (!session_id) rememberOnlyAddress(userId, getClientKey(c))
       return c.json({ ended }, 200)
     } catch (error) {
       return authErrorResponse(c, 'Session revocation error', error)
@@ -752,7 +763,7 @@ auth.get('/session', requireAuth, async (c) => {
  * - Generates new JWT token with same jwtId
  * - Extends session expiration in database
  * - Returns new token and expiration
- * - Rate limited: 30 attempts per 5 minutes per user
+ * - Rate limited: 30 attempts per 5 minutes per session
  *
  * Auth: Authorization: Bearer <token>
  *
@@ -776,6 +787,7 @@ auth.post('/refresh', requireAuthForRefresh, rateLimitRefresh, async (c) => {
 
     // Refresh session through auth service
     const result = await refreshSession(jwtId, describeDevice(c))
+    rememberAddress(userId, getClientKey(c), 'refresh')
 
     // Return new token and expiration
     return c.json(
