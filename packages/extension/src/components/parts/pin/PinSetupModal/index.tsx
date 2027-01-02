@@ -88,6 +88,11 @@ export function PinSetupModal({
               onComplete={handlePinComplete}
               autoFocus
             />
+            <div className={styles.actions}>
+              <Button variant='ghost' color='light' onClick={handleClose}>
+                Cancel
+              </Button>
+            </div>
           </div>
         )
 

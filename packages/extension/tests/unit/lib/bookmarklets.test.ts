@@ -4,6 +4,8 @@ import { processBookmarkImport } from '@/lib/bookmarkImport'
 import {
   BOOKMARKLET_ERROR,
   isBookmarklet,
+  isWebUrl,
+  NOT_WEB_ERROR,
   validateBookmarkInput,
   validateBookmarkUrl
 } from '@/lib/validation'
@@ -37,10 +39,28 @@ describe('bookmarklets', () => {
     )
   })
 
-  it.each(['https://a.test', 'http://a.test', 'file:///tmp/a', 'about:config'])(
-    'still accepts %s',
+})
+
+describe('other addresses', () => {
+  it.each(['https://a.test', 'HTTP://a.test', ' http://localhost:3000 '])(
+    'accepts %s',
     (url) => expect(validateBookmarkUrl(url)).toBeNull()
   )
+
+  it.each([
+    'file:///tmp/a',
+    'data:text/html,<script>alert(1)</script>',
+    'about:config',
+    'blob:https://a.test/1',
+    'view-source:https://a.test',
+    'chrome://settings',
+    'mailto:a@a.test'
+  ])('refuses %s, unless the bookmark already has it', (url) => {
+    expect(isWebUrl(url)).toBe(false)
+    expect(validateBookmarkUrl(url)).toBe(NOT_WEB_ERROR)
+    expect(validateBookmarkUrl(url, 'https://a.test')).toBe(NOT_WEB_ERROR)
+    expect(validateBookmarkUrl(url, url)).toBeNull()
+  })
 })
 
 describe('processBookmarkImport', () => {
@@ -49,10 +69,12 @@ describe('processBookmarkImport', () => {
       <DT><A HREF="https://a.test">A</A>
       <DT><A HREF="javascript:alert(1)">Bookmarklet</A>
       <DT><A HREF="nonsense">Broken</A>
+      <DT><A HREF="file:///tmp/a">File</A>
+      <DT><A HREF="about:config">About</A>
       <DT><A HREF="https://b.test">B</A>
     </DL>`
 
-  it('leaves bookmarklets out, counts them, and keeps the rest', async () => {
+  it('leaves out what is not a web page, counts it, and keeps the rest', async () => {
     const result = await processBookmarkImport({
       file: new File([html], 'bookmarks.html')
     })
@@ -61,5 +83,6 @@ describe('processBookmarkImport', () => {
       'https://b.test'
     ])
     expect(result.bookmarkletCount).toBe(1)
+    expect(result.notWebCount).toBe(2)
   })
 })

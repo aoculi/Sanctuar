@@ -21,7 +21,11 @@ vi.mock('@/components/hooks/providers/useToastProvider', () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn() })
 }))
 vi.mock('@/components/hooks/providers/useConfirmProvider', () => ({
-  useConfirm: () => vi.fn()
+  useConfirm: () => vi.fn(),
+  useChoose: () => vi.fn()
+}))
+vi.mock('@/components/hooks/providers/useDeleteWithUndoProvider', () => ({
+  useDeleteCollection: () => vi.fn()
 }))
 vi.mock('@/components/hooks/useTrash', () => ({
   useTrash: () => ({ trash: [] })

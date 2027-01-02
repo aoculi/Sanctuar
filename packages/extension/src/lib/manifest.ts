@@ -5,7 +5,7 @@
  * the vault manifest. It centralizes all manifest-related crypto logic.
  */
 
-import { createApiError } from '@/lib/api'
+import { createApiError, type ApiError } from '@/lib/api'
 import { constructAadManifest, STORAGE_KEYS } from '@/lib/constants'
 import {
   base64ToUint8Array,
@@ -16,7 +16,9 @@ import {
   zeroize
 } from '@/lib/crypto'
 import { whenCryptoReady } from '@/lib/cryptoEnv'
+import { UnconfirmedSaveError } from '@/lib/errors'
 import { includesRevision, type FetchVersionEtag } from '@/lib/lineage'
+import { forgetSave, rememberSave } from '@/lib/pendingSave'
 import { getStorageItem } from '@/lib/storage'
 import { prepareForSave, readTrash } from '@/lib/trash'
 import type { ManifestV1 } from '@/lib/types'
@@ -344,17 +346,43 @@ const MAX_MERGE_ATTEMPTS = 3
  * 2. Performs 3-way merge (base, local, remote)
  * 3. Retries save with merged result, up to MAX_MERGE_ATTEMPTS times
  *
+ * If no answer comes, it finds out whether the server has it, and sends the same
+ * again if not.
+ *
  * If the server was restored from a backup since `baseSnapshot`, what it lost is
  * put back instead of being taken for deleted (see lib/lineage).
  *
  * @param input - The manifest data and version info
  * @param api - API functions for save and fetch
  * @returns The save result with updated etag and version
+ * @throws UnconfirmedSaveError if it cannot be known whether this was saved
  * @throws UnreadableVaultError if there is nothing readable to merge with
  */
 export async function saveManifest(
   input: SaveManifestInput,
   api: SaveManifestApi
+): Promise<SaveManifestResult> {
+  const doubt: Doubt = {}
+  try {
+    return await saveAndMerge(input, api, doubt)
+  } catch (error) {
+    const isKnown =
+      !doubt.sent ||
+      error instanceof UnreadableVaultError ||
+      // Without a base, the caller looks at what the server has now
+      (!input.baseSnapshot && hasStatus(error, 409))
+    throw isKnown ? error : new UnconfirmedSaveError(doubt.sent)
+  }
+}
+
+/** The last save that the server may have, although it did not confirm it */
+type Doubt = { sent?: { version: number; nonce: string } }
+
+/** @param doubt - Filled in as soon as there is one */
+async function saveAndMerge(
+  input: SaveManifestInput,
+  api: SaveManifestApi,
+  doubt: Doubt
 ): Promise<SaveManifestResult> {
   const { manifest, etag, serverVersion, baseSnapshot } = input
 
@@ -371,19 +399,45 @@ export async function saveManifest(
       headers['If-Match'] = currentEtag
     }
 
-    try {
-      return await api.save({ body: encrypted, headers })
-    } catch (error) {
-      if (hasStatus(error, 413)) throw new VaultFullError()
-      // The password was changed in another page while this was being saved. That
-      // is a new version of the vault too, so merge with it, using the new key
-      if (hasStatus(error, 403)) {
-        const keyId = await getCurrentKeyId()
-        if (keyId && keyId !== encrypted.key_id) {
-          throw createApiError(409, 'The vault key changed')
+    await rememberSave(encrypted)
+    for (let isRetry = false; ; isRetry = true) {
+      try {
+        return assertSaved(await api.save({ body: encrypted, headers }))
+      } catch (error) {
+        if (!isOutcomeUnknown(error)) {
+          await forgetSave(({ nonce }) => nonce === encrypted.nonce)
+          if (hasStatus(error, 413)) throw new VaultFullError()
+          // The password was changed in another page while this was being saved.
+          // That is a new version of the vault too, so merge with it, using the
+          // new key
+          if (hasStatus(error, 403)) {
+            const keyId = await getCurrentKeyId()
+            if (keyId && keyId !== encrypted.key_id) {
+              throw createApiError(409, 'The vault key changed')
+            }
+          }
+          throw error
         }
+        doubt.sent = { version: encrypted.version, nonce: encrypted.nonce }
       }
-      throw error
+
+      // No answer, but the server can have it all the same
+      const server = await api.fetch().catch((error) => {
+        if (isFirstWrite && hasStatus(error, 404)) return null
+        throw error
+      })
+      if (server?.nonce === encrypted.nonce) {
+        const { vault_id, version, etag, updated_at } = server
+        return { vault_id, version, etag, updated_at }
+      }
+      const isUnchanged = server
+        ? server.version === version &&
+          (currentEtag === null || server.etag === currentEtag)
+        : isFirstWrite
+      // As the server would say. This one may be part of what is there now:
+      // merging it again adds nothing, as everything in it keeps its id.
+      if (!isUnchanged) throw createApiError(409, 'Version conflict')
+      if (isRetry) throw new UnconfirmedSaveError(doubt.sent)
     }
   }
 
@@ -440,6 +494,27 @@ export async function saveManifest(
   }
 
   throw conflict
+}
+
+/** Something between here and the server can answer in its place */
+function assertSaved<T extends { version: number; etag: string }>(
+  answer: T
+): T {
+  if (typeof answer?.version === 'number' && typeof answer.etag === 'string') {
+    return answer
+  }
+  throw createApiError(-1, 'Unexpected answer', 'NETWORK_ERROR_FAILED')
+}
+
+/** Can the server have done what was asked, although this error came back? */
+export function isOutcomeUnknown(error: unknown): boolean {
+  const { status, details } = (error ?? {}) as Partial<ApiError>
+  return (
+    (status === -1 && details !== 'NETWORK_ERROR_CONFIGURE_API') ||
+    // From a proxy in front of the server
+    (!!status && [502, 503, 504].includes(status)) ||
+    (!!status && status >= 520 && status < 530)
+  )
 }
 
 /**

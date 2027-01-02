@@ -11,6 +11,7 @@ import type { VaultHistoryEntry, VaultKeysResponse } from '@/api/vault-api'
 import type { StoredManifestData } from '@/components/hooks/providers/useManifestProvider'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { base64ToUint8Array, zeroize } from '@/lib/crypto'
+import { UnconfirmedSaveError } from '@/lib/errors'
 import { includesRevision } from '@/lib/lineage'
 import {
   decryptManifest,
@@ -63,6 +64,7 @@ export function getRestoreError(error: unknown): string {
   }
   if (
     error instanceof VaultChangedError ||
+    error instanceof UnconfirmedSaveError ||
     error instanceof NothingToRestoreError ||
     error instanceof VaultFullError ||
     error instanceof UnreadableVaultError
@@ -318,7 +320,8 @@ async function keepLocal(
  *   the latest that does: a version of the server, the open copy, or both merged
  * @param local - The open vault, if any
  * @throws VaultChangedError, NothingToRestoreError, ManifestDecryptionError if the
- *   version does not open, or the error of the API. Nothing was restored then.
+ *   version does not open, or the error of the API: nothing was restored then.
+ *   UnconfirmedSaveError: it may have been
  */
 export async function restoreVersion(
   version: number | 'latest',

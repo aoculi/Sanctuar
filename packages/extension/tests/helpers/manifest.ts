@@ -9,7 +9,7 @@ export function bookmark(
 ): Bookmark {
   return {
     id,
-    url: `https://${id}.example`,
+    url: `https://${id.replace(/\s/g, '-')}.example`,
     title: id,
     note: '',
     picture: '',

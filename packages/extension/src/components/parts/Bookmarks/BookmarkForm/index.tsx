@@ -1,6 +1,7 @@
 import { Check, Globe, Loader2, RefreshCw } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
+import { useCloseGuard } from '@/components/hooks/useCloseGuard'
 import { useCollections } from '@/components/hooks/useCollections'
 import { useTags } from '@/components/hooks/useTags'
 import type { Bookmark } from '@/lib/types'
@@ -40,6 +41,8 @@ interface BookmarkFormProps {
   savedUrl?: string
   /** Called when form is submitted with validated data */
   onSubmit: (data: BookmarkFormData) => void
+  /** In a dialog: shows a Cancel button, which asks first if needed */
+  onCancel?: () => void
   /** Whether the form is currently submitting */
   isSubmitting?: boolean
   /** Label for the submit button (default: "Save") */
@@ -77,6 +80,7 @@ export default function BookmarkForm({
   initialData,
   savedUrl,
   onSubmit,
+  onCancel,
   isSubmitting = false,
   submitLabel = 'Save',
   isSuccess = false,
@@ -126,6 +130,16 @@ export default function BookmarkForm({
     setForm((current) => ({ ...current, ...changed }))
     if ('url' in changed || 'picture' in changed) setFaviconError(false)
   }, [initialData])
+
+  const hasChanges = useMemo(() => {
+    const saved = { ...emptyFormData, ...initialData }
+    return (Object.keys(emptyFormData) as (keyof BookmarkFormData)[]).some(
+      // A field that was never filled in is the same as an empty one
+      (key) =>
+        JSON.stringify(form[key] || '') !== JSON.stringify(saved[key] || '')
+    )
+  }, [form, initialData])
+  const leave = useCloseGuard({ hasChanges, isSaving: isSubmitting })
 
   const faviconUrl = getIconUrl(form.picture, form.url)
 
@@ -393,6 +407,16 @@ export default function BookmarkForm({
         <span className={styles.shortcutHint}>
           {isMac ? '⌘' : 'Ctrl'} + Enter
         </span>
+        {onCancel && (
+          <Button
+            type='button'
+            variant='ghost'
+            color='light'
+            onClick={() => leave(onCancel)}
+          >
+            Cancel
+          </Button>
+        )}
         <Button type='submit' disabled={!canSubmit || isSubmitting}>
           {isSubmitting && <Loader2 size={14} className={styles.spinner} />}
           {submitLabel}

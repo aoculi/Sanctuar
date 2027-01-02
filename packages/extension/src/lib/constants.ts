@@ -114,6 +114,7 @@ export const STORAGE_KEYS = {
   PIN_SHARE: 'pin_share', // The server's half of the PIN unlock, for auto-locks while offline (see lib/pin)
   LAST_ACTIVITY: 'last_activity', // When the unlocked vault was last used (see lib/idleLock)
   ENCRYPTED_MANIFEST: 'encrypted_manifest', // The only local copy of the manifest
+  PENDING_SAVE: 'pending_save', // The last save, until it is known how it ended (see lib/pendingSave)
   API_URL: 'api_url', // Global API URL setting (not user-specific)
   SIGN_OUT_NOTICE: 'sign_out_notice', // Why the server ended the session (see lib/sessionEnd), until the next sign-in
   LAST_SESSION_CHECK: 'last_session_check', // When the background last asked the server about the session

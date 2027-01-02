@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import type { Bookmark, Tag } from '@/lib/types'
@@ -118,10 +118,11 @@ export function useTags() {
     [manifest, save]
   )
 
-  const pinnedTags = (manifest?.tags || []).filter((tag: Tag) => tag.pinned)
+  const tags = useMemo(() => manifest?.tags || [], [manifest])
+  const pinnedTags = tags.filter((tag: Tag) => tag.pinned)
 
   return {
-    tags: manifest?.tags || [],
+    tags,
     pinnedTags,
     createTag,
     updateTag,

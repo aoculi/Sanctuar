@@ -1,11 +1,13 @@
 import { Inbox, Library, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
+import { useChoose } from '@/components/hooks/providers/useConfirmProvider'
+import { useDeleteCollection } from '@/components/hooks/providers/useDeleteWithUndoProvider'
+import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
-import { useLatest } from '@/components/hooks/useLatest'
+import { describeFailure } from '@/lib/errors'
 import { recoverFocus } from '@/lib/focus'
 
 import ActionBtn from '@/components/ui/ActionBtn'
@@ -25,25 +27,26 @@ export default function CollectionHeader({
   onCollectionDeleted
 }: CollectionHeaderProps) {
   const { bookmarks } = useBookmarks()
-  const { collections, updateCollection, deleteCollection } = useCollections()
+  const { collections, updateCollection } = useCollections()
+  const { settings } = useSettings()
   const toast = useToast()
-  const confirm = useConfirm()
-  const latest = useLatest({ deleteCollection })
+  const choose = useChoose()
+  const deleteCollection = useDeleteCollection()
 
-  const [isEditingName, setIsEditingName] = useState(false)
-  const [editingName, setEditingName] = useState('')
+  // With its collection: a name that could not be saved stays here, and must
+  // not end up on the next collection that is opened
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(
+    null
+  )
+  const isEditingName = !!editing && editing.id === collectionId
   const [isIconModalOpen, setIsIconModalOpen] = useState(false)
-  const editingNameRef = useRef('')
+  const isSavingName = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const nameRef = useRef<HTMLButtonElement>(null)
 
   const collection = collectionId
     ? collections.find((c) => c.id === collectionId)
     : null
-
-  useEffect(() => {
-    editingNameRef.current = editingName
-  }, [editingName])
 
   useEffect(() => {
     if (isEditingName && inputRef.current) {
@@ -84,38 +87,35 @@ export default function CollectionHeader({
     return null
   }
 
-  // Check if collection has bookmarks
-  const hasBookmarks = bookmarks.some((b) => b.collectionId === collectionId)
-
-  // Check if collection has children
-  const hasChildren = collections.some((c) => c.parentId === collectionId)
-
-  const canDelete = !hasBookmarks && !hasChildren
-
   const Icon = getIconByName(collection.icon)
 
   const startEditing = () => {
-    setEditingName(collection.name)
-    setIsEditingName(true)
+    setEditing({ id: collection.id, name: collection.name })
   }
 
   const saveEditing = async () => {
-    const trimmedName = editingNameRef.current.trim()
-    if (!trimmedName) {
+    // Leaving the field after Enter must not save twice
+    if (isSavingName.current) return
+    const trimmedName = editing?.name.trim()
+    if (!trimmedName || trimmedName === collection.name) {
       cancelEditing()
       return
     }
+    isSavingName.current = true
     try {
       await updateCollection(collection.id, { name: trimmedName })
+      // Unless more was typed meanwhile
+      setEditing((now) => (now?.name.trim() === trimmedName ? null : now))
     } catch (error) {
-      toast.error(`Failed to update collection: ${(error as Error).message}`)
+      // The field stays open with the name, to try again
+      toast.error(describeFailure('Failed to update collection', error))
+    } finally {
+      isSavingName.current = false
     }
-    cancelEditing()
   }
 
   const cancelEditing = () => {
-    setIsEditingName(false)
-    setEditingName('')
+    setEditing(null)
   }
 
   const handleKeyDown = async (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -128,7 +128,7 @@ export default function CollectionHeader({
     } else {
       return
     }
-    // The field is replaced by the name
+    // The field is replaced by the name, unless it could not be saved
     recoverFocus(() => nameRef.current)
   }
 
@@ -136,27 +136,47 @@ export default function CollectionHeader({
     try {
       await updateCollection(collection.id, { icon })
     } catch (error) {
-      toast.error(`Failed to update icon: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to update icon', error))
     }
     setIsIconModalOpen(false)
   }
 
   const handleDelete = async () => {
-    if (!canDelete) return
+    const inside = bookmarks.filter((b) => b.collectionId === collection.id)
+    // Hidden ones are never trashed, nor given away, while they are not shown
+    const shown = inside.filter(
+      (b) => settings.showHiddenBookmarks || !b.hidden
+    )
+    const childCount = collections.filter(
+      (c) => c.parentId === collection.id
+    ).length
 
-    const confirmed = await confirm({
+    const choice = await choose({
       title: `Delete the "${collection.name}" collection?`,
-      confirmLabel: 'Delete collection'
+      description: [
+        shown.length > 0 &&
+          `It has ${shown.length} bookmark${shown.length === 1 ? '' : 's'}. Without the collection, they can stay in your library or go to the trash.`,
+        childCount > 0 &&
+          (childCount === 1
+            ? 'The collection inside it moves up one level, with its bookmarks.'
+            : `The ${childCount} collections inside it move up one level, with their bookmarks.`),
+        !settings.showHiddenBookmarks &&
+          'If it has hidden bookmarks, they stay in your library.'
+      ]
+        .filter(Boolean)
+        .join(' '),
+      choices:
+        shown.length > 0
+          ? [
+              { value: 'keep', label: 'Keep bookmarks' },
+              { value: 'trash', label: 'Move to trash' }
+            ]
+          : [{ value: 'keep', label: 'Delete collection' }]
     })
-    if (!confirmed) return
+    if (!choice) return
 
-    try {
-      await latest.current.deleteCollection(collection.id)
-      onCollectionDeleted?.()
-      toast.success('Collection deleted')
-    } catch (error) {
-      toast.error(`Failed to delete: ${(error as Error).message}`)
-    }
+    const trashIds = choice === 'trash' ? shown.map((b) => b.id) : []
+    if (await deleteCollection(collection.id, trashIds)) onCollectionDeleted?.()
   }
 
   return (
@@ -177,8 +197,10 @@ export default function CollectionHeader({
             type='text'
             className={styles.input}
             aria-label='Collection name'
-            value={editingName}
-            onChange={(e) => setEditingName(e.target.value)}
+            value={editing.name}
+            onChange={(e) =>
+              setEditing({ id: collection.id, name: e.target.value })
+            }
             onKeyDown={handleKeyDown}
             onBlur={saveEditing}
           />
@@ -201,14 +223,7 @@ export default function CollectionHeader({
         icon={Trash2}
         size='sm'
         onClick={handleDelete}
-        title={
-          canDelete
-            ? 'Delete collection'
-            : hasBookmarks
-              ? 'Cannot delete: has bookmarks'
-              : 'Cannot delete: has sub-collections'
-        }
-        disabled={!canDelete}
+        title='Delete collection'
       />
       <IconPickerModal
         open={isIconModalOpen}

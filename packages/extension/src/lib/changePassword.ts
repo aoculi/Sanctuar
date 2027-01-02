@@ -398,6 +398,8 @@ async function storeWithNewKey(
 ): Promise<void> {
   const userId = response.user_id
   const items: { [key: string]: AuthSession | null } = {
+    // The server refuses what was sent before this
+    [STORAGE_KEYS.PENDING_SAVE]: null,
     [STORAGE_KEYS.SESSION]: loginResponseToSession(response, {
       hasLoginKey: true
     }),

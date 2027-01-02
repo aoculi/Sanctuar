@@ -9,6 +9,7 @@ import {
   prepareBookmarksForImport,
   processBookmarkImport
 } from '@/lib/bookmarkImport'
+import { describeFailure } from '@/lib/errors'
 import type { Bookmark, Collection } from '@/lib/types'
 import { generateId } from '@/lib/utils'
 import { validateBookmarkInput } from '@/lib/validation'
@@ -60,11 +61,15 @@ export function useBookmarkImport(
       }
 
       // Left out on purpose, and never a reason to refuse the whole file
-      const { bookmarkletCount } = processResult
+      const { bookmarkletCount, notWebCount } = processResult
+      const skipped = [
+        bookmarkletCount > 0 &&
+          `${bookmarkletCount} bookmarklet${bookmarkletCount === 1 ? '' : 's'} (javascript: links), which Sanctuar can't run`,
+        notWebCount > 0 &&
+          `${notWebCount} link${notWebCount === 1 ? '' : 's'} to something that is not a web page, such as file: or about:`
+      ].filter(Boolean)
       const skippedNote =
-        bookmarkletCount > 0
-          ? `. Skipped ${bookmarkletCount} bookmarklet${bookmarkletCount === 1 ? '' : 's'} (javascript: links), which Sanctuar can't run`
-          : ''
+        skipped.length > 0 ? `. Skipped ${skipped.join(', and ')}` : ''
 
       if (processResult.bookmarksWithPaths.length === 0) {
         toast.error('No valid bookmarks found in the file' + skippedNote)
@@ -112,14 +117,18 @@ export function useBookmarkImport(
       let invalidCount = 0
       for (const imported of prepareResult.bookmarksToImport) {
         const { bookmark, folderPath } = imported
-        const validationError = validateBookmarkInput({
-          url: bookmark.url,
-          title: bookmark.title,
-          note: bookmark.note,
-          picture: bookmark.picture,
-          // Too many tags is no reason to lose the bookmark
-          tags: []
-        })
+        const validationError = validateBookmarkInput(
+          {
+            url: bookmark.url,
+            title: bookmark.title,
+            note: bookmark.note,
+            picture: bookmark.picture,
+            // Too many tags is no reason to lose the bookmark
+            tags: []
+          },
+          // Its address was already checked, by the rules of the file it is in
+          bookmark.url
+        )
         if (validationError) {
           invalidCount++
           continue
@@ -170,7 +179,7 @@ export function useBookmarkImport(
       })
       setImportFile(null)
     } catch (error) {
-      const errorMessage = `Import failed: ${(error as Error | undefined)?.message || 'Unknown error'}`
+      const errorMessage = describeFailure('Import failed', error)
       toast.error(errorMessage)
     } finally {
       setIsImporting(false)

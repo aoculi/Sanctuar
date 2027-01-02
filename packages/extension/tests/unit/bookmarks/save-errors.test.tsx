@@ -30,9 +30,6 @@ vi.mock('@/components/hooks/providers/useUnlockStateProvider', () => ({
     isLoading: false
   })
 }))
-vi.mock('@/components/hooks/useLockTimerReset', () => ({
-  useLockTimerReset: () => {}
-}))
 vi.mock('@/components/parts/SmartHeader', () => ({ default: () => null }))
 
 const renderApp = () =>
@@ -50,8 +47,7 @@ const findAlert = async (message: RegExp) =>
 
 describe('full page: failed saves', () => {
   beforeEach(() => {
-    // about:blank: happy-dom follows the row's link when a button in it is clicked
-    startFrom(manifest({ items: [bookmark('a', { url: 'about:blank' })] }))
+    startFrom(manifest({ items: [bookmark('a')] }))
   })
 
   it.each([

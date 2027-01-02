@@ -7,6 +7,7 @@ import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useLatest } from '@/components/hooks/useLatest'
 import { useTags } from '@/components/hooks/useTags'
+import { describeFailure } from '@/lib/errors'
 import type { Tag } from '@/lib/types'
 
 import TagItem from '@/components/parts/Tags/TagItem'
@@ -67,7 +68,7 @@ export default function Tags({
       try {
         await latest.current.deleteTag(tag.id)
       } catch (error) {
-        toast.error(`Failed to delete tag: ${(error as Error).message}`)
+        toast.error(describeFailure('Failed to delete tag', error))
       }
     }
   }
@@ -89,7 +90,7 @@ export default function Tags({
       await createTag({ name })
       setSearchQuery('')
     } catch (error) {
-      toast.error(`Failed to create tag: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to create tag', error))
     }
   }
 

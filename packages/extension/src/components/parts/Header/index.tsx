@@ -16,6 +16,7 @@ import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useNavigation } from '@/components/hooks/providers/useNavigationProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useLogout } from '@/components/hooks/useLogout'
+import { describeFailure } from '@/lib/errors'
 import { recoverFocus } from '@/lib/focus'
 import { captureAllTabs, type BookmarkDraft } from '@/lib/pageCapture'
 import {
@@ -103,9 +104,7 @@ export default function Header({
       toast.success(describeSaveTabsResult(plan))
     } catch (error) {
       console.error('Error saving all tabs:', error)
-      toast.error(
-        `Failed to save tabs: ${(error as Error).message ?? 'Unknown error'}`
-      )
+      toast.error(describeFailure('Failed to save tabs', error))
     } finally {
       setIsSavingTabs(false)
       closeTabsDialog()

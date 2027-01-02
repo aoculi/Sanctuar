@@ -3,13 +3,10 @@ import { useDeleteWithUndo } from '@/components/hooks/providers/useDeleteWithUnd
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
+import { describeFailure } from '@/lib/errors'
 import { recoverFocus } from '@/lib/focus'
 import { TRASH_DAYS } from '@/lib/trash'
 import type { Bookmark } from '@/lib/types'
-
-// API errors are plain objects, not Error instances
-const errorText = (error: unknown) =>
-  (error as Error | undefined)?.message || 'Unknown error'
 
 const plural = (count: number) => `${count} bookmark${count === 1 ? '' : 's'}`
 
@@ -28,13 +25,25 @@ export function useBookmarkActions() {
     try {
       await updateBookmark(bookmark.id, { pinned: !bookmark.pinned })
       // The row moved to the other list
-      recoverFocus(() =>
-        findRows()
-          .find((row) => row.dataset.bookmarkRow === bookmark.id)
-          ?.querySelector<HTMLElement>('[data-action="pin"]')
-      )
+      recoverFocus(() => {
+        const row = findRows().find(
+          (row) => row.dataset.bookmarkRow === bookmark.id
+        )
+        const link = row?.querySelector<HTMLElement>('a')
+        // Far from the screen, a row gets its buttons once it has the focus
+        const toPin = (framesLeft: number) => {
+          const pin = row?.querySelector<HTMLElement>('[data-action="pin"]')
+          if (pin) pin.focus()
+          else if (framesLeft > 0 && document.activeElement === link) {
+            requestAnimationFrame(() => toPin(framesLeft - 1))
+          }
+        }
+        link?.focus()
+        toPin(30)
+        return null
+      })
     } catch (error) {
-      toast.error(`Failed to update bookmark: ${errorText(error)}`)
+      toast.error(describeFailure('Failed to update bookmark', error))
     }
   }
 
@@ -89,7 +98,7 @@ export function useBookmarkActions() {
       toast.success(`Moved ${plural(toMove.length)} to ${name}`)
       return true
     } catch (error) {
-      toast.error(`Failed to move: ${errorText(error)}`)
+      toast.error(describeFailure('Failed to move', error))
       return false
     }
   }

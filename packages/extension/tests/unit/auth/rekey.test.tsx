@@ -26,6 +26,7 @@ import { manifestApi } from '@/components/hooks/queries/useQueryVault'
 import { CHANGE_PASSWORD_ERRORS, changePassword } from '@/lib/changePassword'
 import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
 import { saveManifest } from '@/lib/manifest'
+import { rememberSave } from '@/lib/pendingSave'
 import { setupPin } from '@/lib/pin'
 import { unlock, unlockWithPin, type KeystoreData } from '@/lib/unlock'
 import {
@@ -299,6 +300,44 @@ describe('at the same time', () => {
       'a',
       'late'
     ])
+  })
+
+  it.each(['lost', 'offline'] as const)(
+    'does not lose or double a save without an answer (%s) from before it',
+    async (ending) => {
+      const open = (await loadManifestData())!
+      let isFirst = true
+      const result = await saveManifest(
+        {
+          ...open,
+          manifest: manifest({ items: [bookmark('a'), bookmark('late')] }),
+          baseSnapshot: open.manifest
+        },
+        {
+          ...manifestApi,
+          save: async (input) => {
+            if (!isFirst) return manifestApi.save(input)
+            isFirst = false
+            server.override = (path) =>
+              path === '/vault/manifest' ? ending : undefined
+            const answer = manifestApi.save(input)
+            await answer.catch(() => {})
+            server.override = () => undefined
+            await changePassword(OLD, NEW)
+            return answer
+          }
+        }
+      )
+      const items = result.manifest.items.map(({ id }) => id).sort()
+      expect(items).toEqual(['a', 'late'])
+      expect(serverVault().version).toBe(result.version)
+    }
+  )
+
+  it('leaves no save in doubt: what was sent before it is refused', async () => {
+    await rememberSave({ version: copy().version + 1, nonce: 'sent' })
+    await changePassword(OLD, NEW)
+    expect(stored(STORAGE_KEYS.PENDING_SAVE)).toBeNull()
   })
 
   it('a lock stays a lock', async () => {

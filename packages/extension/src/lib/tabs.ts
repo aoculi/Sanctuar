@@ -1,7 +1,7 @@
 /**
  * Utility functions for opening extension pages in browser tabs
  */
-import { isBookmarklet } from '@/lib/validation'
+import { isWebUrl } from '@/lib/validation'
 
 type ExtensionPage = 'app' | 'settings' | 'tags' | 'help'
 
@@ -54,8 +54,7 @@ export function openExtensionPage(page: ExtensionPage): void {
  * Tabs are created in order by specifying their index positions.
  */
 export function openUrlsInTabs(allUrls: string[]): void {
-  // The browser refuses to open bookmarklets, which would stop the others
-  const urls = allUrls.filter((url) => !isBookmarklet(url))
+  const urls = allUrls.filter(isWebUrl)
   if (urls.length === 0) return
 
   // Get current window to open tabs in same window (important for incognito)

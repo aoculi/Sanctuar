@@ -1,10 +1,11 @@
 import { TriangleAlert } from 'lucide-react'
-import { ReactNode, useMemo, useState } from 'react'
+import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useAuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
 import { useManifest } from '@/components/hooks/providers/useManifestProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarkExport } from '@/components/hooks/useBookmarkExport'
+import { useConnection } from '@/components/hooks/useConnection'
 import { useLogout } from '@/components/hooks/useLogout'
 import { EXPORT_CONTENTS } from '@/lib/bookmarkExport'
 import { STORAGE_KEYS } from '@/lib/constants'
@@ -42,6 +43,55 @@ export function Notice({
       </Text>
       {actions && <div className={styles.actions}>{actions}</div>}
     </div>
+  )
+}
+
+/**
+ * The server does not answer. Also finds out how the last save ended, once it
+ * does again, if it was lost on the way.
+ */
+export function ConnectionNotice() {
+  const { checkLastSave } = useManifest()
+  const { isReachable, isChecking, check } = useConnection()
+  const toast = useToast()
+
+  const wasUnreachable = useRef(false)
+  useEffect(() => {
+    if (!isReachable) {
+      wasUnreachable.current = true
+      return
+    }
+    if (!wasUnreachable.current) return
+    wasUnreachable.current = false
+    const check = checkLastSave().then((outcome) => {
+      if (outcome === 'saved') {
+        toast.info('Your last change was saved after all.')
+      } else if (outcome === 'changed') {
+        toast.info(
+          'Your vault changed while the server did not answer. Check whether your last change is there.'
+        )
+      } else if (outcome === 'notSaved') {
+        toast.info('Your last change was not saved. Please make it again.')
+      }
+    })
+    check.catch((error) =>
+      console.warn('Could not check the last save:', error)
+    )
+  }, [isReachable, checkLastSave, toast])
+
+  if (isReachable) return null
+
+  return (
+    <Notice
+      actions={
+        <Button size='sm' onClick={check} disabled={isChecking}>
+          {isChecking ? 'Checking...' : 'Check again'}
+        </Button>
+      }
+    >
+      {navigator.onLine ? 'The server does not answer.' : 'You are offline.'}{' '}
+      You can still open and search your bookmarks, but changes cannot be saved.
+    </Notice>
   )
 }
 

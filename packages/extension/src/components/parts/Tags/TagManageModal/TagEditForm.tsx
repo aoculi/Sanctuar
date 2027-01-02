@@ -2,6 +2,8 @@ import { ArrowLeft, Loader2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
 import { useToast } from '@/components/hooks/providers/useToastProvider'
+import { useCloseGuard } from '@/components/hooks/useCloseGuard'
+import { useFormSave } from '@/components/hooks/useFormSave'
 import { useTags } from '@/components/hooks/useTags'
 import type { Tag } from '@/lib/types'
 import { validateTagName } from '@/lib/validation'
@@ -31,12 +33,14 @@ export default function TagEditForm({ tag, onClose }: TagEditFormProps) {
     name: tag.name,
     color: tag.color
   })
-  const [isSaving, setIsSaving] = useState(false)
+  const { isSaving, save, close } = useFormSave(onClose)
 
   const hasChanges = useMemo(
     () => form.name.trim() !== tag.name || form.color !== tag.color,
     [form, tag]
   )
+
+  const leave = useCloseGuard({ hasChanges, isSaving })
 
   const handleSave = async () => {
     const error = validateTagName(form.name)
@@ -45,25 +49,17 @@ export default function TagEditForm({ tag, onClose }: TagEditFormProps) {
       return
     }
 
-    setIsSaving(true)
-    try {
-      await updateTag(tag.id, {
-        name: form.name.trim(),
-        color: form.color
-      })
-      onClose()
-    } catch (error) {
-      toast.error(`Failed to update tag: ${(error as Error).message}`)
-    } finally {
-      setIsSaving(false)
-    }
+    const tagData = { name: form.name.trim(), color: form.color }
+    await save(tagData, () => updateTag(tag.id, tagData), {
+      failed: 'Failed to update tag'
+    })
   }
 
   return (
     <div className={styles.editForm}>
       <button
         className={styles.backButton}
-        onClick={onClose}
+        onClick={() => leave(close)}
         type='button'
       >
         <ArrowLeft size={16} />
@@ -90,7 +86,7 @@ export default function TagEditForm({ tag, onClose }: TagEditFormProps) {
       </div>
 
       <div className={styles.editActions}>
-        <Button onClick={onClose} color='black' size='sm'>
+        <Button onClick={() => leave(close)} color='black' size='sm'>
           Cancel
         </Button>
         <Button

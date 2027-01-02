@@ -1,12 +1,18 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
-import { useRef } from 'react'
+import { createContext, type MutableRefObject, useRef } from 'react'
 
 import { wrapTab } from '@/lib/focus'
 
 import Button from '@/components/ui/Button'
 
 import styles from './styles.module.css'
+
+/** Set by `useCloseGuard` in the dialog: decides whether `close` is called */
+type DialogGuard = (close: () => void) => void
+
+export const DialogGuardContext =
+  createContext<MutableRefObject<DialogGuard | null> | null>(null)
 
 interface DialogProps {
   title: string
@@ -47,10 +53,11 @@ export function Dialog({
     }
   }
 
+  const guard = useRef<DialogGuard | null>(null)
   const handleOpenChange = (isOpen: boolean) => {
-    if (!isOpen && onClose) {
-      onClose()
-    }
+    if (isOpen || !onClose) return
+    if (guard.current) guard.current(onClose)
+    else onClose()
   }
 
   return (
@@ -58,7 +65,12 @@ export function Dialog({
       {trigger && (
         <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger>
       )}
-      <DialogPrimitive.Overlay className={styles.overlay} />
+      <DialogPrimitive.Overlay
+        className={styles.overlay}
+        // A click here must not take the focus out of the dialog, or of the
+        // question that it opens
+        onMouseDown={(event) => event.preventDefault()}
+      />
       <DialogPrimitive.Content
         style={{ width }}
         className={styles.content}
@@ -98,7 +110,9 @@ export function Dialog({
             </DialogPrimitive.Close>
           )}
         </div>
-        {children}
+        <DialogGuardContext.Provider value={guard}>
+          {children}
+        </DialogGuardContext.Provider>
       </DialogPrimitive.Content>
     </DialogPrimitive.Root>
   )

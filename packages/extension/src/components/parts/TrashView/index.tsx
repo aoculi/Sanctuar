@@ -1,5 +1,5 @@
 import { Globe, RotateCcw, SearchX, Trash2 } from 'lucide-react'
-import { useMemo, useRef } from 'react'
+import { useMemo } from 'react'
 
 import { useConfirm } from '@/components/hooks/providers/useConfirmProvider'
 import { TRASH_TOASTS } from '@/components/hooks/providers/useDeleteWithUndoProvider'
@@ -8,8 +8,10 @@ import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useBookmarkSelection } from '@/components/hooks/useBookmarkSelection'
 import { useLatest } from '@/components/hooks/useLatest'
+import { useNearRows } from '@/components/hooks/useNearRows'
 import { useTags } from '@/components/hooks/useTags'
 import { useTrash } from '@/components/hooks/useTrash'
+import { describeFailure } from '@/lib/errors'
 import { recoverFocus } from '@/lib/focus'
 import { getIconUrl } from '@/lib/icons'
 import { getDaysLeft, TRASH_DAYS } from '@/lib/trash'
@@ -50,7 +52,6 @@ export default function TrashView({
   const toast = useToast()
   const confirm = useConfirm()
   const latest = useLatest({ restoreFromTrash, deleteForGood })
-  const listRef = useRef<HTMLDivElement>(null)
 
   const isFiltering = searchQuery.trim() !== '' || selectedTags.length > 0
   const visible = useMemo(
@@ -72,6 +73,7 @@ export default function TrashView({
     handleSelectAll,
     handleClearSelection
   } = useBookmarkSelection(visible)
+  const { listRef, shownRows, isNear } = useNearRows(visible)
   const selected = visible.filter((entry) => selectedIds.has(entry.id))
 
   // What was used leaves the page with its row
@@ -97,10 +99,7 @@ export default function TrashView({
       toast.success(done, { group: TRASH_TOASTS })
       focusRow(index)
     } catch (error) {
-      toast.error(
-        `${failed}: ${(error as Error | undefined)?.message || 'Unknown error'}`,
-        { group: TRASH_TOASTS }
-      )
+      toast.error(describeFailure(failed, error), { group: TRASH_TOASTS })
     }
   }
 
@@ -244,9 +243,12 @@ export default function TrashView({
           </div>
 
           <div ref={listRef}>
-            {visible.map((entry) => {
+            {shownRows.map((entry, index) => {
+              const isLight = !isNear(index)
               const title = entry.title || '(Untitled)'
-              const faviconUrl = getIconUrl(entry.picture, entry.url)
+              const faviconUrl = isLight
+                ? null
+                : getIconUrl(entry.picture, entry.url)
               const daysLeft = getDaysLeft(entry, now)
               return (
                 <div
@@ -260,7 +262,7 @@ export default function TrashView({
                     aria-label={`Select ${title}`}
                   />
                   <div className={styles.favicon}>
-                    {faviconUrl ? (
+                    {isLight ? null : faviconUrl ? (
                       <img
                         src={faviconUrl}
                         alt=''
@@ -285,23 +287,25 @@ export default function TrashView({
                       , {daysLeft} day{daysLeft === 1 ? '' : 's'} left
                     </span>
                   </div>
-                  <div className={styles.actions}>
-                    <ActionBtn
-                      icon={RotateCcw}
-                      size='sm'
-                      onClick={() => restore([entry])}
-                      title='Restore'
-                      aria-label={`Restore ${title}`}
-                    />
-                    <ActionBtn
-                      icon={Trash2}
-                      danger
-                      size='sm'
-                      onClick={() => removeForGood([entry])}
-                      title='Delete for good'
-                      aria-label={`Delete ${title} for good`}
-                    />
-                  </div>
+                  {!isLight && (
+                    <div className={styles.actions}>
+                      <ActionBtn
+                        icon={RotateCcw}
+                        size='sm'
+                        onClick={() => restore([entry])}
+                        title='Restore'
+                        aria-label={`Restore ${title}`}
+                      />
+                      <ActionBtn
+                        icon={Trash2}
+                        danger
+                        size='sm'
+                        onClick={() => removeForGood([entry])}
+                        title='Delete for good'
+                        aria-label={`Delete ${title} for good`}
+                      />
+                    </div>
+                  )}
                 </div>
               )
             })}

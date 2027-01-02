@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiError } from '@/lib/api'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { base64ToUint8Array, uint8ArrayToBase64 } from '@/lib/crypto'
+import { UnconfirmedSaveError } from '@/lib/errors'
 import {
   decryptManifest,
   encryptManifest,
@@ -14,7 +15,10 @@ import {
 import type { ManifestV1 } from '@/lib/types'
 import { getManifestSize, MANIFEST_MAX_SIZE } from '@/lib/vaultSize'
 
-import { seedChromeStorage } from '../../helpers/chrome-storage'
+import {
+  getChromeStorageSnapshot,
+  seedChromeStorage
+} from '../../helpers/chrome-storage'
 import { makeKeystore } from '../../helpers/fixtures'
 import { largeIcon, smallIcon, stubShrinkIcon } from '../../helpers/icons'
 import { bookmark, collection, manifest, T0, tag } from '../../helpers/manifest'
@@ -94,10 +98,7 @@ describe('saveManifest', () => {
   it('merges into what another device saved, and stores the result', async () => {
     const server = fakeServer()
     const device = await server.set(base, 1)
-    await server.set(
-      { ...base, items: [...base.items, bookmark('other')] },
-      2
-    )
+    await server.set({ ...base, items: [...base.items, bookmark('other')] }, 2)
 
     const result = await saveManifest(
       {
@@ -150,7 +151,10 @@ describe('saveManifest', () => {
     server.api.save.mockRejectedValue(createApiError(409, 'ETag mismatch'))
 
     await expect(
-      saveManifest({ ...device, manifest: base, baseSnapshot: base }, server.api)
+      saveManifest(
+        { ...device, manifest: base, baseSnapshot: base },
+        server.api
+      )
     ).rejects.toMatchObject({ status: 409 })
     expect(server.api.save.mock.calls.length).toBeLessThan(10)
   })
@@ -186,7 +190,10 @@ describe('saveManifest', () => {
       ]
     })
     const device = await server.set(before, 5)
-    await server.set({ ...before, items: [...before.items.slice(0, 2), bookmark('c')] }, 3)
+    await server.set(
+      { ...before, items: [...before.items.slice(0, 2), bookmark('c')] },
+      3
+    )
 
     // Deletes "a", and clears everything on "b"
     const cleared = bookmark('b', { updated_at: T0 + 9 })
@@ -248,7 +255,9 @@ describe('saveManifest', () => {
         server.api.save.mockRejectedValueOnce(createApiError(409, 'conflict'))
       }
       // e.g. a proxy that answers with an HTML page: no usable message
-      server.api.save.mockRejectedValueOnce(createApiError(413, 'Request failed'))
+      server.api.save.mockRejectedValueOnce(
+        createApiError(413, 'Request failed')
+      )
 
       const error = await saveManifest(
         { ...device, manifest: base, baseSnapshot: base },
@@ -283,6 +292,180 @@ describe('saveManifest', () => {
     expect(await server.content()).toEqual(saved)
   })
 
+  describe('when no answer comes', () => {
+    const lost = () =>
+      createApiError(-1, 'Network connection failed', 'NETWORK_ERROR_FAILED')
+    const withNew = { ...base, items: [...base.items, bookmark('new')] }
+    const pending = () => getChromeStorageSnapshot()[STORAGE_KEYS.PENDING_SAVE]
+
+    /** The save arrives, but its answer does not */
+    const loseAnswer = (
+      server: ReturnType<typeof fakeServer>,
+      error = lost()
+    ) => {
+      const put = server.api.save.getMockImplementation()!
+      server.api.save.mockImplementationOnce(async (payload) => {
+        await put(payload)
+        throw error
+      })
+    }
+
+    it.each([
+      ['no connection', lost()],
+      ['a gateway error', createApiError(504, 'Gateway timeout')]
+    ])('knows that it was saved all the same (%s)', async (_, error) => {
+      const server = fakeServer()
+      const device = await server.set(base, 1)
+      loseAnswer(server, error)
+      const result = await saveManifest(
+        { ...device, manifest: withNew, baseSnapshot: base },
+        server.api
+      )
+      expect(result).toMatchObject({ version: 2, etag: server.current().etag })
+      expect(result).not.toHaveProperty('ciphertext')
+      expect(server.api.save).toHaveBeenCalledTimes(1)
+      expect(ids((await server.content()).items)).toEqual(['a', 'b', 'new'])
+    })
+
+    it('takes an answer that is not from the server for none', async () => {
+      const server = fakeServer()
+      const device = await server.set(base, 1)
+      server.api.save.mockResolvedValueOnce('<html>Sign in</html>' as never)
+      const result = await saveManifest(
+        { ...device, manifest: withNew, baseSnapshot: base },
+        server.api
+      )
+      expect(result.version).toBe(2)
+      expect(server.api.save).toHaveBeenCalledTimes(2)
+    })
+
+    it('sends the same again if it never arrived', async () => {
+      const server = fakeServer()
+      const device = await server.set(base, 1)
+      server.api.save.mockRejectedValueOnce(lost())
+      await saveManifest(
+        { ...device, manifest: withNew, baseSnapshot: base },
+        server.api
+      )
+      const [first, second] = server.api.save.mock.calls
+      expect(second).toEqual(first)
+      expect(server.current().version).toBe(2)
+    })
+
+    it('saves once if the first one arrives just before the second', async () => {
+      const server = fakeServer()
+      const device = await server.set(base, 1)
+      const put = server.api.save.getMockImplementation()!
+      let late: Parameters<typeof put>[0]
+      server.api.save
+        .mockImplementationOnce(async (payload) => {
+          late = payload
+          throw lost()
+        })
+        .mockImplementationOnce(async (payload) => {
+          await put(late)
+          return put(payload)
+        })
+      await saveManifest(
+        { ...device, manifest: withNew, baseSnapshot: base },
+        server.api
+      )
+      expect(ids((await server.content()).items)).toEqual(['a', 'b', 'new'])
+    })
+
+    it.each([true, false])(
+      'merges with what another device saved since (arrived: %s)',
+      async (hasArrived) => {
+        const server = fakeServer()
+        const device = await server.set(base, 1)
+        server.api.save.mockImplementationOnce(async () => {
+          const before = hasArrived ? withNew : base
+          await server.set(
+            { ...before, items: [...before.items, bookmark('other')] },
+            hasArrived ? 3 : 2
+          )
+          throw lost()
+        })
+        await saveManifest(
+          { ...device, manifest: withNew, baseSnapshot: base },
+          server.api
+        )
+        expect(ids((await server.content()).items)?.sort()).toEqual([
+          'a',
+          'b',
+          'new',
+          'other'
+        ])
+      }
+    )
+
+    it('never says that it failed if it cannot find out', async () => {
+      const server = fakeServer()
+      const device = await server.set(base, 1)
+      loseAnswer(server)
+      server.api.fetch.mockRejectedValueOnce(lost())
+      await expect(
+        saveManifest(
+          { ...device, manifest: withNew, baseSnapshot: base },
+          server.api
+        )
+      ).rejects.toThrow(UnconfirmedSaveError)
+      expect(pending()).toMatchObject({
+        version: 2,
+        nonce: server.current().nonce
+      })
+    })
+
+    it('nor if it does not get through twice', async () => {
+      const server = fakeServer()
+      const device = await server.set(base, 1)
+      server.api.save.mockRejectedValue(lost())
+      await expect(
+        saveManifest(
+          { ...device, manifest: withNew, baseSnapshot: base },
+          server.api
+        )
+      ).rejects.toThrow(UnconfirmedSaveError)
+      expect(server.api.save).toHaveBeenCalledTimes(2)
+    })
+
+    it('keeps nothing to find out after a refusal', async () => {
+      const server = fakeServer()
+      const device = await server.set(base, 1)
+      server.api.save.mockRejectedValueOnce(createApiError(400, 'No'))
+      await expect(
+        saveManifest(
+          { ...device, manifest: withNew, baseSnapshot: base },
+          server.api
+        )
+      ).rejects.toMatchObject({ status: 400 })
+      expect(pending()).toBeUndefined()
+    })
+
+    it('leaves it to a caller that has nothing to merge with', async () => {
+      const server = fakeServer()
+      const device = await server.set(base, 1)
+      server.api.save.mockImplementationOnce(async () => {
+        await server.set(base, 2)
+        throw lost()
+      })
+      await expect(
+        saveManifest({ ...device, manifest: withNew }, server.api)
+      ).rejects.toMatchObject({ status: 409 })
+    })
+
+    it('works for the first version', async () => {
+      const server = fakeServer()
+      server.api.save.mockRejectedValueOnce(lost())
+      server.api.fetch.mockRejectedValueOnce(createApiError(404, 'None'))
+      const result = await saveManifest(
+        { manifest: base, etag: null, serverVersion: 0, baseSnapshot: base },
+        server.api
+      )
+      expect(result.version).toBe(1)
+    })
+  })
+
   describe('with large icons', () => {
     const icon = largeIcon('a')
     const withIcon = manifest({
@@ -299,7 +482,10 @@ describe('saveManifest', () => {
       )
 
       const { items } = await server.content()
-      expect(items[0]).toMatchObject({ picture: smallIcon(icon), updated_at: T0 })
+      expect(items[0]).toMatchObject({
+        picture: smallIcon(icon),
+        updated_at: T0
+      })
       expect(result.manifest).toEqual(await server.content())
     })
 
@@ -425,7 +611,10 @@ describe('saveManifest', () => {
       const result = await saveManifest(
         {
           ...device,
-          manifest: { ...base, items: [...base.items, bookmark('c', { note })] },
+          manifest: {
+            ...base,
+            items: [...base.items, bookmark('c', { note })]
+          },
           baseSnapshot: base
         },
         server.api

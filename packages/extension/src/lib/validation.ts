@@ -7,10 +7,11 @@ export const MAX_COLLECTION_NAME_LENGTH = 50
 export const MAX_DESCRIPTION_LENGTH = 300
 export const MANIFEST_SIZE_WARNING_THRESHOLD = 4 * 1024 * 1024 // 4MB (warn before 5MB limit)
 
-const ALLOWED_PROTOCOLS = ['http:', 'https:', 'file:', 'data:', 'about:']
-
 export const BOOKMARKLET_ERROR =
   "Bookmarklets (javascript: links) can't be saved, because browsers don't let Sanctuar run them"
+
+export const NOT_WEB_ERROR =
+  'Only web pages can be saved: the address must start with http:// or https://'
 
 /**
  * True for a `javascript:` URL. New ones are refused (they can't run from an
@@ -25,13 +26,22 @@ export function isBookmarklet(url: string): boolean {
 }
 
 /**
- * URL validation - allows http, https and other common bookmark protocols
+ * True for a page on the web. Nothing else is opened from here: `javascript:`
+ * and `data:` could run something, and browsers refuse the rest.
  */
+export function isWebUrl(url: string): boolean {
+  try {
+    return ['http:', 'https:'].includes(new URL(url.trim()).protocol)
+  } catch {
+    return false
+  }
+}
+
+/** Whether it is an address at all, with or without a page on the web */
 export function isValidUrl(url: string): boolean {
   try {
-    return ALLOWED_PROTOCOLS.includes(new URL(url).protocol)
+    return !!new URL(url)
   } catch {
-    // If URL parsing fails, it's not a valid URL
     return false
   }
 }
@@ -39,7 +49,8 @@ export function isValidUrl(url: string): boolean {
 /**
  * Error message for a bookmark URL, or null when it can be saved.
  * `savedUrl` is the URL the bookmark already has: leaving it unchanged is
- * always fine, so an old bookmarklet can still be renamed or tagged.
+ * always fine: vaults may hold other addresses from earlier versions, and those
+ * bookmarks can still be renamed or tagged.
  */
 export function validateBookmarkUrl(
   url: string,
@@ -52,6 +63,7 @@ export function validateBookmarkUrl(
   if (!isValidUrl(trimmedUrl)) {
     return 'Please enter a valid URL, such as https://example.com'
   }
+  if (!isWebUrl(trimmedUrl)) return NOT_WEB_ERROR
   return null
 }
 

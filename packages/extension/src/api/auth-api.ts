@@ -1,4 +1,8 @@
+import { getUploadTime } from '@/api/vault-api'
 import { apiClient } from '@/lib/api'
+
+/** The server hashes the login key, and may have others waiting for that */
+const HASHING_TIMEOUT_MS = 60_000
 
 /**
  * KDF (Key Derivation Function) parameters
@@ -49,7 +53,8 @@ export const fetchRegister = (input: RegisterInput) =>
   apiClient<RegisterResponse>('/auth/register', {
     method: 'POST',
     body: input,
-    anonymous: true
+    anonymous: true,
+    timeoutMs: HASHING_TIMEOUT_MS
   }).then((r) => r.data)
 
 export type LoginInput = { login: string } & (
@@ -76,7 +81,8 @@ export const fetchLogin = (input: LoginInput) =>
   apiClient<LoginResponse>('/auth/login', {
     method: 'POST',
     body: input,
-    anonymous: true
+    anonymous: true,
+    timeoutMs: HASHING_TIMEOUT_MS
   }).then((r) => r.data)
 
 export type UpgradeInput = {
@@ -89,7 +95,8 @@ export const fetchUpgrade = (token: string, input: UpgradeInput) =>
   apiClient<{ ok: boolean }>('/auth/upgrade', {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
-    body: input
+    body: input,
+    timeoutMs: HASHING_TIMEOUT_MS
   }).then((r) => r.data)
 
 export type ChangePasswordInput = {
@@ -111,7 +118,7 @@ export const fetchChangePassword = (
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
     body: input,
-    signal: AbortSignal.timeout(60_000)
+    timeoutMs: HASHING_TIMEOUT_MS
   }).then((r) => r.data)
 
 export type RekeyInput = ChangePasswordInput & {
@@ -131,7 +138,7 @@ export const fetchRekey = (token: string, input: RekeyInput) =>
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
     body: input,
-    signal: AbortSignal.timeout(60_000)
+    timeoutMs: HASHING_TIMEOUT_MS + getUploadTime(input.manifest.ciphertext)
   }).then((r) => r.data)
 
 /** Deletes the account and everything the server stores for it */
@@ -139,7 +146,7 @@ export const fetchDeleteAccount = (input: { auth_key: string }) =>
   apiClient<{ ok: boolean }>('/auth/delete', {
     method: 'POST',
     body: input,
-    signal: AbortSignal.timeout(60_000)
+    timeoutMs: HASHING_TIMEOUT_MS
   }).then((r) => r.data)
 
 export type ActiveSession = {
@@ -171,8 +178,12 @@ export const fetchEndSessions = (
   apiClient<{ ended: number }>('/auth/sessions/end', {
     method: 'POST',
     body: input,
-    signal: AbortSignal.timeout(60_000)
+    timeoutMs: HASHING_TIMEOUT_MS
   }).then((r) => r.data)
+
+/** Any answer will do: this only asks whether the server can be reached */
+export const fetchServerRoot = () =>
+  apiClient('/', { anonymous: true, timeoutMs: 8_000 })
 
 /** Takes the token because the stored session is already gone by then */
 export const fetchLogout = (token: string) =>
@@ -196,10 +207,12 @@ export type RefreshTokenResponse = {
 
 export const fetchSession = () =>
   apiClient<SessionResponse>('/auth/session', {
-    signal: AbortSignal.timeout(10_000)
+    timeoutMs: 10_000
   }).then((r) => r.data)
 
 export const fetchRefreshToken = () =>
   apiClient<RefreshTokenResponse>('/auth/refresh', {
-    method: 'POST'
+    method: 'POST',
+    // The page waits for it before it shows anything
+    timeoutMs: 10_000
   }).then((r) => r.data)

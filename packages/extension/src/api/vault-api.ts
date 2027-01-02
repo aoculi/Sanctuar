@@ -25,10 +25,14 @@ export type VaultManifestResponse = {
   updated_at: number
 }
 
-export const fetchVaultManifest = (token?: string) =>
-  apiClient<VaultManifestResponse>('/vault/manifest', withToken(token)).then(
-    (r) => r.data
-  )
+export const fetchVaultManifest = (
+  token?: string,
+  { timeoutMs }: { timeoutMs?: number } = {}
+) =>
+  apiClient<VaultManifestResponse>('/vault/manifest', {
+    ...withToken(token),
+    timeoutMs
+  }).then((r) => r.data)
 
 export type VaultManifestUpdateResponse = {
   vault_id: string
@@ -49,11 +53,18 @@ export type VaultManifestUpdateBody = {
   key_id?: string
 }
 
+/**
+ * Nothing tells how much of a request has been sent, so one with a vault gets the
+ * time in ms that its size takes at 10 KB/s, on top of the time to answer
+ */
+export const getUploadTime = (ciphertext: string) => ciphertext.length / 10
+
 export const putVaultManifest = ({ body, headers }: VaultManifestUpdateInput) =>
   apiClient<VaultManifestUpdateResponse>('/vault/manifest', {
     method: 'PUT',
     body,
-    headers
+    headers,
+    timeoutMs: 30_000 + getUploadTime(body.ciphertext)
   }).then((r) => r.data)
 
 /** An earlier version of the vault that the server still has */

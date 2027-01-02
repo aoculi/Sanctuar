@@ -254,6 +254,33 @@ describe('export, then import into a new account', () => {
   })
 })
 
+describe('addresses that are not on the web', () => {
+  const OLD = [
+    makeBookmark({ url: 'file:///home/sam/notes.html', title: 'Notes' }),
+    makeBookmark({ url: 'about:config', title: 'Config' })
+  ]
+
+  it('come back from an export, as they may have been saved before', async () => {
+    const before = makeVault({ items: OLD })
+    expect(contents(await roundTrip(before))).toEqual(contents(before))
+  })
+
+  it('are left out of other files, and the message says so', async () => {
+    const links = ['https://a.test/', ...OLD.map((b) => b.url)]
+      .map((url) => `<DT><A HREF="${url}">x</A>`)
+      .join('')
+    const { items } = await importInto(
+      makeVault(),
+      `<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>${links}</DL>`
+    )
+    expect(items.map((b) => b.url)).toEqual(['https://a.test/'])
+    expect(toast.success).toHaveBeenLastCalledWith(
+      expect.stringContaining('Skipped 2 links to something that is not a web'),
+      expect.anything()
+    )
+  })
+})
+
 describe('import into a vault that has tags', () => {
   it('uses them, and adds none for skipped duplicates', async () => {
     const html = await exportVault(

@@ -13,8 +13,10 @@ import { useNavigation } from '@/components/hooks/providers/useNavigationProvide
 import { useSettings } from '@/components/hooks/providers/useSettingsProvider'
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
+import { useConfirmDuplicate } from '@/components/hooks/useConfirmDuplicate'
 import { useCollections } from '@/components/hooks/useCollections'
 import usePopupSize from '@/components/hooks/usePopupSize'
+import { describeFailure } from '@/lib/errors'
 import {
   captureCurrentPage,
   refreshBookmarkMetadata,
@@ -25,7 +27,8 @@ import { STORAGE_KEYS } from '@/lib/constants'
 import { getStorageItem, setStorageItem } from '@/lib/storage'
 import { openExtensionPage } from '@/lib/tabs'
 import type { Bookmark as BookmarkItem } from '@/lib/types'
-import { formatRelativeTime, normalizeUrl } from '@/lib/utils'
+import { formatRelativeTime, generateId, normalizeUrl } from '@/lib/utils'
+import { isWebUrl, NOT_WEB_ERROR } from '@/lib/validation'
 
 import BookmarkForm, {
   type BookmarkFormData
@@ -73,6 +76,7 @@ export default function Bookmark() {
   usePopupSize('compact')
   const { selectedBookmark } = useNavigation()
   const toast = useToast()
+  const confirmDuplicate = useConfirmDuplicate()
   const { isSaving, isLoading: manifestLoading } = useManifest()
   const { settings, isLoading: settingsLoading } = useSettings()
   const {
@@ -111,6 +115,8 @@ export default function Bookmark() {
   const [autoCloseCancelled, setAutoCloseCancelled] = useState(false)
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null)
   const hasLoadedRef = useRef(false)
+  /** What the form creates gets this id, however often it has to be sent */
+  const newIdRef = useRef(generateId())
   /** Normalized address of the page the popup was opened on, once captured */
   const currentPageRef = useRef<string | null>(null)
 
@@ -119,7 +125,7 @@ export default function Bookmark() {
     bookmarks.find(
       (item) => item.id === selectedBookmark || item.id === existingBookmarkId
     ) || null
-  if (selectedBookmark === 'blank') {
+  if (selectedBookmark === 'blank' && !existingBookmarkId) {
     bookmark = emptyBookmark
   }
   // Initialize form data when editing an existing bookmark (via selectedBookmark)
@@ -146,6 +152,16 @@ export default function Bookmark() {
       hasLoadedRef.current = true
     }
   }, [selectedBookmark, bookmark])
+
+  // An attempt without an answer turned out to be saved: the form, left as it is,
+  // now edits that bookmark
+  useEffect(() => {
+    if (isLoading || outcome || existingBookmarkId) return
+    const created = bookmarks.find(({ id }) => id === newIdRef.current)
+    if (!created) return
+    setExistingBookmarkId(created.id)
+    setIsEditingSaved(true)
+  }, [isLoading, outcome, existingBookmarkId, bookmarks])
 
   // Capture current page when creating a new bookmark
   useEffect(() => {
@@ -188,6 +204,9 @@ export default function Bookmark() {
             collectionId: existing.collectionId,
             hidden: existing.hidden ?? false
           })
+        } else if (!isWebUrl(result.bookmark.url)) {
+          toast.error(NOT_WEB_ERROR, { duration: null })
+          setInitialFormData({ url: '', title: '', note: '', description: '', picture: '', tags: [], collectionId: undefined, hidden: false })
         } else {
           // New bookmark - use captured page data
           const captured: BookmarkFormData = {
@@ -270,17 +289,22 @@ export default function Bookmark() {
   /** Create a bookmark and show the result screen; returns false on failure */
   const createBookmark = async (data: BookmarkFormData): Promise<boolean> => {
     try {
-      const created = await addBookmark({
-        url: data.url,
-        title: data.title,
-        note: data.note,
-        description: data.description || undefined,
-        picture: data.picture,
-        tags: data.tags,
-        collectionId: data.collectionId,
-        hidden: data.hidden,
-        pinned: false
-      })
+      const created = await addBookmark(
+        {
+          url: data.url,
+          title: data.title,
+          note: data.note,
+          description: data.description || undefined,
+          picture: data.picture,
+          tags: data.tags,
+          collectionId: data.collectionId,
+          hidden: data.hidden,
+          pinned: false
+        },
+        newIdRef.current
+      )
+      // After "Undo", it would be a new one
+      newIdRef.current = generateId()
       // Pre-select this collection next time (also remembers "No collection")
       setStorageItem(
         STORAGE_KEYS.LAST_COLLECTION,
@@ -289,15 +313,13 @@ export default function Bookmark() {
       if (created) setOutcome({ kind: 'created', bookmark: created })
       return !!created
     } catch (error) {
-      toast.error(
-        'Failed to save bookmark: ' +
-          ((error as Error).message ?? 'Unknown error')
-      )
+      toast.error(describeFailure('Failed to save bookmark', error))
       return false
     }
   }
 
   const handleSubmit = async (data: BookmarkFormData) => {
+    if (!bookmark?.id && !(await confirmDuplicate(data.url))) return
     setIsLoading(true)
 
     try {
@@ -318,10 +340,7 @@ export default function Bookmark() {
         await createBookmark(data)
       }
     } catch (error) {
-      toast.error(
-        'Failed to save bookmark: ' +
-          ((error as Error).message ?? 'Unknown error')
-      )
+      toast.error(describeFailure('Failed to save bookmark', error))
     } finally {
       setIsLoading(false)
     }
@@ -337,10 +356,7 @@ export default function Bookmark() {
       await deleteBookmark(snapshot.id)
       setOutcome({ kind: 'removed', bookmark: snapshot })
     } catch (error) {
-      toast.error(
-        'Failed to remove bookmark: ' +
-          ((error as Error).message ?? 'Unknown error')
-      )
+      toast.error(describeFailure('Failed to remove bookmark', error))
     } finally {
       setIsWorking(false)
     }
@@ -368,7 +384,7 @@ export default function Bookmark() {
       }
       setOutcome(null)
     } catch (error) {
-      toast.error('Undo failed: ' + ((error as Error).message ?? 'Unknown error'))
+      toast.error(describeFailure('Undo failed', error))
     } finally {
       setIsWorking(false)
     }

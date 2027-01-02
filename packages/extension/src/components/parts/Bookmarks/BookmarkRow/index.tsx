@@ -6,7 +6,7 @@ import { createTagMap, getTagNameFromMap } from '@/lib/bookmarkUtils'
 import type { Bookmark, Tag } from '@/lib/types'
 import { getIconUrl } from '@/lib/icons'
 import { getHostname } from '@/lib/utils'
-import { isBookmarklet } from '@/lib/validation'
+import { isBookmarklet, isWebUrl } from '@/lib/validation'
 
 import TagItem from '@/components/parts/Tags/TagItem'
 import ActionBtn from '@/components/ui/ActionBtn'
@@ -25,6 +25,8 @@ interface BookmarkRowProps {
   getDragIds?: () => string[]
   selected?: boolean
   onToggleSelect?: () => void
+  /** Far from the screen: only what can be read, found and followed */
+  isLight?: boolean
 }
 
 export default function BookmarkRow({
@@ -36,11 +38,11 @@ export default function BookmarkRow({
   onDelete,
   getDragIds,
   selected = false,
-  onToggleSelect
+  onToggleSelect,
+  isLight: isFar = false
 }: BookmarkRowProps) {
   const tagMap = useMemo(() => createTagMap(tags), [tags])
   const hostname = getHostname(bookmark.url)
-  const faviconUrl = getIconUrl(bookmark.picture, bookmark.url)
 
   const bookmarkTags = useMemo(() => {
     return bookmark.tags
@@ -58,13 +60,16 @@ export default function BookmarkRow({
   }
 
   const title = bookmark.title || '(Untitled)'
-  // Saved by an earlier version: the browser won't run it from here
-  const isBlocked = isBookmarklet(bookmark.url)
+  // Saved by an earlier version: not to be opened from here (see isWebUrl)
+  const isBlocked = !isWebUrl(bookmark.url)
+  // Without a link, the checkbox and buttons are all that Tab can reach
+  const isLight = isFar && !isBlocked
+  const faviconUrl = isLight ? null : getIconUrl(bookmark.picture, bookmark.url)
 
   const content = (
     <>
       <div className={styles.favicon}>
-        {faviconUrl ? (
+        {isLight ? null : faviconUrl ? (
           <img
             src={faviconUrl}
             alt=''
@@ -82,7 +87,11 @@ export default function BookmarkRow({
       <div className={styles.info}>
         <span className={styles.title}>{title}</span>
         <span className={styles.domain}>
-          {isBlocked ? "Bookmarklet, can't be opened from here" : hostname}
+          {!isBlocked
+            ? hostname
+            : isBookmarklet(bookmark.url)
+              ? "Bookmarklet, can't be opened from here"
+              : `Can't be opened from here: ${bookmark.url.slice(0, 200)}`}
         </span>
       </div>
     </>
@@ -90,19 +99,21 @@ export default function BookmarkRow({
 
   return (
     <div
-      className={`${styles.wrapper} ${selected ? styles.selected : ''}`}
+      className={`${styles.wrapper} ${selected ? styles.selected : ''} ${isLight ? styles.light : ''}`}
       data-bookmark-row={bookmark.id}
       draggable
       onDragStart={handleDragStart}
     >
       <div className={styles.leftSection}>
-        <div className={styles.checkboxWrapper}>
-          <Checkbox
-            checked={selected}
-            onChange={onToggleSelect}
-            aria-label={`Select ${title}`}
-          />
-        </div>
+        {!isLight && (
+          <div className={styles.checkboxWrapper}>
+            <Checkbox
+              checked={selected}
+              onChange={onToggleSelect}
+              aria-label={`Select ${title}`}
+            />
+          </div>
+        )}
       </div>
 
       <div className={styles.component}>
@@ -120,57 +131,59 @@ export default function BookmarkRow({
           </a>
         )}
 
-        <div className={styles.rightSection}>
-          <div className={styles.tags}>
-            {bookmarkTags.map((tag) => (
-              <TagItem
-                key={tag.id}
-                tagId={tag.id}
-                tagName={tag.name}
-                tags={tags}
-                size='small'
-              />
-            ))}
-            {remainingTags > 0 && (
-              <span className={styles.tagMore}>+{remainingTags}</span>
-            )}
-          </div>
+        {!isLight && (
+          <div className={styles.rightSection}>
+            <div className={styles.tags}>
+              {bookmarkTags.map((tag) => (
+                <TagItem
+                  key={tag.id}
+                  tagId={tag.id}
+                  tagName={tag.name}
+                  tags={tags}
+                  size='small'
+                />
+              ))}
+              {remainingTags > 0 && (
+                <span className={styles.tagMore}>+{remainingTags}</span>
+              )}
+            </div>
 
-          <div className={styles.actions}>
-            <ActionBtn
-              icon={Plus}
-              label='Tags'
-              size='sm'
-              onClick={onAddTags}
-              title='Add tags'
-              aria-label={`Add tags to ${title}`}
-            />
-            <ActionBtn
-              icon={bookmark.pinned ? PinOff : Pin}
-              active={bookmark.pinned}
-              size='sm'
-              onClick={onTogglePin}
-              title={bookmark.pinned ? 'Unpin' : 'Pin'}
-              aria-label={`${bookmark.pinned ? 'Unpin' : 'Pin'} ${title}`}
-              data-action='pin'
-            />
-            <ActionBtn
-              icon={Edit}
-              size='sm'
-              onClick={onEdit}
-              title='Edit'
-              aria-label={`Edit ${title}`}
-            />
-            <ActionBtn
-              icon={Trash2}
-              danger
-              size='sm'
-              onClick={onDelete}
-              title='Delete'
-              aria-label={`Delete ${title}`}
-            />
+            <div className={styles.actions}>
+              <ActionBtn
+                icon={Plus}
+                label='Tags'
+                size='sm'
+                onClick={onAddTags}
+                title='Add tags'
+                aria-label={`Add tags to ${title}`}
+              />
+              <ActionBtn
+                icon={bookmark.pinned ? PinOff : Pin}
+                active={bookmark.pinned}
+                size='sm'
+                onClick={onTogglePin}
+                title={bookmark.pinned ? 'Unpin' : 'Pin'}
+                aria-label={`${bookmark.pinned ? 'Unpin' : 'Pin'} ${title}`}
+                data-action='pin'
+              />
+              <ActionBtn
+                icon={Edit}
+                size='sm'
+                onClick={onEdit}
+                title='Edit'
+                aria-label={`Edit ${title}`}
+              />
+              <ActionBtn
+                icon={Trash2}
+                danger
+                size='sm'
+                onClick={onDelete}
+                title='Delete'
+                aria-label={`Delete ${title}`}
+              />
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   )

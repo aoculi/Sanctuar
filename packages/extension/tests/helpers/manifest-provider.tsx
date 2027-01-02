@@ -62,6 +62,7 @@ export const manifestProviderMock = {
     return {
       manifest: base,
       isSaving: false,
+      checkLastSave: async () => null,
       reload: async () => {},
       isLoading: false,
       save: async (next: ManifestV1) => {

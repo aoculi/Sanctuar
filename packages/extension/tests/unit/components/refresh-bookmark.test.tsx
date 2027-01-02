@@ -58,6 +58,7 @@ vi.mock('@/components/parts/Bookmarks/BookmarkForm', () => ({
   )
 }))
 
+import { ConfirmProvider } from '@/components/hooks/providers/useConfirmProvider'
 import Bookmark from '@/components/Screens/Bookmark'
 import { SITE_ACCESS_REFUSED } from '@/lib/siteAccess'
 
@@ -81,7 +82,7 @@ beforeEach(() => {
 
 describe('refreshing a bookmark', () => {
   it('reads the open page, without a permission or a request', async () => {
-    render(<Bookmark />)
+    render(<Bookmark />, { wrapper: ConfirmProvider })
     await refresh()
     expect(await screen.findByText('New title')).toBeInTheDocument()
     expect(request).not.toHaveBeenCalled()
@@ -91,7 +92,7 @@ describe('refreshing a bookmark', () => {
   it('asks before it downloads another page', async () => {
     mocks.selectedBookmark = 'b1'
     request.mockResolvedValue(true)
-    render(<Bookmark />)
+    render(<Bookmark />, { wrapper: ConfirmProvider })
     await refresh()
     expect(await screen.findByText('Downloaded title')).toBeInTheDocument()
     expect(request).toHaveBeenCalledWith({ origins: ['<all_urls>'] })
@@ -101,7 +102,7 @@ describe('refreshing a bookmark', () => {
   it('says what to do when the user refuses', async () => {
     mocks.selectedBookmark = 'b1'
     request.mockResolvedValue(false)
-    render(<Bookmark />)
+    render(<Bookmark />, { wrapper: ConfirmProvider })
     await refresh()
     await waitFor(() =>
       expect(mocks.toast.error).toHaveBeenCalledWith(SITE_ACCESS_REFUSED)
