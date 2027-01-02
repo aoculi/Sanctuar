@@ -12,10 +12,7 @@ export type TestDatabase = {
 
 const TEST_DATABASE_URL = ':memory:'
 
-/**
- * Create an isolated in-memory database for a test file.
- * Each file should call installTestDatabase() (or mock db) — never sqlite.db.
- */
+/** Create an isolated in-memory database for a test file, never sqlite.db */
 export function createTestDatabase(): TestDatabase {
   if (!isSafeTestDatabaseUrl(TEST_DATABASE_URL)) {
     throw new Error(`Invalid test database URL: ${TEST_DATABASE_URL}`)
@@ -45,12 +42,4 @@ export function clearDatabase(sqlite: Database) {
   sqlite.run('DELETE FROM sessions')
   sqlite.run('DELETE FROM users')
   sqlite.run('DELETE FROM deleted_accounts')
-}
-
-/**
- * Close test database connection
- * @param sqlite - SQLite database instance
- */
-export function closeDatabase(sqlite: Database) {
-  sqlite.close()
 }

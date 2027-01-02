@@ -1,36 +1,18 @@
 // The limit of sign-ins per login, and who is exempt from it
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  mock,
-  setSystemTime
-} from 'bun:test'
-import { Hono } from 'hono'
+import { beforeEach, describe, expect, it, setSystemTime } from 'bun:test'
 import { config } from '../../../src/config'
-import { getJwtId, signExpiredAccessToken } from '../../helpers/auth'
+import { getRateLimitStats } from '../../../src/middleware/rate-limit.middleware'
+import { createTestApi } from '../../helpers/api'
 import {
   newAccount,
   newKdfSalt,
   randomLoginKey,
   randomWrappedMk
 } from '../../helpers/login-key-client'
-import { clearDatabase, createTestDatabase } from '../../helpers/setup'
+import { manifestBody, saveManifest } from '../../helpers/manifest'
+import { getJwtId, signExpiredAccessToken } from '../../helpers/sessions'
 
-const { db, sqlite } = createTestDatabase()
-mock.module('../../../src/database/db', () => ({ db }))
-
-const authRoutes = (await import('../../../src/routes/auth.routes')).default
-const { clearRateLimits, getRateLimitStats } =
-  await import('../../../src/middleware/rate-limit.middleware')
-const userRoutes = (await import('../../../src/routes/user.routes')).default
-const vaultRoutes = (await import('../../../src/routes/vault.routes')).default
-const app = new Hono()
-  .route('/auth', authRoutes)
-  .route('/user', userRoutes)
-  .route('/vault', vaultRoutes)
+const api = createTestApi()
 
 const HOME = '198.51.100.1'
 /** Where the accounts were created, which makes it a known address */
@@ -41,25 +23,12 @@ const perLogin = config.rateLimit.login.maxAttempts
 const perAddress = config.rateLimit.auth.maxAttempts
 const perSession = config.rateLimit.refresh.maxAttempts
 
-/** Like Bun's server, which tells the address of each request */
 const send = (
-  address: string | null,
+  address: string | undefined,
   path: string,
   body?: unknown,
   token?: string
-) =>
-  app.request(
-    path,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token && { Authorization: `Bearer ${token}` })
-      },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    },
-    { requestIP: () => address && { address } }
-  )
+) => api.request('POST', path, { address, body, token })
 
 let now: number
 const wait = (ms: number) => setSystemTime(new Date((now += ms)))
@@ -68,7 +37,7 @@ const alice = newAccount('alice@example.com')
 const bob = newAccount('bob@example.com')
 type Account = typeof alice
 
-const signIn = (address: string | null, { login, auth_key }: Account) =>
+const signIn = (address: string | undefined, { login, auth_key }: Account) =>
   send(address, '/auth/login', { login, auth_key })
 const guess = (address: string, { login }: Account) =>
   send(address, '/auth/login', { login, auth_key: randomLoginKey() })
@@ -78,7 +47,7 @@ const refresh = (address: string, token: string) =>
 async function getToken(address: string, account: Account): Promise<string> {
   const res = await signIn(address, account)
   expect(res.status).toBe(200)
-  return ((await res.json()) as { token: string }).token
+  return res.body.token
 }
 
 /** Wrong passwords from many addresses, until the login has no attempts left */
@@ -90,8 +59,7 @@ async function attack(account: Account) {
 }
 
 beforeEach(async () => {
-  clearDatabase(sqlite)
-  clearRateLimits()
+  api.reset()
   now = Date.now()
   wait(0)
   for (const account of [alice, bob]) {
@@ -99,11 +67,6 @@ beforeEach(async () => {
   }
   // So that the sign-ups do not count
   wait(MINUTE)
-})
-
-afterEach(() => {
-  setSystemTime()
-  clearRateLimits()
 })
 
 describe('the limit per login', () => {
@@ -124,6 +87,16 @@ describe('the limit per login', () => {
     expect((await signIn(HOME, bob)).status).toBe(200)
     wait(MINUTE)
     expect((await signIn(HOME, alice)).status).toBe(200)
+  })
+
+  it('is the same however the login is written', async () => {
+    const spellings = [alice.login, 'ALICE@example.com', 'Alice@Example.com']
+    for (let i = 0; i < perLogin; i++) {
+      const address = `203.0.113.${Math.floor(i / perAddress) + 1}`
+      const login = spellings[i % spellings.length]
+      expect((await guess(address, { ...alice, login })).status).toBe(401)
+    }
+    expect((await signIn(HOME, alice)).status).toBe(429)
   })
 
   it('also counts a request with nothing but the login', async () => {
@@ -152,7 +125,7 @@ describe('the limit per login', () => {
     await attack(nobody)
     const none = await signIn('198.51.100.2', nobody)
     expect(none.status).toBe(real.status)
-    expect(await none.json()).toEqual(await real.json())
+    expect(none.body).toEqual(real.body)
   })
 })
 
@@ -208,9 +181,9 @@ describe('an address that the owner uses', () => {
   })
 
   it('is never an unknown one', async () => {
-    expect((await signIn(null, alice)).status).toBe(200)
+    expect((await signIn(undefined, alice)).status).toBe(200)
     await attack(alice)
-    expect((await signIn(null, alice)).status).toBe(429)
+    expect((await signIn(undefined, alice)).status).toBe(429)
   })
 
   it('is forgotten after 30 days without use', async () => {
@@ -247,11 +220,6 @@ describe('an address that the owner uses', () => {
     new_kdf_salt: newKdfSalt(),
     wrapped_mk: randomWrappedMk()
   })
-  const vault = (version: number) => ({
-    version,
-    nonce: Buffer.alloc(24, version).toString('base64'),
-    ciphertext: Buffer.alloc(64, version).toString('base64')
-  })
   it.each([
     ['the password changes', '/auth/password', newPassword],
     [
@@ -263,7 +231,7 @@ describe('an address that the owner uses', () => {
         previous_key_id: null,
         old_keys: 'AAAA',
         etag,
-        manifest: vault(2)
+        manifest: manifestBody(2)
       })
     ],
     [
@@ -276,15 +244,7 @@ describe('an address that the owner uses', () => {
     await refresh('192.0.2.2', thief)
     const token = await getToken(HOME, alice)
     await send(HOME, '/user/wmk', { wrapped_mk: randomWrappedMk() }, token)
-    const saved = await app.request('/vault/manifest', {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify(vault(1))
-    })
-    const { etag } = (await saved.json()) as { etag: string }
+    const { etag } = (await saveManifest(api, token, manifestBody(1))).body
     expect((await send(HOME, path, body(etag), token)).status).toBe(200)
 
     wait(MINUTE)
@@ -321,7 +281,7 @@ describe('an address that the owner uses', () => {
     let token = await getToken(HOME, alice)
     wait(20 * DAY)
     const res = await refresh(HOME, token)
-    token = ((await res.json()) as { token: string }).token
+    token = res.body.token
     for (let i = 1; i <= 20; i++) await refresh(`192.0.2.${i}`, token)
     wait(20 * DAY)
     await attack(alice)
@@ -340,9 +300,7 @@ describe('the limit of refreshes', () => {
     expect(res.status).toBe(429)
     expect(res.headers.get('X-RateLimit-Limit')).toBe(String(perSession))
     // Neither with a token that has expired
-    const { user_id } = (await (await signIn(HOME, alice)).json()) as {
-      user_id: string
-    }
+    const { user_id } = (await signIn(HOME, alice)).body
     const expired = await signExpiredAccessToken(user_id, getJwtId(stolen))
     expect((await refresh('203.0.113.2', expired)).status).toBe(429)
 

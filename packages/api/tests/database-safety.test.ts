@@ -7,11 +7,11 @@ import {
 } from '../src/database/database-url'
 
 describe('test database safety', () => {
-  it('treats :memory: as safe', () => {
+  it('accepts a database in memory', () => {
     expect(isSafeTestDatabaseUrl(':memory:')).toBe(true)
   })
 
-  it('rejects production-style sqlite paths during tests', () => {
+  it('rejects the path of a real database', () => {
     expect(isSafeTestDatabaseUrl('sqlite.db')).toBe(false)
     expect(isSafeTestDatabaseUrl('./sqlite.db')).toBe(false)
     expect(isSafeTestDatabaseUrl('/var/lib/sanctuar/prod.sqlite')).toBe(false)
@@ -21,7 +21,7 @@ describe('test database safety', () => {
     expect(isSafeTestDatabaseUrl('sanctuar.test.db')).toBe(true)
   })
 
-  it('resolveDatabaseUrl forces :memory: under BUN_TEST', () => {
+  it('uses a database in memory, whatever DATABASE_URL says', () => {
     const prev = process.env.DATABASE_URL
     process.env.BUN_TEST = '1'
     process.env.DATABASE_URL = 'sqlite.db'
@@ -32,7 +32,7 @@ describe('test database safety', () => {
     }
   })
 
-  it('assertSafeTestDatabaseUrl throws for prod path when BUN_TEST=1', () => {
+  it('refuses to run on a real database file', () => {
     const prev = process.env.BUN_TEST
     process.env.BUN_TEST = '1'
     try {
@@ -42,7 +42,7 @@ describe('test database safety', () => {
     }
   })
 
-  it('preload configured DATABASE_URL is in-memory', () => {
+  it('runs these tests themselves in memory', () => {
     expect(process.env.DATABASE_URL).toBe(':memory:')
     expect(isSafeTestDatabaseUrl(process.env.DATABASE_URL!)).toBe(true)
   })

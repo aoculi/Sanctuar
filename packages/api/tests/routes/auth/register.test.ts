@@ -1,42 +1,28 @@
-import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
-import { Hono } from 'hono'
-import { testClient } from 'hono/testing'
+import { beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { config } from '../../../src/config'
-import { testUsers } from '../../helpers/fixtures'
+import * as sessionRepository from '../../../src/repositories/session.repository'
+import { createTestApi } from '../../helpers/api'
+import { catchErrors } from '../../helpers/console'
 import { newAccount } from '../../helpers/login-key-client'
-import { clearDatabase, createTestDatabase } from '../../helpers/setup'
 
-// Create test database
-const { db, sqlite } = createTestDatabase()
-
-// Mock db module
-mock.module('../../../src/database/db', () => ({ db }))
-
-// Import routes after mocking
-const authRoutes = (await import('../../../src/routes/auth.routes')).default
-const { clearRateLimits } =
-  await import('../../../src/middleware/rate-limit.middleware')
-const sessionRepository =
-  await import('../../../src/repositories/session.repository')
+const api = createTestApi()
+const login = 'alice@example.com'
 
 // Keys and salts that are malformed: login-key.test.ts
 describe('POST /auth/register', () => {
-  const app = new Hono().route('/auth', authRoutes)
-  const client = testClient(app) as any
-  const register = (json: unknown) => client.auth.register.$post({ json })
-  const { login } = testUsers.alice
+  const register = (body: unknown) =>
+    api.request('POST', '/auth/register', { body })
+  const logIn = ({ login, auth_key }: ReturnType<typeof newAccount>) =>
+    api.request('POST', '/auth/login', { body: { login, auth_key } })
 
-  beforeEach(() => {
-    clearDatabase(sqlite)
-    clearRateLimits()
-  })
+  beforeEach(api.reset)
 
   it('registers a new user with the salts of the client', async () => {
     const account = newAccount(login)
     const res = await register(account)
 
     expect(res.status).toBe(201)
-    const data: any = await res.json()
+    const data = res.body
     expect(data.user_id).toMatch(/^u_/)
     expect(data.auth_scheme).toBe(2)
     expect(data.kdf).toEqual({
@@ -49,21 +35,18 @@ describe('POST /auth/register', () => {
     })
   })
 
-  const logIn = ({ login, auth_key }: ReturnType<typeof newAccount>) =>
-    client.auth.login.$post({ json: { login, auth_key } })
-
   it('answers like a login, with a session that works', async () => {
     const account = newAccount(login)
-    const registered: any = await (await register(account)).json()
-    const loggedIn: any = await (await logIn(account)).json()
+    const { body: registered } = await register(account)
+    const { body: loggedIn } = await logIn(account)
     expect(Object.keys(registered).sort()).toEqual(Object.keys(loggedIn).sort())
     expect(registered).toMatchObject({ wrapped_mk: null, key_id: null })
 
-    const session = await app.request('/auth/session', {
-      headers: { Authorization: `Bearer ${registered.token}` }
+    const session = await api.request('GET', '/auth/session', {
+      token: registered.token
     })
     expect(session.status).toBe(200)
-    expect(await session.json()).toMatchObject({ user_id: registered.user_id })
+    expect(session.body.user_id).toBe(registered.user_id)
   })
 
   it('signs in with the last try that the address has left', async () => {
@@ -74,22 +57,25 @@ describe('POST /auth/register', () => {
     }
     const res = await register(account)
     expect(res.status).toBe(201)
-    expect((await res.json()).token).toBeString()
+    expect(res.body.token).toBeString()
     // Passwords cannot be guessed more often than before
     expect((await logIn(account)).status).toBe(429)
   })
 
   it('still says that the account exists if opening a session fails', async () => {
     const account = newAccount(login)
-    const broken = spyOn(sessionRepository, 'createSession').mockImplementation(
-      () => {
-        throw new Error('disk full')
-      }
-    )
+    const errors = catchErrors()
+    const broken = spyOn(sessionRepository, 'createSession')
+    broken.mockImplementation(() => {
+      throw new Error('disk full')
+    })
     const res = await register(account)
     broken.mockRestore()
+    expect(errors).toEqual([
+      'Opening a session after the registration failed: disk full'
+    ])
     expect(res.status).toBe(201)
-    const data: any = await res.json()
+    const data = res.body
     expect(Object.keys(data).sort()).toEqual(['auth_scheme', 'kdf', 'user_id'])
     expect((await logIn(account)).status).toBe(200)
   })
@@ -98,7 +84,7 @@ describe('POST /auth/register', () => {
     await register(newAccount(login))
     const res = await register(newAccount(login))
     expect(res.status).toBe(409)
-    expect((await res.json()).error).toBe('Login already exists')
+    expect(res.body.error).toBe('Login already exists')
   })
 
   it.each([
@@ -108,7 +94,7 @@ describe('POST /auth/register', () => {
   ])('returns 400 for a login that is %s', async (_name, value, message) => {
     const res = await register({ ...newAccount(login), login: value })
     expect(res.status).toBe(400)
-    const data: any = await res.json()
+    const data = res.body
     expect(data.error).toBe('Invalid input')
     expect(data.details.login[0]).toContain(message)
   })
@@ -119,9 +105,8 @@ describe('POST /auth/register', () => {
   })
 
   it('generates unique user IDs', async () => {
-    const first: any = await (await register(newAccount(login))).json()
-    const other = newAccount(testUsers.bob.login)
-    const second: any = await (await register(other)).json()
+    const first = (await register(newAccount(login))).body
+    const second = (await register(newAccount('bob@example.com'))).body
     expect(first.user_id).not.toBe(second.user_id)
   })
 })

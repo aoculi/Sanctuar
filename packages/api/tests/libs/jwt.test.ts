@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'bun:test'
-import { SignJWT } from 'jose'
 import { config } from '../../src/config'
 import {
   generateToken,
@@ -9,6 +8,7 @@ import {
   verifyToken,
   verifyTokenForRefresh
 } from '../../src/libs/jwt'
+import { signExpiredAccessToken, signToken } from '../helpers/sessions'
 
 describe('jwt utilities', () => {
   const userId = 'u_test_jwt_user'
@@ -33,46 +33,30 @@ describe('jwt utilities', () => {
     )
   })
 
-  it('verifyToken rejects an expired access token', async () => {
-    const secret = new TextEncoder().encode(config.jwt.secret)
-    const now = Math.floor(Date.now() / 1000)
-    const expired = await new SignJWT({})
-      .setProtectedHeader({ alg: 'HS256' })
-      .setSubject(userId)
-      .setJti(jwtId)
-      .setIssuedAt(now - 7200)
-      .setExpirationTime(now - 3600)
-      .sign(secret)
-
+  it('accepts an expired access token for a refresh only', async () => {
+    const expired = await signExpiredAccessToken(userId, jwtId)
     await expect(verifyToken(expired)).rejects.toThrow(
       'Invalid or expired token'
     )
+    expect(await verifyTokenForRefresh(expired)).toMatchObject({
+      sub: userId,
+      jti: jwtId
+    })
   })
 
-  it('verifyTokenForRefresh accepts the same expired access token', async () => {
-    const secret = new TextEncoder().encode(config.jwt.secret)
-    const now = Math.floor(Date.now() / 1000)
-    const expired = await new SignJWT({})
-      .setProtectedHeader({ alg: 'HS256' })
-      .setSubject(userId)
-      .setJti(jwtId)
-      .setIssuedAt(now - 7200)
-      .setExpirationTime(now - 3600)
-      .sign(secret)
-
-    const payload = await verifyTokenForRefresh(expired)
-    expect(payload.sub).toBe(userId)
-    expect(payload.jti).toBe(jwtId)
-  })
-
-  it('verifyTokenForRefresh rejects tokens with invalid signature', async () => {
-    const token = await generateToken(userId, jwtId)
-    const tampered = token.slice(0, -4) + 'xxxx'
-
-    await expect(verifyTokenForRefresh(tampered)).rejects.toThrow(
-      'Invalid or expired token'
-    )
-  })
+  it.each([
+    ['verifyToken', verifyToken],
+    ['verifyTokenForRefresh', verifyTokenForRefresh]
+  ])(
+    '%s rejects a token that was signed with another secret',
+    async (_name, verify) => {
+      const forged = await signToken(userId, jwtId, { secret: 'x'.repeat(64) })
+      await expect(verify(forged)).rejects.toThrow('Invalid or expired token')
+      expect(await verify(await signToken(userId, jwtId))).toMatchObject({
+        jti: jwtId
+      })
+    }
+  )
 
   it('generateToken produces a verifiable non-expired token', async () => {
     const token = await generateToken(userId, jwtId)

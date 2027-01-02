@@ -1,117 +1,65 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
-import { Hono } from 'hono'
-import { testClient } from 'hono/testing'
+// Signing in with a password, as accounts from before login keys do. Login keys:
+// login-key.test.ts
+import { beforeEach, describe, expect, it } from 'bun:test'
+import { decodeJwt } from 'jose'
 import { config } from '../../../src/config'
+import { addPasswordAccount } from '../../helpers/accounts'
+import { createTestApi } from '../../helpers/api'
+import { testUsers } from '../../helpers/fixtures'
 import {
-  addPasswordAccount,
-  ACCESS_TOKEN_TTL_MS,
-  getDbSessionExpiresAt,
-  getJwtId,
-  SESSION_TTL_MS
-} from '../../helpers/auth'
-import { invalidCredentials, testUsers } from '../../helpers/fixtures'
-import { clearDatabase, createTestDatabase } from '../../helpers/setup'
+  ACCESS_TOKEN_TTL,
+  getSessionExpiry,
+  SESSION_TTL
+} from '../../helpers/sessions'
 
-// Create test database
-const { db, sqlite } = createTestDatabase()
-
-// Mock db module
-mock.module('../../../src/database/db', () => ({ db }))
-
-// Import routes after mocking
-const authRoutes = (await import('../../../src/routes/auth.routes')).default
-const { clearRateLimits } =
-  await import('../../../src/middleware/rate-limit.middleware')
+const api = createTestApi()
+const { alice } = testUsers
+const login = (body: unknown = alice) =>
+  api.request('POST', '/auth/login', { body })
 
 describe('POST /auth/login', () => {
-  const app = new Hono().route('/auth', authRoutes)
-  const client = testClient(app) as any
-
+  let userId: string
   beforeEach(async () => {
-    clearDatabase(sqlite)
-    clearRateLimits()
-    // Register a test user
-    await addPasswordAccount(sqlite, testUsers.alice)
+    api.reset()
+    userId = await addPasswordAccount(api, alice)
   })
 
-  afterEach(() => {
-    clearDatabase(sqlite)
-    clearRateLimits()
-  })
-
-  it('should login successfully with correct credentials', async () => {
+  it('opens a session for the right password', async () => {
     const before = Date.now()
-    const res = await client.auth.login.$post({
-      json: testUsers.alice
-    })
+    const { status, body } = await login()
+    expect(status).toBe(200)
+    expect(body).toMatchObject({ user_id: userId, wrapped_mk: null })
+    expect(body.created_at).toBeGreaterThanOrEqual(before)
+    expect(body.created_at).toBeLessThanOrEqual(Date.now())
 
-    expect(res.status).toBe(200)
-    const data: any = await res.json()
-    expect(data).toHaveProperty('user_id')
-    expect(data).toHaveProperty('token')
-    expect(data).toHaveProperty('expires_at')
-    expect(data).toHaveProperty('created_at')
-    expect(data).toHaveProperty('kdf')
-    expect(data).toHaveProperty('wrapped_mk')
-    expect(data.wrapped_mk).toBeNull()
-    expect(data.token).toBeTruthy()
-    expect(typeof data.expires_at).toBe('number')
-    expect(typeof data.created_at).toBe('number')
-    expect(data.expires_at).toBeGreaterThan(Date.now())
-    expect(data.created_at).toBeGreaterThanOrEqual(before)
-    expect(data.created_at).toBeLessThanOrEqual(Date.now())
+    const session = await api.request('GET', '/auth/session', {
+      token: body.token
+    })
+    expect(session.status).toBe(200)
   })
 
-  it('should return 401 for wrong password', async () => {
-    const res = await client.auth.login.$post({
-      json: {
-        login: testUsers.alice.login,
-        password: 'WrongPassword123!'
-      }
-    })
-
+  it.each([
+    ['a wrong password', { ...alice, password: 'WrongPassword123!' }],
+    ['an unknown login', { ...alice, login: 'nobody@example.com' }]
+  ])('answers 401 to %s, without saying which it is', async (_name, body) => {
+    const res = await login(body)
     expect(res.status).toBe(401)
-    const data: any = await res.json()
-    expect(data.error).toBe('Invalid credentials')
+    expect(res.body).toEqual({ error: 'Invalid credentials' })
   })
 
-  it('should return 401 for non-existent user', async () => {
-    const res = await client.auth.login.$post({
-      json: {
-        login: 'nonexistent@example.com',
-        password: 'SomePass123!'
-      }
-    })
-
-    expect(res.status).toBe(401)
-    const data: any = await res.json()
-    expect(data.error).toBe('Invalid credentials')
-  })
-
-  it('should return 400 for invalid input (short password)', async () => {
-    const res = await client.auth.login.$post({
-      json: invalidCredentials.shortPassword as any
-    })
-
+  it.each([
+    ['a password that is too short', { ...alice, password: 'short' }],
+    ['a missing password', { login: alice.login }]
+  ])('answers 400 to %s', async (_name, body) => {
+    const res = await login(body)
     expect(res.status).toBe(400)
-    const data: any = await res.json()
-    expect(data.error).toBe('Invalid input')
+    expect(res.body.error).toBe('Invalid input')
+    expect(Object.keys(res.body.details)).toEqual(['password'])
   })
 
-  it('should return 400 for missing fields', async () => {
-    const res = await client.auth.login.$post({
-      json: invalidCredentials.missingPassword as any
-    })
-
-    expect(res.status).toBe(400)
-    const data: any = await res.json()
-    expect(data.error).toBe('Invalid input')
-  })
-
-  it('should return the KDF parameters of the account', async () => {
-    const loginRes = await client.auth.login.$post({ json: testUsers.alice })
-    const { kdf }: any = await loginRes.json()
-    const { kdf_salt } = sqlite
+  it('returns what the key of the vault is derived with', async () => {
+    const { kdf } = (await login()).body
+    const { kdf_salt } = api.sqlite
       .query<{ kdf_salt: Uint8Array }, []>('SELECT kdf_salt FROM users')
       .get()!
     expect(kdf).toMatchObject({
@@ -123,47 +71,29 @@ describe('POST /auth/login', () => {
     })
   })
 
-  it('should generate different tokens for multiple logins', async () => {
-    const login1 = await client.auth.login.$post({ json: testUsers.alice })
-    const data1: any = await login1.json()
-
-    const login2 = await client.auth.login.$post({ json: testUsers.alice })
-    const data2: any = await login2.json()
-
-    expect(data1.token).not.toBe(data2.token)
+  it('opens another session each time, for the same user', async () => {
+    const [first, second] = [(await login()).body, (await login()).body]
+    expect(first.token).not.toBe(second.token)
+    expect(first.user_id).toBe(second.user_id)
   })
 
-  it('should return user_id consistently across logins', async () => {
-    const login1 = await client.auth.login.$post({ json: testUsers.alice })
-    const data1: any = await login1.json()
-
-    const login2 = await client.auth.login.$post({ json: testUsers.alice })
-    const data2: any = await login2.json()
-
-    expect(data1.user_id).toBe(data2.user_id)
-  })
-
-  it('should set expires_at within access token TTL (~1 hour)', async () => {
+  it('tells when the access token expires, in an hour', async () => {
     const before = Date.now()
-    const res = await client.auth.login.$post({ json: testUsers.alice })
-    const data: any = await res.json()
-
-    expect(data.expires_at).toBeGreaterThan(before)
-    expect(data.expires_at).toBeLessThanOrEqual(
-      before + ACCESS_TOKEN_TTL_MS() + 5000
+    const { expires_at, token } = (await login()).body
+    expect(ACCESS_TOKEN_TTL).toBe(3_600_000)
+    expect(expires_at).toBeGreaterThanOrEqual(before + ACCESS_TOKEN_TTL)
+    expect(expires_at).toBeLessThanOrEqual(Date.now() + ACCESS_TOKEN_TTL)
+    // The token itself only knows whole seconds
+    expect(Math.abs(decodeJwt(token).exp! * 1000 - expires_at)).toBeLessThan(
+      2000
     )
   })
 
-  it('should persist a longer server session in the database than access token expiry', async () => {
-    const res = await client.auth.login.$post({ json: testUsers.alice })
-    const data: any = await res.json()
-    const jwtId = getJwtId(data.token)
-    const dbExpiresAt = getDbSessionExpiresAt(sqlite, jwtId)
-
-    expect(dbExpiresAt).toBeDefined()
-    expect(dbExpiresAt!).toBeGreaterThan(data.expires_at)
-    expect(dbExpiresAt! - data.created_at).toBeGreaterThanOrEqual(
-      SESSION_TTL_MS() - 5000
-    )
+  it('keeps the session for 30 days on the server', async () => {
+    const before = Date.now()
+    const expiry = getSessionExpiry(api.sqlite, (await login()).body.token)
+    expect(SESSION_TTL).toBe(30 * 24 * 3_600_000)
+    expect(expiry).toBeGreaterThanOrEqual(before + SESSION_TTL)
+    expect(expiry).toBeLessThanOrEqual(Date.now() + SESSION_TTL)
   })
 })

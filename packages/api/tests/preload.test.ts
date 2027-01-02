@@ -9,7 +9,7 @@ function loadPreload(env: Record<string, string>) {
       '-e',
       `await import('./tests/preload.ts')
        const { config } = await import('./src/config')
-       console.log(JSON.stringify({
+       process.stdout.write(JSON.stringify({
          secret: config.jwt.secret,
          database: config.database.url
        }))`

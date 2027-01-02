@@ -1,13 +1,23 @@
 // Accounts that log in with a key derived from the password
-import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { Algorithm, hash } from '@node-rs/argon2'
 import { config } from '../../../src/config'
+import * as cryptoLib from '../../../src/libs/crypto'
 import { hashLoginKey } from '../../../src/libs/login-key'
-import { addPasswordAccount } from '../../helpers/auth'
+import { clearRateLimits } from '../../../src/middleware/rate-limit.middleware'
+import { createSession } from '../../../src/repositories/session.repository'
+import { changePassword } from '../../../src/services/auth.service'
+import {
+  addPasswordAccount,
+  signIn,
+  signUpWithVaultKey
+} from '../../helpers/accounts'
+import { createTestApi } from '../../helpers/api'
 import { testUsers } from '../../helpers/fixtures'
 import {
   deriveKeys,
+  newAccount,
   newHkdfSalt,
   newKdfSalt,
   randomLoginKey,
@@ -15,42 +25,13 @@ import {
   unwrapMasterKey,
   wrapMasterKey
 } from '../../helpers/login-key-client'
-import { clearDatabase, createTestDatabase } from '../../helpers/setup'
 
-const { db, sqlite } = createTestDatabase()
-mock.module('../../../src/database/db', () => ({ db }))
-
-const { app } = await import('../../../src/app')
-const { clearRateLimits } =
-  await import('../../../src/middleware/rate-limit.middleware')
-const { createSession } =
-  await import('../../../src/repositories/session.repository')
-
+const api = createTestApi()
+const { sqlite } = api
 const { alice, bob } = testUsers
 
-function request(method: string, path: string, body?: unknown, token?: string) {
-  clearRateLimits()
-  return rawRequest(method, path, body, token)
-}
-function rawRequest(
-  method: string,
-  path: string,
-  body?: unknown,
-  token?: string
-) {
-  return app.request(path, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
-    },
-    body: body === undefined ? undefined : JSON.stringify(body)
-  })
-}
 const post = (path: string, body: unknown, token?: string) =>
-  request('POST', path, body, token)
-const json = async (res: Response | Promise<Response>) =>
-  (await (await res).json()) as any
+  api.request('POST', path, { body, token })
 
 type StoredUser = Record<
   'auth_scheme' | 'auth_hash' | 'kdf_salt' | 'hkdf_salt' | 'wmk_ciphertext',
@@ -61,31 +42,16 @@ const storedUser = () =>
 const sessionCount = () =>
   sqlite.query<{ n: number }, []>('SELECT count(*) AS n FROM sessions').get()!.n
 const sessionStatus = async (token: string) =>
-  (await request('GET', '/auth/session', undefined, token)).status
+  (await api.request('GET', '/auth/session', { token })).status
 
-/** New account with a login key, logged in, with its master key uploaded */
-async function createLoginKeyAccount({ login, password } = alice) {
-  const kdfSalt = newKdfSalt()
-  const hkdfSalt = newHkdfSalt()
-  const keys = await deriveKeys(password, kdfSalt)
-  const registered = await post('/auth/register', {
-    login,
-    auth_key: keys.loginKey,
-    kdf_salt: kdfSalt,
-    hkdf_salt: hkdfSalt
-  })
-  expect(registered.status).toBe(201)
-  const { token } = (await registered.json()) as { token: string }
-  const masterKey = randomBytes(32)
-  const wrappedMk = wrapMasterKey(masterKey, keys.uek)
-  await post('/user/wmk', { wrapped_mk: wrappedMk }, token)
-  return { ...keys, kdfSalt, hkdfSalt, token, masterKey, wrappedMk }
-}
+/** New account with a login key and a vault key */
+const createLoginKeyAccount = ({ login, password } = alice) =>
+  signUpWithVaultKey(api, login, password)
 
 /** Account from before login keys, logged in, with its master key uploaded */
 async function createPasswordAccount() {
-  await addPasswordAccount(sqlite, alice)
-  const { token, kdf } = await json(post('/auth/login', alice))
+  await addPasswordAccount(api, alice)
+  const { token, kdf } = (await post('/auth/login', alice)).body
   const keys = await deriveKeys(alice.password, kdf.salt)
   const masterKey = randomBytes(32)
   const wrappedMk = wrapMasterKey(masterKey, keys.uek)
@@ -94,12 +60,12 @@ async function createPasswordAccount() {
 }
 
 beforeEach(() => {
-  clearDatabase(sqlite)
-  clearRateLimits()
+  api.reset()
 })
 
 describe('POST /auth/prelogin', () => {
-  const prelogin = (login: string) => json(post('/auth/prelogin', { login }))
+  const prelogin = async (login: string) =>
+    (await post('/auth/prelogin', { login })).body
 
   it('returns the salt of an account with a login key', async () => {
     const { kdfSalt } = await createLoginKeyAccount()
@@ -125,18 +91,17 @@ describe('POST /auth/prelogin', () => {
 
   it('has its own limit, which does not use up login attempts', async () => {
     const { loginKey } = await createLoginKeyAccount()
-    clearRateLimits()
     const { maxAttempts } = config.rateLimit.prelogin
     for (let i = 0; i < maxAttempts; i++) {
-      const res = await rawRequest('POST', '/auth/prelogin', alice)
+      const res = await post('/auth/prelogin', alice)
       expect(res.status).toBe(200)
     }
-    const limited = await rawRequest('POST', '/auth/prelogin', alice)
+    const limited = await post('/auth/prelogin', alice)
     expect(limited.status).toBe(429)
     expect(limited.headers.get('Retry-After')).toBeTruthy()
 
     const login = { login: alice.login, auth_key: loginKey }
-    expect((await rawRequest('POST', '/auth/login', login)).status).toBe(200)
+    expect((await post('/auth/login', login)).status).toBe(200)
   })
 
   it('rejects oversized bodies', async () => {
@@ -167,7 +132,7 @@ describe('register and login with a login key', () => {
       auth_key: account.loginKey
     })
     expect(res.status).toBe(200)
-    const data = await json(res)
+    const data = res.body
     expect(data.auth_scheme).toBe(2)
     expect(data.kdf.salt).toBe(account.kdfSalt)
     expect(data.kdf.hkdf_salt).toBe(account.hkdfSalt)
@@ -185,7 +150,7 @@ describe('register and login with a login key', () => {
         auth_key: randomLoginKey()
       })
       expect(res.status).toBe(401)
-      expect((await json(res)).error).toBe('Invalid credentials')
+      expect(res.body.error).toBe('Invalid credentials')
     }
   })
 
@@ -203,41 +168,19 @@ describe('register and login with a login key', () => {
     const before = sessionCount()
     const res = await post('/auth/login', alice)
     expect(res.status).toBe(409)
-    expect((await json(res)).error).toContain('Update the extension')
+    expect(res.body.error).toContain('Update the extension')
     expect(sessionCount()).toBe(before)
   })
 
-  it('refuses to register a login that exists', async () => {
-    await createLoginKeyAccount()
-    const res = await post('/auth/register', {
-      login: alice.login,
-      auth_key: randomLoginKey(),
-      kdf_salt: newKdfSalt(),
-      hkdf_salt: newHkdfSalt()
-    })
-    expect(res.status).toBe(409)
-  })
-
   it('answers 409 to all but one of several registrations at once', async () => {
-    const body = () => ({
-      login: alice.login,
-      auth_key: randomLoginKey(),
-      kdf_salt: newKdfSalt(),
-      hkdf_salt: newHkdfSalt()
-    })
     const responses = await Promise.all(
-      [1, 2, 3].map(() => rawRequest('POST', '/auth/register', body()))
+      [1, 2, 3].map(() => post('/auth/register', newAccount(alice.login)))
     )
     expect(responses.map((res) => res.status).sort()).toEqual([201, 409, 409])
   })
 
   it('rejects malformed keys, missing salts and a password sent along', async () => {
-    const valid = {
-      login: alice.login,
-      auth_key: randomLoginKey(),
-      kdf_salt: newKdfSalt(),
-      hkdf_salt: newHkdfSalt()
-    }
+    const valid = newAccount(alice.login)
     const shortKey = randomBytes(31).toString('base64')
     const cases: [object, string][] = [
       [{ ...valid, auth_key: shortKey }, 'auth_key'],
@@ -250,9 +193,11 @@ describe('register and login with a login key', () => {
       [{ ...valid, auth_key: undefined }, 'auth_key']
     ]
     for (const [body, field] of cases) {
+      // More of them than an address may send in a minute
+      clearRateLimits()
       const res = await post('/auth/register', body)
       expect(res.status).toBe(400)
-      expect(Object.keys((await json(res)).details)).toEqual([field])
+      expect(Object.keys(res.body.details)).toEqual([field])
     }
     expect(storedUser()).toBeNull()
 
@@ -266,7 +211,7 @@ describe('registering with a password, as earlier extensions do', () => {
     for (const password of [alice.password, 'short']) {
       const res = await post('/auth/register', { login: alice.login, password })
       expect(res.status).toBe(400)
-      const answer = await json(res)
+      const answer = res.body
       expect(answer.error).toContain('newer version of the extension')
       expect(JSON.stringify(answer)).not.toContain(password)
     }
@@ -292,11 +237,12 @@ describe('POST /auth/upgrade', () => {
     expect(await sessionStatus(account.token)).toBe(200)
 
     // From now on: salt from prelogin, login key, same master key
-    const { salt } = await json(post('/auth/prelogin', { login: alice.login }))
+    const { salt } = (await post('/auth/prelogin', { login: alice.login })).body
     const keys = await deriveKeys(alice.password, salt)
-    const login = await json(
-      post('/auth/login', { login: alice.login, auth_key: keys.loginKey })
-    )
+    const { body: login } = await post('/auth/login', {
+      login: alice.login,
+      auth_key: keys.loginKey
+    })
     expect(unwrapMasterKey(login.wrapped_mk, keys.uek)).toEqual(
       account.masterKey
     )
@@ -323,8 +269,8 @@ describe('POST /auth/upgrade', () => {
   })
 
   it('refuses an account without a wrapped master key', async () => {
-    await addPasswordAccount(sqlite, alice)
-    const { token } = await json(post('/auth/login', alice))
+    await addPasswordAccount(api, alice)
+    const { token } = (await post('/auth/login', alice)).body
     const res = await upgrade(alice.password, randomLoginKey(), token)
     expect(res.status).toBe(409)
     expect(storedUser().auth_scheme).toBe(1)
@@ -339,28 +285,14 @@ describe('POST /auth/upgrade', () => {
         timeCost: 1
       })
     ])
-    clearRateLimits()
     const body = { password: alice.password, auth_key: loginKey }
     const [login, upgraded] = await Promise.all([
-      rawRequest('POST', '/auth/login', alice),
-      rawRequest('POST', '/auth/upgrade', body, token)
+      post('/auth/login', alice),
+      post('/auth/upgrade', body, token)
     ])
     expect(upgraded.status).toBe(200)
     expect(storedUser().auth_scheme).toBe(2)
     expect([200, 409]).toContain(login.status)
-  })
-
-  it('limits password guesses with a stolen session', async () => {
-    const { loginKey, token } = await createPasswordAccount()
-    clearRateLimits()
-    const body = { password: 'WrongPass1!', auth_key: loginKey }
-    const statuses: number[] = []
-    for (let i = 0; i < 6; i++) {
-      statuses.push(
-        (await rawRequest('POST', '/auth/upgrade', body, token)).status
-      )
-    }
-    expect(statuses).toEqual([403, 403, 403, 403, 403, 429])
   })
 })
 
@@ -380,9 +312,7 @@ describe('POST /auth/password', () => {
 
   it('keeps the master key and ends every other session', async () => {
     const account = await createLoginKeyAccount()
-    const other = await json(
-      post('/auth/login', { login: alice.login, auth_key: account.loginKey })
-    )
+    const other = await signIn(api, account)
     await createLoginKeyAccount(bob)
     const next = await newCredentials('NewPassword1!', account.masterKey)
 
@@ -392,7 +322,7 @@ describe('POST /auth/password', () => {
       account.token
     )
     expect(res.status).toBe(200)
-    const data = await json(res)
+    const data = res.body
     expect(data.kdf.salt).toBe(next.body.new_kdf_salt)
     // The vault keys are derived with this one, so it must not change
     expect(data.kdf.hkdf_salt).toBe(account.hkdfSalt)
@@ -402,10 +332,8 @@ describe('POST /auth/password', () => {
 
     expect(await sessionStatus(data.token)).toBe(200)
     expect(await sessionStatus(account.token)).toBe(401)
-    expect(await sessionStatus(other.token)).toBe(401)
-    expect((await post('/auth/refresh', undefined, other.token)).status).toBe(
-      401
-    )
+    expect(await sessionStatus(other)).toBe(401)
+    expect((await post('/auth/refresh', undefined, other)).status).toBe(401)
     const live = sqlite
       .query<
         { n: number },
@@ -456,33 +384,42 @@ describe('POST /auth/password', () => {
     expect(storedUser()).toEqual(before)
   })
 
+  // Calls the service: over HTTP, one request would be over before the other one
   it('lets only one of two changes at the same time through', async () => {
     const account = await createLoginKeyAccount()
-    const first = await newCredentials('NewPassword1!', account.masterKey)
-    const second = await newCredentials('NewPassword2!', account.masterKey)
-    clearRateLimits()
-    const responses = await Promise.all(
-      [first, second].map(({ body }) =>
-        rawRequest(
-          'POST',
-          '/auth/password',
-          { auth_key: account.loginKey, ...body },
-          account.token
+    const changes = [
+      await newCredentials('NewPassword1!', account.masterKey),
+      await newCredentials('NewPassword2!', account.masterKey)
+    ]
+    const results = await Promise.allSettled(
+      changes.map(({ loginKey, body }) =>
+        changePassword(
+          {
+            userId: account.userId,
+            loginKey: account.loginKey,
+            newLoginKey: loginKey,
+            newKdfSalt: Buffer.from(body.new_kdf_salt, 'base64'),
+            wrappedMk: Buffer.from(body.wrapped_mk, 'base64')
+          },
+          { browser: null, os: null }
         )
       )
     )
-    expect(responses.filter((res) => res.status === 200)).toHaveLength(1)
-
-    // Salt, login key and wrapped key all come from the same request
-    const winner = responses[0].status === 200 ? first : second
-    const login = await post('/auth/login', {
-      login: alice.login,
-      auth_key: winner.loginKey
+    const won = results.findIndex(({ status }) => status === 'fulfilled')
+    expect(results[1 - won]).toMatchObject({
+      status: 'rejected',
+      reason: { name: 'ConflictError' }
     })
-    expect(login.status).toBe(200)
-    const data = await json(login)
-    expect(data.kdf.salt).toBe(winner.body.new_kdf_salt)
-    expect(unwrapMasterKey(data.wrapped_mk, winner.uek)).toEqual(
+
+    const [winner, loser] = [changes[won], changes[1 - won]]
+    const login = (auth_key: string) =>
+      post('/auth/login', { login: alice.login, auth_key })
+    expect((await login(loser.loginKey)).status).toBe(401)
+    // Salt, login key and wrapped key all come from the same request
+    const { status, body } = await login(winner.loginKey)
+    expect(status).toBe(200)
+    expect(body.kdf.salt).toBe(winner.body.new_kdf_salt)
+    expect(unwrapMasterKey(body.wrapped_mk, winner.uek)).toEqual(
       account.masterKey
     )
   })
@@ -509,30 +446,24 @@ describe('POST /auth/password', () => {
     )
     expect(res.status).toBe(409)
   })
-
-  it('needs a session', async () => {
-    const account = await createLoginKeyAccount()
-    const { body } = await newCredentials('NewPassword1!', account.masterKey)
-    const res = await post('/auth/password', {
-      auth_key: account.loginKey,
-      ...body
-    })
-    expect(res.status).toBe(401)
-  })
 })
 
 describe('login while the credentials change', () => {
   it('opens no session if the account is upgraded during the check', async () => {
     const { loginKey } = await createPasswordAccount()
     const before = sessionCount()
-    clearRateLimits()
-    const login = rawRequest('POST', '/auth/login', alice)
-    // The password hash takes longer than this, so it is being checked now
-    await Bun.sleep(15)
-    sqlite.run('UPDATE users SET auth_scheme = 2, auth_hash = ?', [
-      hashLoginKey(loginKey)
-    ])
-    expect((await login).status).toBe(409)
+    const { verifyPassword } = cryptoLib
+    const check = spyOn(cryptoLib, 'verifyPassword').mockImplementation(
+      async (...args) => {
+        const isRight = await verifyPassword(...args)
+        sqlite.run('UPDATE users SET auth_scheme = 2, auth_hash = ?', [
+          hashLoginKey(loginKey)
+        ])
+        return isRight
+      }
+    )
+    expect((await post('/auth/login', alice)).status).toBe(409)
+    expect(check).toHaveBeenCalledTimes(1)
     expect(sessionCount()).toBe(before)
   })
 
@@ -564,9 +495,8 @@ describe('login while the credentials change', () => {
         timeCost: 1
       })
     ])
-    clearRateLimits()
     const responses = await Promise.all(
-      [1, 2, 3].map(() => rawRequest('POST', '/auth/login', alice))
+      [1, 2, 3].map(() => post('/auth/login', alice))
     )
     expect(responses.map((res) => res.status)).toEqual([200, 200, 200])
   })

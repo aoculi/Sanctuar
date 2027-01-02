@@ -32,3 +32,7 @@ if (!isSafeTestDatabaseUrl(process.env.DATABASE_URL)) {
 config.argon2.auth.memoryCost = 65536
 config.argon2.auth.timeCost = 2
 config.argon2.kdf.memoryCost = 131072
+
+// The API logs each sign-in and save. Errors are still printed: a test that
+// expects one catches it (see tests/helpers/console.ts)
+console.log = () => {}

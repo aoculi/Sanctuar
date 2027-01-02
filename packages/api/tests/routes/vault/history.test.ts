@@ -6,102 +6,42 @@ import {
   describe,
   expect,
   it,
-  mock,
   setSystemTime
 } from 'bun:test'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
-
+import { config } from '../../../src/config'
+import { MAX_VERSIONS } from '../../../src/libs/history-retention'
+import { upsertManifest } from '../../../src/services/vault.service'
+import { signIn, signUp, signUpWithVaultKey } from '../../helpers/accounts'
+import { createTestApi } from '../../helpers/api'
+import { catchErrors } from '../../helpers/console'
 import {
   deriveKeys,
-  newHkdfSalt,
   newKdfSalt,
   unwrapMasterKey,
   wrapMasterKey
 } from '../../helpers/login-key-client'
-import { clearDatabase, createTestDatabase } from '../../helpers/setup'
+import { manifestBody, saveManifest } from '../../helpers/manifest'
 
-const { db, sqlite } = createTestDatabase()
-mock.module('../../../src/database/db', () => ({ db }))
-
-const { app } = await import('../../../src/app')
-const { config } = await import('../../../src/config')
-const { upsertManifest } = await import('../../../src/services/vault.service')
-const { clearRateLimits } =
-  await import('../../../src/middleware/rate-limit.middleware')
-const { MAX_VERSIONS } = await import('../../../src/libs/history-retention')
+const api = createTestApi()
+const { sqlite } = api
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 
-async function request(
-  method: string,
-  path: string,
-  token?: string,
-  body?: unknown,
-  headers: Record<string, string> = {}
-) {
-  const response = await app.request(path, {
-    method,
-    headers: {
-      'content-type': 'application/json',
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...headers
-    },
-    body: body === undefined ? undefined : JSON.stringify(body)
-  })
-  const text = await response.text()
-  return {
-    status: response.status,
-    body: (text.startsWith('{') ? JSON.parse(text) : text) as any
-  }
-}
-
-async function createAccount(login: string) {
-  const hkdfSalt = newHkdfSalt()
-  const kdfSalt = newKdfSalt()
-  const { uek, loginKey } = await deriveKeys('password of ' + login, kdfSalt)
-  const registered = await request('POST', '/auth/register', undefined, {
-    login,
-    auth_key: loginKey,
-    kdf_salt: kdfSalt,
-    hkdf_salt: hkdfSalt
-  })
-  const session = await request('POST', '/auth/login', undefined, {
-    login,
-    auth_key: loginKey
-  })
-  const masterKey = randomBytes(32)
-  await request('POST', '/user/wmk', session.body.token, {
-    wrapped_mk: wrapMasterKey(masterKey, uek)
-  })
-  return {
-    userId: registered.body.user_id as string,
-    token: session.body.token as string,
-    loginKey,
-    masterKey
-  }
-}
-
-const b64 = (text: string) => Buffer.from(text).toString('base64')
 const text = (base64: string) => Buffer.from(base64, 'base64').toString()
-const input = (version: number, content: string) => ({
-  version,
-  nonce: randomBytes(24).toString('base64'),
-  ciphertext: b64(content)
-})
 
-let alice: Awaited<ReturnType<typeof createAccount>>
+let alice: Awaited<ReturnType<typeof signUpWithVaultKey>>
 
 /** Save over HTTP as a device does: on top of whatever is current */
 async function put(token: string, content: string, body?: object) {
-  const current = await request('GET', '/vault/manifest', token)
+  const current = await api.request('GET', '/vault/manifest', { token })
   const version = current.status === 404 ? 1 : current.body.version + 1
-  return request(
-    'PUT',
-    '/vault/manifest',
+  return saveManifest(
+    api,
     token,
-    body ? { ...body, version } : input(version, content),
-    { 'if-match': current.body.etag ?? '' }
+    { ...manifestBody(version, content), ...body, version },
+    current.body.etag
   )
 }
 
@@ -113,7 +53,7 @@ function saver(userId: string) {
     setSystemTime(new Date(at))
     const { output } = await upsertManifest(
       userId,
-      input(++version, content),
+      manifestBody(++version, content),
       etag
     )
     etag = output.etag
@@ -129,18 +69,18 @@ const contents = () =>
     .map((row) => Buffer.from(row.ciphertext).toString())
 
 beforeEach(async () => {
-  clearDatabase(sqlite)
-  clearRateLimits()
-  alice = await createAccount('alice')
+  api.reset()
+  alice = await signUpWithVaultKey(api)
 })
 afterEach(() => {
-  setSystemTime()
   sqlite.run('DROP TRIGGER IF EXISTS fail')
 })
 
 describe('vault history', () => {
   it('lists replaced versions, newest first, and returns their content', async () => {
-    expect((await request('GET', '/vault/history', alice.token)).body).toEqual({
+    expect(
+      (await api.request('GET', '/vault/history', { token: alice.token })).body
+    ).toEqual({
       versions: []
     })
     const saved = []
@@ -148,7 +88,9 @@ describe('vault history', () => {
       saved.push((await put(alice.token, content)).body)
     }
 
-    const list = await request('GET', '/vault/history', alice.token)
+    const list = await api.request('GET', '/vault/history', {
+      token: alice.token
+    })
     expect(list.status).toBe(200)
     expect(list.body.versions).toEqual([
       {
@@ -167,40 +109,46 @@ describe('vault history', () => {
       }
     ])
 
-    const old = await request('GET', '/vault/history/1', alice.token)
+    const old = await api.request('GET', '/vault/history/1', {
+      token: alice.token
+    })
     expect(old.status).toBe(200)
     expect(old.body).toMatchObject({ version: 1, etag: saved[0].etag })
     expect(text(old.body.ciphertext)).toBe('one')
     expect(Buffer.from(old.body.nonce, 'base64')).toHaveLength(24)
   })
 
-  it('shows nobody else anything', async () => {
+  it('shows another account nothing', async () => {
     await put(alice.token, 'one')
     await put(alice.token, 'two')
-    const bob = await createAccount('bob')
-    for (const token of [bob.token, undefined]) {
-      const list = await request('GET', '/vault/history', token)
-      expect(list.body.versions ?? []).toEqual([])
-      const old = await request('GET', '/vault/history/1', token)
-      expect(old.status).toBe(token ? 404 : 401)
-      const lineage = await request('GET', '/vault/lineage/1', token)
-      expect(lineage.body.etag ?? null).toBeNull()
+    const { token } = await signUp(api, 'bob')
+    const get = async (path: string) => {
+      const { status, body } = await api.request('GET', path, { token })
+      return [status, body]
     }
+    expect(await get('/vault/history')).toEqual([200, { versions: [] }])
+    expect(await get('/vault/history/1')).toEqual([
+      404,
+      { error: 'Version not found' }
+    ])
+    expect(await get('/vault/lineage/1')).toEqual([
+      200,
+      { version: 1, etag: null }
+    ])
   })
 
   it('answers 404 to a version it does not have, or that is not a number', async () => {
     await put(alice.token, 'one')
     for (const version of ['1', '99', '0', 'x', '-1', '1.5', '9'.repeat(30)]) {
-      const { status } = await request(
-        'GET',
-        `/vault/history/${version}`,
-        alice.token
-      )
+      const { status } = await api.request('GET', `/vault/history/${version}`, {
+        token: alice.token
+      })
       expect([version, status]).toEqual([version, 404])
     }
   })
 
   it('saves nothing if the history cannot be written', async () => {
+    const errors = catchErrors()
     await put(alice.token, 'one')
     for (const table of ['manifest_history', 'manifest_lineage']) {
       sqlite.run(
@@ -209,8 +157,14 @@ describe('vault history', () => {
       )
       expect((await put(alice.token, 'two')).status).toBe(500)
       sqlite.run('DROP TRIGGER fail')
+      expect(errors.splice(0)).toEqual([
+        'Upsert manifest failed: disk error',
+        'Put manifest error: Failed to save manifest'
+      ])
     }
-    const current = await request('GET', '/vault/manifest', alice.token)
+    const current = await api.request('GET', '/vault/manifest', {
+      token: alice.token
+    })
     expect(text(current.body.ciphertext)).toBe('one')
     expect(contents()).toEqual([])
     expect((await put(alice.token, 'two')).status).toBe(200)
@@ -218,12 +172,11 @@ describe('vault history', () => {
 
   it('adds nothing for a save that is refused', async () => {
     await put(alice.token, 'one')
-    const refused = await request(
-      'PUT',
-      '/vault/manifest',
+    const refused = await saveManifest(
+      api,
       alice.token,
-      input(2, 'two'),
-      { 'if-match': 'other' }
+      manifestBody(2),
+      'other'
     )
     expect(refused.status).toBe(409)
     expect(contents()).toEqual([])
@@ -260,16 +213,21 @@ describe('vault history', () => {
 
     const newSalt = newKdfSalt()
     const next = await deriveKeys('new password', newSalt)
-    const changed = await request('POST', '/auth/password', alice.token, {
-      auth_key: alice.loginKey,
-      new_auth_key: next.loginKey,
-      new_kdf_salt: newSalt,
-      wrapped_mk: wrapMasterKey(alice.masterKey, next.uek)
+    const changed = await api.request('POST', '/auth/password', {
+      token: alice.token,
+      body: {
+        auth_key: alice.loginKey,
+        new_auth_key: next.loginKey,
+        new_kdf_salt: newSalt,
+        wrapped_mk: wrapMasterKey(alice.masterKey, next.uek)
+      }
     })
     expect(changed.status).toBe(200)
 
     const key = unwrapMasterKey(changed.body.wrapped_mk, next.uek)
-    const old = await request('GET', '/vault/history/1', changed.body.token)
+    const old = await api.request('GET', '/vault/history/1', {
+      token: changed.body.token
+    })
     const bytes = Buffer.from(old.body.ciphertext, 'base64')
     const decipher = createDecipheriv(
       'aes-256-gcm',
@@ -318,7 +276,7 @@ describe('vault history and a stolen session', () => {
   // and the good version back, for days without anyone noticing. Or take the
   // vault back to an old state that every device would accept
   it('refuses an encrypted manifest that was saved before', async () => {
-    const first = input(1, 'one')
+    const first = manifestBody(1, 'one')
     await put(alice.token, '', first)
     await put(alice.token, 'two')
     for (let i = 0; i < 20; i++) await put(alice.token, `junk ${i}`)
@@ -326,16 +284,14 @@ describe('vault history and a stolen session', () => {
     sqlite.run('DELETE FROM manifest_history WHERE version = 1')
 
     expect((await put(alice.token, '', first)).status).toBe(400)
-    const { body: current } = await request(
-      'GET',
-      '/vault/manifest',
-      alice.token
-    )
+    const { body: current } = await api.request('GET', '/vault/manifest', {
+      token: alice.token
+    })
     const { nonce, ciphertext } = current
     expect((await put(alice.token, '', { nonce, ciphertext })).status).toBe(400)
-    expect((await request('GET', '/vault/manifest', alice.token)).body).toEqual(
-      current
-    )
+    expect(
+      (await api.request('GET', '/vault/manifest', { token: alice.token })).body
+    ).toEqual(current)
 
     // The same content with a new nonce is what a device saves
     expect((await put(alice.token, 'one')).status).toBe(200)
@@ -353,7 +309,10 @@ describe('vault history and a stolen session', () => {
         '/vault/manifest'
       ]) {
         if (method === 'PUT' && path === '/vault/manifest') continue
-        const { status } = await request(method, path, alice.token, {})
+        const { status } = await api.request(method, path, {
+          token: alice.token,
+          body: {}
+        })
         expect([method, path, status]).toEqual([method, path, 404])
       }
     }
@@ -361,52 +320,57 @@ describe('vault history and a stolen session', () => {
   })
 
   it('cannot use up the limits that its owner needs to get rid of it', async () => {
-    const owner = await request('POST', '/auth/login', undefined, {
-      login: 'alice',
-      auth_key: alice.loginKey
-    })
+    const owner = await signIn(api, alice)
     for (const [method, path, { maxAttempts }] of [
       ['PUT', '/vault/manifest', config.rateLimit.saves],
       ['POST', '/auth/password', config.rateLimit.auth]
     ] as const) {
       let status = 0
       for (let i = 0; i <= maxAttempts; i++) {
-        status = (await request(method, path, alice.token, {})).status
+        status = (
+          await api.request(method, path, { token: alice.token, body: {} })
+        ).status
       }
       expect(status).toBe(429)
     }
 
-    expect((await put(owner.body.token, 'repaired')).status).toBe(201)
+    expect((await put(owner, 'repaired')).status).toBe(201)
     const kdfSalt = newKdfSalt()
     const next = await deriveKeys('new password', kdfSalt)
-    const changed = await request('POST', '/auth/password', owner.body.token, {
-      auth_key: alice.loginKey,
-      new_auth_key: next.loginKey,
-      new_kdf_salt: kdfSalt,
-      wrapped_mk: wrapMasterKey(alice.masterKey, next.uek)
+    const changed = await api.request('POST', '/auth/password', {
+      token: owner,
+      body: {
+        auth_key: alice.loginKey,
+        new_auth_key: next.loginKey,
+        new_kdf_salt: kdfSalt,
+        wrapped_mk: wrapMasterKey(alice.masterKey, next.uek)
+      }
     })
     expect(changed.status).toBe(200)
-    expect((await request('GET', '/vault', alice.token)).status).toBe(401)
+    expect(
+      (await api.request('GET', '/vault', { token: alice.token })).status
+    ).toBe(401)
   })
 
   it('limits how fast versions can be saved', async () => {
     const { maxAttempts } = config.rateLimit.saves
-    config.rateLimit.saves.maxAttempts = 3
-    try {
-      const statuses = []
-      for (let i = 0; i < 4; i++) {
-        statuses.push((await put(alice.token, `${i}`)).status)
-      }
-      expect(statuses).toEqual([201, 200, 200, 429])
-    } finally {
-      config.rateLimit.saves.maxAttempts = maxAttempts
+    for (let i = 1; i <= maxAttempts; i++) {
+      const { status } = await put(alice.token, `${i}`)
+      expect(status).toBe(i === 1 ? 201 : 200)
     }
+    const res = await put(alice.token, 'one too many')
+    expect(res.status).toBe(429)
+    expect(res.headers.get('X-RateLimit-Limit')).toBe(String(maxAttempts))
   })
 })
 
 describe('GET /vault/lineage/:version', () => {
   const etagOf = async (version: number) =>
-    (await request('GET', `/vault/lineage/${version}`, alice.token)).body.etag
+    (
+      await api.request('GET', `/vault/lineage/${version}`, {
+        token: alice.token
+      })
+    ).body.etag
 
   it('knows every version, also when its content is gone', async () => {
     const etags: string[] = []

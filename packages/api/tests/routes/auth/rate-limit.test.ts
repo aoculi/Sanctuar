@@ -1,225 +1,127 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
-import { Hono } from 'hono'
-import { testClient } from 'hono/testing'
+// Limits on guessing passwords and login keys. Per login, and the addresses that
+// are exempt from that: known-addresses.test.ts
+import { beforeEach, describe, expect, it } from 'bun:test'
+import { config } from '../../../src/config'
+import { signIn, signUp } from '../../helpers/accounts'
+import { createTestApi } from '../../helpers/api'
 import {
-  clearRateLimits,
-  getRateLimitStats
-} from '../../../src/middleware/rate-limit.middleware'
-import { newAccount } from '../../helpers/login-key-client'
-import { addPasswordAccount } from '../../helpers/auth'
-import { testUsers } from '../../helpers/fixtures'
-import { clearDatabase, createTestDatabase } from '../../helpers/setup'
+  newAccount,
+  newKdfSalt,
+  randomLoginKey,
+  randomWrappedMk
+} from '../../helpers/login-key-client'
+import { manifestBody } from '../../helpers/manifest'
 
-// Create test database
-const { db, sqlite } = createTestDatabase()
+const api = createTestApi()
+beforeEach(api.reset)
 
-// Mock db module
-mock.module('../../../src/database/db', () => ({ db }))
+// That the two share their limit: register.test.ts
+describe('the limit per address', () => {
+  it.each([
+    ['sign-ups', '/auth/register', newAccount, 201],
+    [
+      'sign-ins',
+      '/auth/login',
+      (login: string) => ({ login, auth_key: randomLoginKey() }),
+      401
+    ]
+  ])(
+    'allows 5 %s per minute, and tells when to try again',
+    async (_name, path, body, allowed) => {
+      const send = (i: number) =>
+        api.request('POST', path, { body: body(`user${i}`) })
+      for (let i = 0; i < 5; i++) expect((await send(i)).status).toBe(allowed)
 
-// Import routes after mocking
-const authRoutes = (await import('../../../src/routes/auth.routes')).default
-
-describe('Rate Limiting', () => {
-  const app = new Hono().route('/auth', authRoutes)
-  const client = testClient(app) as any
-
-  beforeEach(() => {
-    clearDatabase(sqlite)
-    clearRateLimits()
-  })
-
-  afterEach(() => {
-    clearDatabase(sqlite)
-    clearRateLimits()
-  })
-
-  describe('POST /auth/register - Rate Limiting', () => {
-    it('should allow up to 5 registration attempts per minute', async () => {
-      // First 5 attempts should succeed (with different logins)
-      for (let i = 0; i < 5; i++) {
-        const res = await client.auth.register.$post({
-          json: newAccount(`test${i}@example.com`)
-        })
-
-        expect(res.status).toBe(201)
-      }
-    })
-
-    it('should return 429 after 5 attempts from same IP', async () => {
-      // First 5 attempts
-      for (let i = 0; i < 5; i++) {
-        await client.auth.register.$post({
-          json: newAccount(`test${i}@example.com`)
-        })
-      }
-
-      // 6th attempt should be rate limited
-      const res = await client.auth.register.$post({
-        json: newAccount('test6@example.com')
-      })
-
+      const res = await send(5)
       expect(res.status).toBe(429)
-      const data: any = await res.json()
-      expect(data.error).toContain('Too many requests')
-    })
-
-    it('should include Retry-After header when rate limited', async () => {
-      // Make 5 requests to hit the limit
-      for (let i = 0; i < 5; i++) {
-        await client.auth.register.$post({
-          json: newAccount(`test${i}@example.com`)
-        })
-      }
-
-      // 6th request should return 429 with Retry-After
-      const res = await client.auth.register.$post({
-        json: newAccount('test6@example.com')
-      })
-
-      expect(res.status).toBe(429)
-      expect(res.headers.get('Retry-After')).toBeTruthy()
+      expect(res.body.error).toContain('Too many requests')
       expect(res.headers.get('X-RateLimit-Limit')).toBe('5')
       expect(res.headers.get('X-RateLimit-Remaining')).toBe('0')
-    })
+      const seconds = Number(res.headers.get('Retry-After'))
+      expect(seconds).toBeWithin(1, 61)
+      expect(res.headers.get('X-RateLimit-Reset')).toBe(String(seconds))
+    }
+  )
+})
+
+describe('requests that prove the password within a session', () => {
+  const wrong = { auth_key: randomLoginKey() }
+  const wrongChange = () => ({
+    ...wrong,
+    new_auth_key: randomLoginKey(),
+    new_kdf_salt: newKdfSalt(),
+    wrapped_mk: randomWrappedMk()
+  })
+  const requests: [string, () => object, number][] = [
+    ['/auth/password', wrongChange, 403],
+    [
+      '/auth/rekey',
+      () => ({
+        ...wrongChange(),
+        key_id: Buffer.alloc(16, 1).toString('base64'),
+        previous_key_id: null,
+        old_keys: 'AAAA',
+        etag: 'e',
+        manifest: manifestBody(2)
+      }),
+      403
+    ],
+    ['/auth/delete', () => wrong, 403],
+    ['/auth/sessions/end', () => ({ ...wrong, all_others: true }), 403],
+    // The account has another login key already
+    ['/auth/upgrade', () => ({ ...wrong, password: 'WrongPass1!' }), 409]
+  ]
+
+  it('share one limit of 5 per minute', async () => {
+    const alice = await signUp(api)
+    const other = await signIn(api, alice)
+    const sendAll = async (token: string) => {
+      const answers = []
+      for (const [path, body] of requests) {
+        const { status } = await api.request('POST', path, {
+          token,
+          body: body()
+        })
+        answers.push([path, status])
+      }
+      return answers
+    }
+    const checked = requests.map(([path, , status]) => [path, status])
+
+    expect(await sendAll(alice.token)).toEqual(checked)
+    expect(await sendAll(alice.token)).toEqual(
+      requests.map(([path]) => [path, 429])
+    )
+    // A thief with one session cannot use up the attempts of the owner
+    expect(await sendAll(other)).toEqual(checked)
   })
 
-  describe('POST /auth/login - Rate Limiting', () => {
-    beforeEach(async () => {
-      // Register a test user for login tests
-      await addPasswordAccount(sqlite, testUsers.alice)
-    })
-
-    it('should allow up to 5 requests per minute (including registration)', async () => {
-      // beforeEach already made 1 request (register), so we can make 4 more
-      // Total = 5 requests from this IP (1 register + 4 logins)
-      for (let i = 0; i < 4; i++) {
-        const res = await client.auth.login.$post({
-          json: {
-            login: testUsers.alice.login,
-            password: testUsers.alice.password
-          }
-        })
-
-        // Should succeed or return 401, but not 429
-        expect(res.status).not.toBe(429)
-      }
-    })
-
-    it('should return 429 after 5 attempts from same IP', async () => {
-      // First 5 attempts
-      for (let i = 0; i < 5; i++) {
-        await client.auth.login.$post({
-          json: {
-            login: testUsers.alice.login,
-            password: testUsers.alice.password
-          }
-        })
-      }
-
-      // 6th attempt should be rate limited
-      const res = await client.auth.login.$post({
-        json: {
-          login: testUsers.alice.login,
-          password: testUsers.alice.password
-        }
-      })
-
-      expect(res.status).toBe(429)
-      const data: any = await res.json()
-      expect(data.error).toContain('Too many requests')
-    })
-
-    it('should include Retry-After header when rate limited', async () => {
-      // Make 5 requests to hit the limit
-      for (let i = 0; i < 5; i++) {
-        await client.auth.login.$post({
-          json: {
-            login: testUsers.alice.login,
-            password: testUsers.alice.password
-          }
-        })
-      }
-
-      // 6th request should return 429 with Retry-After
-      const res = await client.auth.login.$post({
-        json: {
-          login: testUsers.alice.login,
-          password: testUsers.alice.password
-        }
-      })
-
-      expect(res.status).toBe(429)
-      expect(res.headers.get('Retry-After')).toBeTruthy()
-      expect(res.headers.get('X-RateLimit-Limit')).toBe('5')
-      expect(res.headers.get('X-RateLimit-Remaining')).toBe('0')
-
-      const retryAfter = parseInt(res.headers.get('Retry-After') || '0', 10)
-      expect(retryAfter).toBeGreaterThan(0)
-      expect(retryAfter).toBeLessThanOrEqual(60)
-    })
+  it.each(requests)('limits %s on its own', async (path, body, status) => {
+    const { token } = await signUp(api)
+    const statuses = []
+    for (let i = 0; i < 6; i++) {
+      const res = await api.request('POST', path, { token, body: body() })
+      statuses.push(res.status)
+    }
+    expect(statuses).toEqual([...Array(5).fill(status), 429])
   })
+})
 
-  describe('Rate Limit Cleanup', () => {
-    it('should track rate limit entries', async () => {
-      // Make a few requests
-      await client.auth.login.$post({
-        json: {
-          login: 'test@example.com',
-          password: 'TestPass123!'
-        }
-      })
-
-      await client.auth.register.$post({
-        json: newAccount('another@example.com')
-      })
-
-      const stats = getRateLimitStats()
-      expect(stats.ipLimits).toBeGreaterThan(0)
-    })
-
-    it('should clear rate limits when clearRateLimits is called', async () => {
-      // Make some requests
-      for (let i = 0; i < 3; i++) {
-        await client.auth.login.$post({
-          json: {
-            login: 'test@example.com',
-            password: 'TestPass123!'
-          }
-        })
-      }
-
-      // Clear limits
-      clearRateLimits()
-
-      // Should be able to make 5 more requests without hitting limit
-      for (let i = 0; i < 5; i++) {
-        const res = await client.auth.login.$post({
-          json: {
-            login: 'test@example.com',
-            password: 'TestPass123!'
-          }
-        })
-
-        expect([200, 401]).toContain(res.status)
-      }
-    })
-  })
-
-  describe('Rate Limiting with Invalid Requests', () => {
-    it('should still apply IP-based rate limiting for invalid JSON', async () => {
-      // Make 5 requests with invalid JSON
-      for (let i = 0; i < 5; i++) {
-        await client.auth.login.$post({
-          json: { invalid: 'data' } as any
-        })
-      }
-
-      // 6th request should be rate limited by IP
-      const res = await client.auth.login.$post({
-        json: { invalid: 'data' } as any
-      })
-
-      expect(res.status).toBe(429)
-    })
-  })
+it.each([
+  ['POST', '/auth/upgrade'],
+  ['POST', '/auth/password'],
+  ['POST', '/auth/delete'],
+  ['POST', '/auth/sessions/end'],
+  ['PUT', '/pin/device-0123456789ab'],
+  ['POST', '/pin/device-0123456789ab/unlock']
+])('%s %s refuses a body of more than 16 KB', async (method, path) => {
+  const { token } = await signUp(api)
+  const send = (size: number) =>
+    api.request(method, path, { token, body: 'a'.repeat(size) })
+  // The quotes around the text count too. It is no valid input, but is read
+  expect(config.bodyLimit.auth).toBe(16 * 1024)
+  expect((await send(16 * 1024 - 2)).status).toBe(400)
+  const res = await send(16 * 1024 - 1)
+  expect(res.status).toBe(413)
+  expect(res.body).toEqual({ error: 'Request body too large' })
 })

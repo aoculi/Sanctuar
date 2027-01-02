@@ -1,176 +1,69 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
-import { Hono } from 'hono'
-import { testClient } from 'hono/testing'
+// Sessions that have ended: protected-routes.test.ts
+import { beforeEach, describe, expect, it, setSystemTime } from 'bun:test'
+import { signUp } from '../../helpers/accounts'
+import { createTestApi } from '../../helpers/api'
 import {
-  ACCESS_TOKEN_TTL_MS,
-  expireDbSession,
-  getDbSessionExpiresAt,
+  ACCESS_TOKEN_TTL,
   getJwtId,
-  addAccountAndLogin,
-  SESSION_TTL_MS,
+  getSessionExpiry,
+  SESSION_TTL,
+  setSessionExpiry,
   signExpiredAccessToken
-} from '../../helpers/auth'
-import { testUsers } from '../../helpers/fixtures'
-import { clearDatabase, createTestDatabase } from '../../helpers/setup'
-import { generateHeaders } from '../../helpers/utils'
+} from '../../helpers/sessions'
 
-const { db, sqlite } = createTestDatabase()
-
-mock.module('../../../src/database/db', () => ({ db }))
-
-const authRoutes = (await import('../../../src/routes/auth.routes')).default
-const { clearRateLimits } =
-  await import('../../../src/middleware/rate-limit.middleware')
+const api = createTestApi()
+const refresh = (token: string) =>
+  api.request('POST', '/auth/refresh', { token })
+const checkSession = async (token: string) =>
+  (await api.request('GET', '/auth/session', { token })).status
 
 describe('POST /auth/refresh', () => {
-  const app = new Hono().route('/auth', authRoutes)
-  const client = testClient(app) as any
-
-  beforeEach(() => {
-    clearDatabase(sqlite)
-    clearRateLimits()
+  let userId: string
+  let token: string
+  beforeEach(async () => {
+    api.reset()
+    ;({ userId, token } = await signUp(api))
   })
 
-  afterEach(() => {
-    clearDatabase(sqlite)
-    clearRateLimits()
+  it('returns a new access token that is valid for an hour from now', async () => {
+    const later = Date.now() + 30 * 60_000
+    setSystemTime(new Date(later))
+    const { status, body } = await refresh(token)
+    expect(status).toBe(200)
+    expect(body.created_at - later).toBeWithin(0, 1000)
+    expect(body.expires_at - later - ACCESS_TOKEN_TTL).toBeWithin(0, 1000)
+
+    // The first one is over by then
+    setSystemTime(new Date(later + 45 * 60_000))
+    expect(await checkSession(body.token)).toBe(200)
   })
 
-  it('should refresh with a valid access token', async () => {
-    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
+  it('accepts an access token that has expired, as long as the session lasts', async () => {
+    const expired = await signExpiredAccessToken(userId, getJwtId(token))
+    const { status, body } = await refresh(expired)
+    expect(status).toBe(200)
+    expect(await checkSession(body.token)).toBe(200)
+  })
+
+  it('keeps the session for another 30 days', async () => {
     const before = Date.now()
-
-    const res = await client.auth.refresh.$post(
-      {},
-      generateHeaders(login.token)
-    )
-    expect(res.status).toBe(200)
-
-    const data = (await res.json()) as {
-      token: string
-      expires_at: number
-      created_at: number
-    }
-    expect(data.token).toBeTruthy()
-    expect(data.expires_at).toBeGreaterThanOrEqual(login.expires_at)
-    expect(data.expires_at).toBeGreaterThan(before)
-    expect(data.expires_at).toBeLessThanOrEqual(
-      before + ACCESS_TOKEN_TTL_MS() + 5000
-    )
-    expect(data.created_at).toBeGreaterThanOrEqual(before)
-    expect(data.created_at).toBeLessThanOrEqual(Date.now())
-
-    const sessionRes = await client.auth.session.$get(
-      {},
-      generateHeaders(data.token)
-    )
-    expect(sessionRes.status).toBe(200)
+    setSessionExpiry(api.sqlite, token, before + 60_000)
+    await refresh(token)
+    const expiry = getSessionExpiry(api.sqlite, token)
+    expect(expiry).toBeGreaterThanOrEqual(before + SESSION_TTL)
+    expect(expiry).toBeLessThanOrEqual(Date.now() + SESSION_TTL)
   })
 
-  it('should refresh with an expired access token while DB session is valid', async () => {
-    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
-    const jwtId = getJwtId(login.token)
-    const expiredToken = await signExpiredAccessToken(login.user_id, jwtId)
-
-    // Expired JWT must fail normal protected routes
-    const sessionRes = await client.auth.session.$get(
-      {},
-      generateHeaders(expiredToken)
-    )
-    expect(sessionRes.status).toBe(401)
-
-    const res = await client.auth.refresh.$post(
-      {},
-      generateHeaders(expiredToken)
-    )
-    expect(res.status).toBe(200)
-
-    const data = (await res.json()) as { token: string; expires_at: number }
-    expect(data.token).toBeTruthy()
-    expect(data.token).not.toBe(expiredToken)
-    expect(data.expires_at).toBeGreaterThan(Date.now())
+  it('does not revive a session that has expired', async () => {
+    setSessionExpiry(api.sqlite, token, Date.now() - 1000)
+    const expired = await signExpiredAccessToken(userId, getJwtId(token))
+    const { status, body } = await refresh(expired)
+    expect(status).toBe(401)
+    expect(body.code).toBe('session_expired')
   })
 
-  it('should extend DB session expiry on refresh', async () => {
-    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
-    const jwtId = getJwtId(login.token)
-    const sessionBefore = getDbSessionExpiresAt(sqlite, jwtId)
-    expect(sessionBefore).toBeDefined()
-
-    await client.auth.refresh.$post({}, generateHeaders(login.token))
-
-    const sessionAfter = getDbSessionExpiresAt(sqlite, jwtId)
-    expect(sessionAfter).toBeDefined()
-    expect(sessionAfter!).toBeGreaterThanOrEqual(sessionBefore!)
-  })
-
-  it('should return access token expiry shorter than DB session expiry after login', async () => {
-    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
-    const jwtId = getJwtId(login.token)
-    const dbExpires = getDbSessionExpiresAt(sqlite, jwtId)
-
-    expect(dbExpires).toBeDefined()
-    expect(login.expires_at).toBeLessThan(dbExpires!)
-    expect(dbExpires! - login.created_at).toBeGreaterThanOrEqual(
-      SESSION_TTL_MS() - 5000
-    )
-    expect(login.expires_at - login.created_at).toBeLessThanOrEqual(
-      ACCESS_TOKEN_TTL_MS() + 5000
-    )
-  })
-
-  it('should return 401 when DB session has expired', async () => {
-    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
-    const jwtId = getJwtId(login.token)
-    expireDbSession(sqlite, jwtId)
-
-    const expiredToken = await signExpiredAccessToken(login.user_id, jwtId)
-    const res = await client.auth.refresh.$post(
-      {},
-      generateHeaders(expiredToken)
-    )
-
-    expect(res.status).toBe(401)
-    const data = (await res.json()) as { error: string }
-    expect(data.error).toBeDefined()
-  })
-
-  it('should return 401 for revoked session', async () => {
-    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
-    await client.auth.logout.$post({}, generateHeaders(login.token))
-
-    const res = await client.auth.refresh.$post(
-      {},
-      generateHeaders(login.token)
-    )
-    expect(res.status).toBe(401)
-    const data = (await res.json()) as { error: string }
-    expect(data.error).toBe('Session has been revoked')
-  })
-
-  it('should return 401 without Authorization header', async () => {
-    const res = await client.auth.refresh.$post({})
-    expect(res.status).toBe(401)
-  })
-
-  it('should return 401 for malformed token', async () => {
-    const res = await client.auth.refresh.$post(
-      {},
-      generateHeaders('not-a-jwt')
-    )
-    expect(res.status).toBe(401)
-  })
-
-  it('should keep the same jwtId (jti) across refresh', async () => {
-    const login = await addAccountAndLogin(sqlite, client, testUsers.alice)
-    const jwtIdBefore = getJwtId(login.token)
-
-    const refreshRes = await client.auth.refresh.$post(
-      {},
-      generateHeaders(login.token)
-    )
-    const refreshed = (await refreshRes.json()) as { token: string }
-
-    expect(getJwtId(refreshed.token)).toBe(jwtIdBefore)
+  it('stays in the same session', async () => {
+    const { body } = await refresh(token)
+    expect(getJwtId(body.token)).toBe(getJwtId(token))
   })
 })

@@ -394,7 +394,9 @@ Notable coverage:
 
 - `tests/libs/jwt.test.ts` — access vs session TTL, `verifyToken` vs `verifyTokenForRefresh`
 - `tests/routes/auth/refresh.test.ts` — refresh with expired JWT, DB session extension, revocation
-- `tests/helpers/auth.ts` — shared login helpers and expired-token fixtures
+- `tests/routes/protected-routes.test.ts` — every route that needs a session, read from the app, and how it refuses requests without one
+- `tests/helpers/` — `api.ts` (the whole API on an empty database, with its real limits), `accounts.ts`, `manifest.ts`, `sessions.ts` (tokens that expired), `console.ts` (errors that a test expects)
+- `tests/journeys/` — the API that the extension's user journeys run against, see `packages/extension/tests/README.md`
 
 ## License
 

@@ -1,50 +1,30 @@
 // The server's half of a PIN unlock
-import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { beforeEach, describe, expect, it } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { config } from '../../src/config'
-import { testUsers } from '../helpers/fixtures'
-import { clearDatabase, createTestDatabase } from '../helpers/setup'
-import { addPasswordAccount } from '../helpers/auth'
+import { signUp } from '../helpers/accounts'
+import { createTestApi } from '../helpers/api'
 
-const { db, sqlite } = createTestDatabase()
-mock.module('../../src/database/db', () => ({ db }))
-
-const { app } = await import('../../src/app')
-const { clearRateLimits } =
-  await import('../../src/middleware/rate-limit.middleware')
+const api = createTestApi()
+const { sqlite } = api
 
 const key = () => randomBytes(32).toString('base64')
 const ID = 'device-0123456789ab'
-
-function request(method: string, path: string, token?: string, body?: unknown) {
-  return app.request(path, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
-    },
-    body: body === undefined ? undefined : JSON.stringify(body)
-  })
-}
-
-async function newSession(credentials: { login: string; password: string }) {
-  clearRateLimits()
-  await addPasswordAccount(sqlite, credentials)
-  const res = await request('POST', '/auth/login', undefined, credentials)
-  return ((await res.json()) as { token: string }).token
-}
 
 let token: string
 const proof = key()
 const share = key()
 const set = (id = ID, body: unknown = { proof, share }, as = token) =>
-  request('PUT', `/pin/${id}`, as, body)
+  api.request('PUT', `/pin/${id}`, { token: as, body })
 const unlock = (withProof: string, id = ID, as = token) =>
-  request('POST', `/pin/${id}/unlock`, as, { proof: withProof })
+  api.request('POST', `/pin/${id}/unlock`, {
+    token: as,
+    body: { proof: withProof }
+  })
 
 beforeEach(async () => {
-  clearDatabase(sqlite)
-  token = await newSession(testUsers.alice)
+  api.reset()
+  token = (await signUp(api)).token
   expect((await set()).status).toBe(200)
 })
 
@@ -53,7 +33,7 @@ describe('PIN share', () => {
     for (let i = 0; i < 5; i++) {
       const res = await unlock(proof)
       expect(res.status).toBe(200)
-      expect(await res.json()).toEqual({ share })
+      expect(res.body).toEqual({ share })
     }
   })
 
@@ -61,7 +41,7 @@ describe('PIN share', () => {
     for (const attempts_left of [2, 1, 0]) {
       const res = await unlock(key())
       expect(res.status).toBe(403)
-      expect(await res.json()).toEqual({
+      expect(res.body).toEqual({
         error: 'Invalid PIN',
         details: { attempts_left }
       })
@@ -91,14 +71,16 @@ describe('PIN share', () => {
     const next = { proof: key(), share: key() }
     await unlock(key())
     expect((await set(ID, next)).status).toBe(200)
-    expect(await (await unlock(next.proof)).json()).toEqual({
+    expect((await unlock(next.proof)).body).toEqual({
       share: next.share
     })
     expect((await unlock(proof)).status).toBe(403)
   })
 
   it('can be deleted', async () => {
-    expect((await request('DELETE', `/pin/${ID}`, token)).status).toBe(200)
+    expect((await api.request('DELETE', `/pin/${ID}`, { token })).status).toBe(
+      200
+    )
     expect((await unlock(proof)).status).toBe(404)
   })
 
@@ -111,17 +93,11 @@ describe('PIN share', () => {
   })
 
   it('belongs to one account', async () => {
-    const bob = await newSession(testUsers.bob)
+    const bob = (await signUp(api, 'bob')).token
     expect((await unlock(proof, ID, bob)).status).toBe(404)
-    await request('DELETE', `/pin/${ID}`, bob)
+    await api.request('DELETE', `/pin/${ID}`, { token: bob })
     await set(ID, { proof: key(), share: key() }, bob)
-    expect(await (await unlock(proof)).json()).toEqual({ share })
-  })
-
-  it('needs a session that has not ended', async () => {
-    expect((await set(ID, { proof, share }, '')).status).toBe(401)
-    await request('POST', '/auth/logout', token)
-    expect((await unlock(proof)).status).toBe(401)
+    expect((await unlock(proof)).body).toEqual({ share })
   })
 
   it('keeps a limited number per account, dropping the oldest', async () => {
@@ -151,5 +127,17 @@ describe('PIN share', () => {
     ['a short id', 'short', { proof, share }]
   ])('refuses %s', async (_name, id, body) => {
     expect((await set(id, body)).status).toBe(400)
+  })
+
+  it('refuses a body that is not JSON', async () => {
+    const response = await api.app.request(`/pin/${ID}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: '{"proof":'
+    })
+    expect(response.status).toBe(400)
   })
 })

@@ -1,159 +1,42 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
-import { Hono } from 'hono'
-import { testClient } from 'hono/testing'
-import {
-  addPasswordAccount,
-  expireDbSession,
-  getJwtId,
-  signExpiredAccessToken
-} from '../../helpers/auth'
-import { testUsers } from '../../helpers/fixtures'
-import { clearDatabase, createTestDatabase } from '../../helpers/setup'
-import { generateHeaders } from '../../helpers/utils'
+// Sessions that have ended already: protected-routes.test.ts
+import { beforeEach, describe, expect, it } from 'bun:test'
+import { signIn, signUp } from '../../helpers/accounts'
+import { createTestApi } from '../../helpers/api'
+import { getJwtId, signExpiredAccessToken } from '../../helpers/sessions'
 
-// Create test database
-const { db, sqlite } = createTestDatabase()
-
-// Mock db module
-mock.module('../../../src/database/db', () => ({ db }))
-
-// Import routes after mocking
-const authRoutes = (await import('../../../src/routes/auth.routes')).default
-const { clearRateLimits } =
-  await import('../../../src/middleware/rate-limit.middleware')
+const api = createTestApi()
+const logOut = (token: string) => api.request('POST', '/auth/logout', { token })
 
 describe('POST /auth/logout', () => {
-  const app = new Hono().route('/auth', authRoutes)
-  const client = testClient(app) as any
-  let token: string
-  let userId: string
-
+  let alice: Awaited<ReturnType<typeof signUp>>
   beforeEach(async () => {
-    clearDatabase(sqlite)
-    clearRateLimits()
-    // Register and login
-    await addPasswordAccount(sqlite, testUsers.alice)
-    const loginRes = await client.auth.login.$post({
-      json: testUsers.alice
-    })
-    const loginData: any = await loginRes.json()
-    token = loginData.token
-    userId = loginData.user_id
+    api.reset()
+    alice = await signUp(api)
   })
 
-  afterEach(() => {
-    clearDatabase(sqlite)
+  it('ends this session and no other', async () => {
+    const other = await signIn(api, alice)
+    const { status, body } = await logOut(alice.token)
+    expect(status).toBe(200)
+    expect(body).toEqual({ ok: true })
+
+    const check = async (token: string) =>
+      (await api.request('GET', '/auth/session', { token })).status
+    expect(await check(alice.token)).toBe(401)
+    expect(await check(other)).toBe(200)
+    expect((await logOut(other)).status).toBe(200)
   })
 
-  it('should logout successfully with valid token', async () => {
-    const res = await client.auth.logout.$post({}, generateHeaders(token))
-
-    expect(res.status).toBe(200)
-    const data: any = await res.json()
-    expect(data.ok).toBe(true)
-  })
-
-  it('should return 401 without Authorization header', async () => {
-    const res = await client.auth.logout.$post({})
-
-    expect(res.status).toBe(401)
-    const data: any = await res.json()
-    expect(data.error).toBeDefined()
-    expect(data.error).toContain('Authorization')
-  })
-
-  it('should return 401 with invalid token', async () => {
-    const res = await client.auth.logout.$post(
-      {},
-      generateHeaders('Bearer invalid_token')
-    )
-
-    expect(res.status).toBe(401)
-    const data: any = await res.json()
-    expect(data.error).toBeDefined()
-  })
-
-  it('should return 401 with malformed Authorization header', async () => {
-    const res = await client.auth.logout.$post(
-      {},
-      generateHeaders('NotBearer token')
-    )
-
-    expect(res.status).toBe(401)
-    const data: any = await res.json()
-    expect(data.error).toBeDefined()
-  })
-
-  it('should return 401 when using revoked token', async () => {
-    // Logout once
-    await client.auth.logout.$post({}, generateHeaders(token))
-
-    // Try to logout again with same token
-    const res = await client.auth.logout.$post({}, generateHeaders(token))
-
-    expect(res.status).toBe(401)
-    const data: any = await res.json()
-    expect(data.error).toBe('Session has been revoked')
-  })
-
-  it('should allow multiple sessions and logout independently', async () => {
-    // Login again (second session)
-    const login2Res = await client.auth.login.$post({
-      json: testUsers.alice
-    })
-    const login2Data: any = await login2Res.json()
-    const token2 = login2Data.token
-
-    // Logout first session
-    const logout1Res = await client.auth.logout.$post(
-      {},
-      generateHeaders(token)
-    )
-    expect(logout1Res.status).toBe(200)
-
-    // Second session should still work
-    const logout2Res = await client.auth.logout.$post(
-      {},
-      generateHeaders(token2)
-    )
-    expect(logout2Res.status).toBe(200)
-  })
-
-  it('should not allow using token after logout', async () => {
-    // Logout
-    await client.auth.logout.$post({}, generateHeaders(token))
-
-    // Try to check session with revoked token
-    const res = await client.auth.session.$get({}, generateHeaders(token))
-
-    expect(res.status).toBe(401)
-  })
-
-  it('should revoke the session with an expired access token', async () => {
-    const expiredToken = await signExpiredAccessToken(userId, getJwtId(token))
-
-    const res = await client.auth.logout.$post(
-      {},
-      generateHeaders(expiredToken)
-    )
-    expect(res.status).toBe(200)
+  it('also ends it with an access token that has expired', async () => {
+    const { userId, token } = alice
+    const expired = await signExpiredAccessToken(userId, getJwtId(token))
+    expect((await logOut(expired)).status).toBe(200)
 
     // Neither the expired token nor the original one can revive the session
-    for (const oldToken of [expiredToken, token]) {
-      const refreshRes = await client.auth.refresh.$post(
-        {},
-        generateHeaders(oldToken)
-      )
-      expect(refreshRes.status).toBe(401)
-      const data: any = await refreshRes.json()
-      expect(data.error).toBe('Session has been revoked')
+    for (const old of [expired, token]) {
+      const res = await api.request('POST', '/auth/refresh', { token: old })
+      expect(res.status).toBe(401)
+      expect(res.body.code).toBe('session_revoked')
     }
-  })
-
-  it('should return 401 when the server session has expired', async () => {
-    expireDbSession(sqlite, getJwtId(token))
-
-    const res = await client.auth.logout.$post({}, generateHeaders(token))
-    expect(res.status).toBe(401)
   })
 })
