@@ -246,7 +246,9 @@ describe('The popup settings', () => {
   it('the badge shows on saved pages, until it is turned off', async () => {
     const popup = await inPopup()
     await press(popup.view, 'Create')
-    await popup.view.findByText('Bookmark saved')
+    // First on the page in front, and then also when it is opened again
+    const front = sam.tabs.find((tab) => tab.active)
+    await waitFor(() => expect(sam.badge.get(front?.id)).toBe('✓'))
     popup.close()
     const saved = sam.visit(BREAD)
     await waitFor(() => expect(sam.badge.get(saved.id)).toBe('✓'))
