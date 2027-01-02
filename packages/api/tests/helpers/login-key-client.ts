@@ -15,6 +15,14 @@ export const newHkdfSalt = () => b64(randomBytes(16))
 export const randomLoginKey = () => b64(randomBytes(32))
 export const randomWrappedMk = () => b64(randomBytes(72))
 
+/** Body to register with, and a login key that no password belongs to */
+export const newAccount = (login: string) => ({
+  login,
+  auth_key: randomLoginKey(),
+  kdf_salt: newKdfSalt(),
+  hkdf_salt: newHkdfSalt()
+})
+
 export function deriveLoginKey(uek: Uint8Array): string {
   const key = hkdfSync('sha256', uek, new Uint8Array(0), 'VAULT/AUTH v1', 32)
   return b64(new Uint8Array(key))

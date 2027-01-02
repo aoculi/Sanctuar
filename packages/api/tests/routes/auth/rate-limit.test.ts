@@ -5,6 +5,8 @@ import {
   clearRateLimits,
   getRateLimitStats
 } from '../../../src/middleware/rate-limit.middleware'
+import { newAccount } from '../../helpers/login-key-client'
+import { addPasswordAccount } from '../../helpers/auth'
 import { testUsers } from '../../helpers/fixtures'
 import { clearDatabase, createTestDatabase } from '../../helpers/setup'
 
@@ -36,10 +38,7 @@ describe('Rate Limiting', () => {
       // First 5 attempts should succeed (with different logins)
       for (let i = 0; i < 5; i++) {
         const res = await client.auth.register.$post({
-          json: {
-            login: `test${i}@example.com`,
-            password: 'ValidPass123!'
-          }
+          json: newAccount(`test${i}@example.com`)
         })
 
         expect(res.status).toBe(201)
@@ -50,19 +49,13 @@ describe('Rate Limiting', () => {
       // First 5 attempts
       for (let i = 0; i < 5; i++) {
         await client.auth.register.$post({
-          json: {
-            login: `test${i}@example.com`,
-            password: 'ValidPass123!'
-          }
+          json: newAccount(`test${i}@example.com`)
         })
       }
 
       // 6th attempt should be rate limited
       const res = await client.auth.register.$post({
-        json: {
-          login: 'test6@example.com',
-          password: 'ValidPass123!'
-        }
+        json: newAccount('test6@example.com')
       })
 
       expect(res.status).toBe(429)
@@ -74,19 +67,13 @@ describe('Rate Limiting', () => {
       // Make 5 requests to hit the limit
       for (let i = 0; i < 5; i++) {
         await client.auth.register.$post({
-          json: {
-            login: `test${i}@example.com`,
-            password: 'ValidPass123!'
-          }
+          json: newAccount(`test${i}@example.com`)
         })
       }
 
       // 6th request should return 429 with Retry-After
       const res = await client.auth.register.$post({
-        json: {
-          login: 'test6@example.com',
-          password: 'ValidPass123!'
-        }
+        json: newAccount('test6@example.com')
       })
 
       expect(res.status).toBe(429)
@@ -100,10 +87,7 @@ describe('Rate Limiting', () => {
 
       // First attempt should succeed
       const res1 = await client.auth.register.$post({
-        json: {
-          login: sameLogin,
-          password: 'ValidPass123!'
-        }
+        json: newAccount(sameLogin)
       })
       expect(res1.status).toBe(201)
 
@@ -111,19 +95,13 @@ describe('Rate Limiting', () => {
       // but still count towards rate limit
       for (let i = 0; i < 4; i++) {
         await client.auth.register.$post({
-          json: {
-            login: sameLogin,
-            password: 'ValidPass123!'
-          }
+          json: newAccount(sameLogin)
         })
       }
 
       // 6th attempt should be rate limited
       const res6 = await client.auth.register.$post({
-        json: {
-          login: sameLogin,
-          password: 'ValidPass123!'
-        }
+        json: newAccount(sameLogin)
       })
 
       expect(res6.status).toBe(429)
@@ -135,7 +113,7 @@ describe('Rate Limiting', () => {
   describe('POST /auth/login - Rate Limiting', () => {
     beforeEach(async () => {
       // Register a test user for login tests
-      await client.auth.register.$post({ json: testUsers.alice })
+      await addPasswordAccount(sqlite, testUsers.alice)
     })
 
     it('should allow up to 5 requests per minute (including registration)', async () => {
@@ -233,7 +211,7 @@ describe('Rate Limiting', () => {
 
     it('should rate limit per account (login) independently from IP limits', async () => {
       // Register second user
-      await client.auth.register.$post({ json: testUsers.bob })
+      await addPasswordAccount(sqlite, testUsers.bob)
 
       // Make 3 attempts for alice (not enough to hit IP limit)
       for (let i = 0; i < 3; i++) {
@@ -285,10 +263,7 @@ describe('Rate Limiting', () => {
       })
 
       await client.auth.register.$post({
-        json: {
-          login: 'another@example.com',
-          password: 'AnotherPass123!'
-        }
+        json: newAccount('another@example.com')
       })
 
       const stats = getRateLimitStats()

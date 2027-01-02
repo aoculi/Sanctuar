@@ -35,11 +35,13 @@ import * as userRepository from '../repositories/user.repository'
 /** Proof that the user knows their password, depending on the auth scheme */
 export type Credentials = { password: string } | { loginKey: string }
 
-export type RegisterUserInput = { login: string } & (
-  | { password: string }
-  // The extension makes the salts, because it needs kdf_salt for the login key
-  | { loginKey: string; kdfSalt: Buffer; hkdfSalt: Buffer }
-)
+/** The extension makes the salts, because it needs kdfSalt for the login key */
+export interface RegisterUserInput {
+  login: string
+  loginKey: string
+  kdfSalt: Buffer
+  hkdfSalt: Buffer
+}
 
 export interface RegisterUserOutput {
   user_id: string
@@ -125,18 +127,16 @@ export const prelogin = async (login: string): Promise<PreloginOutput> => {
 /**
  * Register a new user
  * - Checks login availability
- * - Hashes the password with Argon2id (AUTH parameters), or the login key
- * - Generates KDF parameters for client-side UEK derivation, with the salts of
- *   the extension if it sent a login key
+ * - Hashes the login key
+ * - Adds the KDF parameters for client-side UEK derivation
  * - Stores user credentials securely
  * @throws Error if login already exists or registration fails
  */
 export const registerUser = async (
   input: RegisterUserInput
 ): Promise<RegisterUserOutput> => {
-  const { login } = input
+  const { login, loginKey, kdfSalt, hkdfSalt } = input
 
-  console.log('registerUser')
   // Check if login already exists
   const exists = await userRepository.loginExists(login)
   if (exists) {
@@ -146,17 +146,8 @@ export const registerUser = async (
   // Generate user ID
   const userId = `u_${nanoid(21)}`
 
-  // Argon2id generates its own salt
-  const usesLoginKey = 'loginKey' in input
-  const authScheme = usesLoginKey ? AUTH_SCHEME.LOGIN_KEY : AUTH_SCHEME.PASSWORD
-  const authHash = usesLoginKey
-    ? hashLoginKey(input.loginKey)
-    : await hashPassword(input.password)
-
-  // Generate KDF parameters for client-side UEK derivation
-  const kdfParams = generateKdfParams(
-    usesLoginKey ? { salt: input.kdfSalt, hkdfSalt: input.hkdfSalt } : undefined
-  )
+  // KDF parameters for client-side UEK derivation
+  const kdfParams = generateKdfParams({ salt: kdfSalt, hkdfSalt })
 
   // Get current timestamp
   const now = Date.now()
@@ -166,8 +157,8 @@ export const registerUser = async (
     await userRepository.createUser({
       userId,
       login,
-      authScheme,
-      authHash,
+      authScheme: AUTH_SCHEME.LOGIN_KEY,
+      authHash: hashLoginKey(loginKey),
       kdfAlgo: kdfParams.algo,
       kdfSalt: kdfParams.saltBuffer,
       kdfM: kdfParams.m,
@@ -183,7 +174,7 @@ export const registerUser = async (
     // Return only what client needs for UEK derivation
     return {
       user_id: userId,
-      auth_scheme: authScheme,
+      auth_scheme: AUTH_SCHEME.LOGIN_KEY,
       kdf: {
         algo: kdfParams.algo,
         salt: kdfParams.salt,

@@ -102,33 +102,25 @@ const loginSchema = z
 const registerSchema = z
   .object({
     login: loginField,
-    password: passwordField.optional(),
-    auth_key: loginKeyField.optional(),
-    kdf_salt: kdfSaltField.optional(),
-    hkdf_salt: hkdfSaltField.optional()
+    auth_key: loginKeyField,
+    kdf_salt: kdfSaltField,
+    hkdf_salt: hkdfSaltField,
+    password: z.undefined({ error: 'Do not send the password' }).optional()
   })
-  .superRefine((body, ctx) => {
-    requireOneCredential(body, ctx)
-    for (const field of ['kdf_salt', 'hkdf_salt'] as const) {
-      if (body.auth_key !== undefined && body[field] === undefined) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [field],
-          message: 'Required with a login key'
-        })
-      }
-    }
-  })
-  .transform(({ login, password, auth_key, kdf_salt, hkdf_salt }) =>
-    auth_key !== undefined
-      ? {
-          login,
-          loginKey: auth_key,
-          kdfSalt: Buffer.from(kdf_salt!, 'base64'),
-          hkdfSalt: Buffer.from(hkdf_salt!, 'base64')
-        }
-      : { login, password: password! }
-  )
+  .transform(({ login, auth_key, kdf_salt, hkdf_salt }) => ({
+    login,
+    loginKey: auth_key,
+    kdfSalt: Buffer.from(kdf_salt, 'base64'),
+    hkdfSalt: Buffer.from(hkdf_salt, 'base64')
+  }))
+
+const invalidInput = createValidationErrorHandler()
+
+/** Earlier extensions register with the password, and show this message */
+const registerErrorHandler: typeof invalidInput = (result, c) =>
+  !result.success && result.data?.password && !result.data.auth_key
+    ? c.json({ error: ERROR_MESSAGES.UPDATE_TO_SIGN_UP }, 400)
+    : invalidInput(result, c)
 
 const upgradeSchema = z.object({
   password: passwordField,
@@ -229,19 +221,15 @@ auth.post(
  * POST /auth/register
  *
  * Register a new user credential on the API
- * - With a login key: the client makes the salts and derives the key
- * - With a password (older extensions): the server generates the salts
+ * - The client makes the salts and derives the login key. The password is refused
  * - Returns KDF info for client to derive UEK later
  * - Rate limited: 5 attempts per minute per IP/login
  *
  * Request body:
  *   - login: string (email or username; unique)
- *   and either
  *   - auth_key: base64, 32 bytes
  *   - kdf_salt: base64, 32 bytes, the salt auth_key was derived with
  *   - hkdf_salt: base64, 16 bytes
- *   or
- *   - password: string (8-128 characters)
  *
  * Response 201:
  *   {
@@ -267,7 +255,7 @@ auth.post(
 auth.post(
   '/register',
   rateLimitAuth,
-  zValidator('json', registerSchema, createValidationErrorHandler()),
+  zValidator('json', registerSchema, registerErrorHandler),
   async (c) => {
     try {
       // Return success with user_id and KDF parameters

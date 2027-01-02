@@ -73,13 +73,7 @@ See `packages/extension/README.md` for production builds and ZIP packaging comma
 - Register a new account (provides KDF params and wraps your master key), then log in.
 - Add bookmarks/tags in the extension; the vault manifest is stored as encrypted blobs in SQLite with concurrency protection via ETags.
 
-Want to poke the API directly? Example (register with a password, as older extensions do; the extension switches such an account to a login key at its next sign-in):
-
-```bash
-curl -X POST http://127.0.0.1:3500/auth/register \
-  -H "content-type: application/json" \
-  -d '{"login":"alice","password":"correct horse battery staple"}'
-```
+Want to poke the API directly? See “Example usage” in `packages/api/README.md`.
 
 ## Security at a glance
 

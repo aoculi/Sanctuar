@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
+import { addPasswordAccount } from '../../helpers/auth'
 import { testUsers } from '../../helpers/fixtures'
 import { clearDatabase, createTestDatabase } from '../../helpers/setup'
 import { generateHeaders } from '../../helpers/utils'
@@ -52,7 +53,7 @@ describe('PUT /vault/manifest, concurrent and interrupted saves', () => {
     sqlite.run('DROP TRIGGER IF EXISTS fail_vault_update')
     clearDatabase(sqlite)
     clearRateLimits()
-    await client.auth.register.$post({ json: testUsers.alice })
+    await addPasswordAccount(sqlite, testUsers.alice)
     const login = await client.auth.login.$post({ json: testUsers.alice })
     const data: any = await login.json()
     token = data.token

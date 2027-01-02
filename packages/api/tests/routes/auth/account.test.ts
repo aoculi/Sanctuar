@@ -1,6 +1,7 @@
 // Deleting an account, and managing its active sessions
 import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
 import {
+  addPasswordAccount,
   expireDbSession,
   getJwtId,
   signExpiredAccessToken
@@ -229,7 +230,7 @@ describe('POST /auth/delete', () => {
 
   it('asks accounts that still use a password to be switched first', async () => {
     const carol = { login: 'carol', password: 'CarolSecure123!' }
-    await request('POST', '/auth/register', undefined, carol)
+    await addPasswordAccount(sqlite, carol)
     const { body } = await request('POST', '/auth/login', undefined, carol)
     const res = await request('POST', '/auth/delete', body.token, {
       auth_key: randomLoginKey()

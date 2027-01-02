@@ -18,6 +18,8 @@ export const ERROR_MESSAGES = {
   INVALID_SESSION: 'Invalid session',
   SESSION_REVOKED: 'Session has been revoked',
   SESSION_EXPIRED: 'Session has expired',
+  UPDATE_TO_SIGN_UP:
+    'Creating an account needs a newer version of the extension. Please update it.',
   UPDATE_TO_SIGN_OUT:
     'Signing out other devices now needs your password. Update the extension.',
   USE_LOGOUT: 'Use POST /auth/logout to end the current session',

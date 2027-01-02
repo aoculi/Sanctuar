@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { Algorithm, hash } from '@node-rs/argon2'
 import { config } from '../../../src/config'
 import { hashLoginKey } from '../../../src/libs/login-key'
+import { addPasswordAccount } from '../../helpers/auth'
 import { testUsers } from '../../helpers/fixtures'
 import {
   deriveKeys,
@@ -85,7 +86,7 @@ async function createLoginKeyAccount({ login, password } = alice) {
 
 /** Account from before login keys, logged in, with its master key uploaded */
 async function createPasswordAccount() {
-  await post('/auth/register', alice)
+  await addPasswordAccount(sqlite, alice)
   const { token, kdf } = await json(post('/auth/login', alice))
   const keys = await deriveKeys(alice.password, kdf.salt)
   const masterKey = randomBytes(32)
@@ -248,7 +249,7 @@ describe('register and login with a login key', () => {
       [{ ...valid, kdf_salt: newHkdfSalt() }, 'kdf_salt'],
       [{ ...valid, hkdf_salt: undefined }, 'hkdf_salt'],
       [{ ...valid, password: alice.password }, 'password'],
-      [{ login: alice.login }, 'password']
+      [{ ...valid, auth_key: undefined }, 'auth_key']
     ]
     for (const [body, field] of cases) {
       const res = await post('/auth/register', body)
@@ -259,6 +260,19 @@ describe('register and login with a login key', () => {
 
     const both = { ...alice, auth_key: valid.auth_key }
     expect((await post('/auth/login', both)).status).toBe(400)
+  })
+})
+
+describe('registering with a password, as earlier extensions do', () => {
+  it('is refused with a message they can show', async () => {
+    for (const password of [alice.password, 'short']) {
+      const res = await post('/auth/register', { login: alice.login, password })
+      expect(res.status).toBe(400)
+      const answer = await json(res)
+      expect(answer.error).toContain('newer version of the extension')
+      expect(JSON.stringify(answer)).not.toContain(password)
+    }
+    expect(storedUser()).toBeNull()
   })
 })
 
@@ -311,7 +325,7 @@ describe('POST /auth/upgrade', () => {
   })
 
   it('refuses an account without a wrapped master key', async () => {
-    await post('/auth/register', alice)
+    await addPasswordAccount(sqlite, alice)
     const { token } = await json(post('/auth/login', alice))
     const res = await upgrade(alice.password, randomLoginKey(), token)
     expect(res.status).toBe(409)

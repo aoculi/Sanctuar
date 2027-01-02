@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
 import {
+  addPasswordAccount,
   getJwtId,
-  registerAndLogin,
+  addAccountAndLogin,
   signExpiredAccessToken
 } from '../../helpers/auth'
 import { testUsers } from '../../helpers/fixtures'
@@ -32,7 +33,7 @@ describe('GET /auth/session', () => {
     clearDatabase(sqlite)
     clearRateLimits()
     // Register and login
-    await client.auth.register.$post({ json: testUsers.alice })
+    await addPasswordAccount(sqlite, testUsers.alice)
     const loginRes = await client.auth.login.$post({
       json: testUsers.alice
     })

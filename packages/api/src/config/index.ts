@@ -96,9 +96,7 @@ export const config = {
     kdf: {
       memoryCost: 524288, // 512 MB in KiB (512 * 1024) - NOT bytes!
       timeCost: 3,
-      parallelism: 1,
-      saltLength: 32, // 32 bytes
-      hkdfSaltLength: 16 // 16 bytes for HKDF salt
+      parallelism: 1
     }
   },
 

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { Hono } from 'hono'
 import { testClient } from 'hono/testing'
+import { config } from '../../../src/config'
 import {
+  addPasswordAccount,
   ACCESS_TOKEN_TTL_MS,
   getDbSessionExpiresAt,
   getJwtId,
@@ -29,7 +31,7 @@ describe('POST /auth/login', () => {
     clearDatabase(sqlite)
     clearRateLimits()
     // Register a test user
-    await client.auth.register.$post({ json: testUsers.alice })
+    await addPasswordAccount(sqlite, testUsers.alice)
   })
 
   afterEach(() => {
@@ -106,24 +108,19 @@ describe('POST /auth/login', () => {
     expect(data.error).toBe('Invalid input')
   })
 
-  it('should return KDF parameters matching registration', async () => {
-    // Get KDF from registration
-    const registerRes = await client.auth.register.$post({
-      json: testUsers.bob
+  it('should return the KDF parameters of the account', async () => {
+    const loginRes = await client.auth.login.$post({ json: testUsers.alice })
+    const { kdf }: any = await loginRes.json()
+    const { kdf_salt } = sqlite
+      .query<{ kdf_salt: Uint8Array }, []>('SELECT kdf_salt FROM users')
+      .get()!
+    expect(kdf).toMatchObject({
+      algo: 'argon2id',
+      salt: Buffer.from(kdf_salt).toString('base64'),
+      m: config.argon2.kdf.memoryCost,
+      t: config.argon2.kdf.timeCost,
+      p: config.argon2.kdf.parallelism
     })
-    const registerData: any = await registerRes.json()
-
-    // Login and get KDF
-    const loginRes = await client.auth.login.$post({
-      json: testUsers.bob
-    })
-    const loginData: any = await loginRes.json()
-
-    expect(loginData.kdf.salt).toBe(registerData.kdf.salt)
-    expect(loginData.kdf.m).toBe(registerData.kdf.m)
-    expect(loginData.kdf.t).toBe(registerData.kdf.t)
-    expect(loginData.kdf.p).toBe(registerData.kdf.p)
-    expect(loginData.kdf.algo).toBe(registerData.kdf.algo)
   })
 
   it('should generate different tokens for multiple logins', async () => {

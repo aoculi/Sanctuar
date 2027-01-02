@@ -138,7 +138,7 @@ The ended device is refused at its next request. Until then, while it is offline
 
 - **What stays:** the random user ID and the date, in `deleted_accounts`. It is how the other devices learn that they have to erase their copy. An account that is merely missing does not have that effect, for example after the server was started with an empty or older database. The devices then keep their copy, which can still be opened and exported (see [Authentication model](#authentication-model)). Each device also keeps a hash of the login, which protects the password at a later sign-in (`login_key_account` in the extension).
 - **Backups** made before the deletion still contain the account. SQLite also leaves the (encrypted) bytes of deleted rows in the file until they are overwritten; `VACUUM` removes them.
-- **Foreign keys are not enforced:** SQLite ignores them unless a connection asks for it, and this API does not, so no `ON DELETE CASCADE` in the schema has any effect. A new table with user data must be added to `deleteUserAccount()`. The test in `tests/routes/auth/account.test.ts` fails if it is forgotten. (Turning enforcement on breaks deleting tags: `bookmark_tags` references `tags.tag_id`, which is not unique on its own.)
+- **Foreign keys are not enforced:** SQLite ignores them unless a connection asks for it, and this API does not, so no `ON DELETE CASCADE` in the schema has any effect. A new table with user data must be added to `deleteUserAccount()`. The test in `tests/routes/auth/account.test.ts` fails if it is forgotten. (Turning enforcement on breaks deletes: `bookmark_tags` references `tags.tag_id`, which is not unique on its own.)
 
 ### Login keys
 
@@ -179,7 +179,7 @@ Rules for clients:
 - After a lost answer to `POST /auth/password`, call `prelogin` again, because the salt may be the old or the new one. Then log in with the new password, and if that fails with the old one.
 - After a lost answer to `POST /auth/register`, a retry gets a 409. Log in with the same password instead: `prelogin` returns the salt that was stored.
 
-**Updating the server:** back up the database, then run `bun run db:migrate` before starting the new version. Existing accounts stay on scheme 1 and older extensions keep working. Once an account uses scheme 2, older versions of the server and the extension cannot log in to it. Update the server before the extension: this version of the extension cannot log in to a server without `/auth/prelogin`.
+**Updating the server:** back up the database, then run `bun run db:migrate` before starting the new version. Existing accounts stay on scheme 1 and older extensions keep working for them, but cannot create accounts any more. Once an account uses scheme 2, older versions of the server and the extension cannot log in to it. Update the server before the extension: this version of the extension cannot log in to a server without `/auth/prelogin`.
 
 **Restoring a backup** made before an account was switched: the server says scheme 1 again, which looks the same as a server trying to get the password. So the extension refuses to sign in on every device that used the login key. If you restored the backup yourself, remove the extension from the browser and install it again.
 
@@ -249,9 +249,9 @@ What was deleted after the backup was made comes back from such a device too. Ex
 | `vaults` + `manifests` | Encrypted manifest blob with ETag + version |
 | `manifest_history` | Earlier manifests, encrypted as they were |
 | `manifest_lineage` | Version, ETag and hash of every manifest saved since this table exists |
-| `bookmarks`, `tags`, `bookmark_tags` | Encrypted items, per-item DEK wrapped and versioned |
+| `bookmarks`, `tags`, `bookmark_tags` | Nothing. Their routes were removed, as no extension ever used them: everything is in the manifest. The tables stay because an older API needs them to delete an account |
 
-All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
+All data is base64-validated and size-bounded (manifest 5 MB).
 
 ## Security
 
@@ -266,18 +266,19 @@ All data is base64-validated and size-bounded (manifest 5 MB, item 64 KB).
 
 ## Example usage (manual)
 
-These use a password (scheme 1), because a login key cannot be made with curl.
+A login key cannot be made from a password with curl, so this uses a random one. Nobody can open such an account with the extension.
 
 ```bash
 # Register
+KEY=$(openssl rand -base64 32)
 curl -X POST http://127.0.0.1:3500/auth/register \
   -H "content-type: application/json" \
-  -d '{"login":"alice","password":"correct horse battery staple"}'
+  -d "{\"login\":\"alice\",\"auth_key\":\"$KEY\",\"kdf_salt\":\"$(openssl rand -base64 32)\",\"hkdf_salt\":\"$(openssl rand -base64 16)\"}"
 
 # Login (access token ~1h, server session ~30d)
 curl -X POST http://127.0.0.1:3500/auth/login \
   -H "content-type: application/json" \
-  -d '{"login":"alice","password":"correct horse battery staple"}'
+  -d "{\"login\":\"alice\",\"auth_key\":\"$KEY\"}"
 
 # Refresh (works with expired access token while server session is valid)
 curl -X POST http://127.0.0.1:3500/auth/refresh \
@@ -326,24 +327,6 @@ PUT    /vault/manifest         (requires Bearer token; If-Match for updates)
 GET    /vault/history          (requires Bearer token; list, newest first)
 GET    /vault/history/:version (requires Bearer token; one encrypted manifest)
 GET    /vault/lineage/:version (requires Bearer token; its ETag, also once removed)
-
-# Bookmarks
-GET    /bookmarks              (requires Bearer token; query: cursor, limit, includeDeleted, updatedAfter)
-POST   /bookmarks              (requires Bearer token)
-GET    /bookmarks/:id          (requires Bearer token)
-PUT    /bookmarks/:id          (requires Bearer token; If-Match header)
-DELETE /bookmarks/:id          (requires Bearer token; If-Match header)
-GET    /bookmarks/:id/tags     (requires Bearer token)
-
-# Tags
-GET    /tags                   (requires Bearer token; query: cursor, limit, includeDeleted, updatedAfter, byToken)
-POST   /tags                   (requires Bearer token)
-GET    /tags/:id               (requires Bearer token)
-PUT    /tags/:id               (requires Bearer token; If-Match header)
-
-# Bookmark-Tag links
-POST   /bookmark-tags          (requires Bearer token)
-DELETE /bookmark-tags          (requires Bearer token)
 ```
 
 ## Tests
