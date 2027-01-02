@@ -206,6 +206,7 @@ GET  /vault/keys  → {key_id, old_keys}, both null until the key has changed
 - **One transaction**: login, wrapped master key, vault, earlier keys, the PINs of all devices and all sessions change together, or nothing does. So a lost answer is the same as for `POST /auth/password`.
 - **`key_id`** is `HKDF-SHA256(MAK, info = "VAULT/KEY-ID v1")`, 16 bytes. Login answers include it. Once an account has one, `PUT /vault/manifest` needs the same `key_id` in the body (403 otherwise), so that no device goes on with the old key.
 - **`old_keys`** is a list of `{mak, until}`, encrypted with a key made from the new MAK. It opens the versions in the history up to version `until`, and nothing later. Losing this column makes versions from before the change unreadable. A client must read it before each change and send all of it again.
+- A hostile server that also has an old key can make up an earlier version, and have it offered when a vault is repaired or restored. It cannot make up the current one.
 - It does not help for what the old key could already open: the versions from before the change, in the history or in an old backup.
 
 The extension uses it whenever it can. It changes only the password if the server does not have the route, or if the vault does not open and has to be repaired first.
@@ -263,6 +264,8 @@ A backup brings back an older vault with a lower version number. The devices the
 
 - The server's version is lower than, or the same as, the one it last saw, but with another ETag.
 - Or other devices have saved since, and the number is higher again. Then it asks `/vault/lineage/:version` for the ETag of the version it last saw. Another one means that the server went back in time. None means that the version was replaced before the server kept these records, which is normal.
+
+If the password was changed after the backup, the server wants the one from before again, and has the vault key from before. The copy on a device is kept, but is not merged: open it with the new password where the extension offers it, export it, then sign in with the old password and import it.
 
 What was deleted after the backup was made comes back from such a device too. Extensions from before this only notice the first case: update them before restoring a backup.
 
