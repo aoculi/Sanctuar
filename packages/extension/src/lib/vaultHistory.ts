@@ -9,6 +9,7 @@
 
 import type { VaultHistoryEntry } from '@/api/vault-api'
 import type { StoredManifestData } from '@/components/hooks/providers/useManifestProvider'
+import { UnconfirmedSaveError } from '@/lib/errors'
 import { includesRevision } from '@/lib/lineage'
 import {
   decryptManifest,
@@ -56,6 +57,7 @@ export function getRestoreError(error: unknown): string {
   }
   if (
     error instanceof VaultChangedError ||
+    error instanceof UnconfirmedSaveError ||
     error instanceof NothingToRestoreError ||
     error instanceof VaultFullError ||
     error instanceof UnreadableVaultError

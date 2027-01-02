@@ -15,6 +15,7 @@ import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
 import usePopupSize from '@/components/hooks/usePopupSize'
+import { describeFailure, UnconfirmedSaveError } from '@/lib/errors'
 import { captureCurrentPage, refreshBookmarkMetadata } from '@/lib/pageCapture'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { getStorageItem, setStorageItem } from '@/lib/storage'
@@ -106,13 +107,17 @@ export default function Bookmark() {
   const [autoCloseCancelled, setAutoCloseCancelled] = useState(false)
   const pointerStartRef = useRef<{ x: number; y: number } | null>(null)
   const hasLoadedRef = useRef(false)
+  /** A bookmark that was created without an answer, and the ones before it */
+  const unconfirmedRef = useRef<{ url: string; idsBefore: Set<string> } | null>(
+    null
+  )
 
   // Find the bookmark being edited (by selectedBookmark ID or by URL match)
   let bookmark =
     bookmarks.find(
       (item) => item.id === selectedBookmark || item.id === existingBookmarkId
     ) || null
-  if (selectedBookmark === 'blank') {
+  if (selectedBookmark === 'blank' && !existingBookmarkId) {
     bookmark = emptyBookmark
   }
   // Initialize form data when editing an existing bookmark (via selectedBookmark)
@@ -139,6 +144,21 @@ export default function Bookmark() {
       hasLoadedRef.current = true
     }
   }, [selectedBookmark, bookmark])
+
+  // It turned out to be saved: the form, left as it is, now edits it instead of
+  // creating it once more
+  useEffect(() => {
+    const unconfirmed = unconfirmedRef.current
+    if (!unconfirmed) return
+    const created = bookmarks.find(
+      ({ id, url }) =>
+        !unconfirmed.idsBefore.has(id) && normalizeUrl(url) === unconfirmed.url
+    )
+    if (!created) return
+    unconfirmedRef.current = null
+    setExistingBookmarkId(created.id)
+    setIsEditingSaved(true)
+  }, [bookmarks])
 
   // Capture current page when creating a new bookmark
   useEffect(() => {
@@ -259,6 +279,7 @@ export default function Bookmark() {
         hidden: data.hidden,
         pinned: false
       })
+      unconfirmedRef.current = null
       // Pre-select this collection next time (also remembers "No collection")
       setStorageItem(
         STORAGE_KEYS.LAST_COLLECTION,
@@ -267,10 +288,13 @@ export default function Bookmark() {
       if (created) setOutcome({ kind: 'created', bookmark: created })
       return !!created
     } catch (error) {
-      toast.error(
-        'Failed to save bookmark: ' +
-          ((error as Error).message ?? 'Unknown error')
-      )
+      if (error instanceof UnconfirmedSaveError) {
+        unconfirmedRef.current ??= {
+          url: normalizeUrl(data.url),
+          idsBefore: new Set(bookmarks.map(({ id }) => id))
+        }
+      }
+      toast.error(describeFailure('Failed to save bookmark', error))
       return false
     }
   }
@@ -296,10 +320,7 @@ export default function Bookmark() {
         await createBookmark(data)
       }
     } catch (error) {
-      toast.error(
-        'Failed to save bookmark: ' +
-          ((error as Error).message ?? 'Unknown error')
-      )
+      toast.error(describeFailure('Failed to save bookmark', error))
     } finally {
       setIsLoading(false)
     }
@@ -315,10 +336,7 @@ export default function Bookmark() {
       await deleteBookmark(snapshot.id)
       setOutcome({ kind: 'removed', bookmark: snapshot })
     } catch (error) {
-      toast.error(
-        'Failed to remove bookmark: ' +
-          ((error as Error).message ?? 'Unknown error')
-      )
+      toast.error(describeFailure('Failed to remove bookmark', error))
     } finally {
       setIsWorking(false)
     }
@@ -346,7 +364,7 @@ export default function Bookmark() {
       }
       setOutcome(null)
     } catch (error) {
-      toast.error('Undo failed: ' + ((error as Error).message ?? 'Unknown error'))
+      toast.error(describeFailure('Undo failed', error))
     } finally {
       setIsWorking(false)
     }

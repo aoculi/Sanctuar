@@ -118,26 +118,59 @@ describe.each(WAYS_OUT)('leaving a form with %s', (_, leave) => {
 })
 
 describe('while a bookmark is being saved', () => {
-  it('stays open, and keeps what was typed if it fails', async () => {
+  let finish = () => {}
+  let fail = (_: Error) => {}
+
+  async function startSaving() {
     const user = userEvent.setup({ pointerEventsCheck: 0 })
     showLibrary()
     await user.click(screen.getByTitle('Edit'))
     await user.type(await screen.findByLabelText('Title'), '!')
-    let fail = (_: Error) => {}
     save.mockImplementationOnce(
-      () => new Promise((_, reject) => (fail = reject))
+      () =>
+        new Promise<void>((resolve, reject) => {
+          finish = resolve
+          fail = reject
+        })
     )
     await user.click(screen.getByRole('button', { name: 'Save' }))
+    return user
+  }
+  const askToLeave = () =>
+    screen.queryByRole('dialog', { name: 'Close without waiting?' })
 
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
-    await user.keyboard('{Escape}')
+  it('is sent once, and keeps what was typed if it fails', async () => {
+    const user = await startSaving()
     await user.keyboard('{Control>}{Enter}{/Control}')
-    expect(ask()).toBeNull()
     expect(save).toHaveBeenCalledTimes(1)
 
     fail(new Error('No connection'))
     await screen.findByText(/No connection/)
     expect(screen.getByLabelText('Title')).toHaveValue('Old title!')
+  })
+
+  it('asks before leaving, until there is nothing left to wait for', async () => {
+    const user = await startSaving()
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(askToLeave()).not.toBeNull())
+    finish()
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(getManifest().items![0].title).toBe('Old title!')
+  })
+
+  it('can be left, and then closes nothing that was opened since', async () => {
+    const user = await startSaving()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(await screen.findByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    await user.click(screen.getByTitle('Edit'))
+    await user.type(await screen.findByLabelText('Note'), 'more')
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+    finish()
+    await waitFor(() => expect(getManifest().items![0].title).toMatch('!'))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.getByLabelText('Note')).toHaveValue('more')
   })
 })
 

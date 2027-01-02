@@ -24,10 +24,12 @@ import Login from '@/components/Screens/Login'
 import PinUnlock from '@/components/Screens/PinUnlock'
 import Register from '@/components/Screens/Register'
 import {
+  ConnectionNotice,
   UnknownSessionNotice,
   UnreadableVaultNotice,
   VaultSizeNotice
 } from '@/components/parts/Notices'
+import SaveStatus from '@/components/parts/SaveStatus'
 import LoadingScreen from '@/components/ui/LoadingScreen'
 import Toaster from '@/components/ui/Toaster'
 
@@ -72,6 +74,8 @@ function RootContent() {
       <Toaster placement='inline' />
       {route === '/bookmark' && (
         <>
+          <SaveStatus />
+          <ConnectionNotice />
           <UnknownSessionNotice where='popup' />
           <UnreadableVaultNotice />
           <VaultSizeNotice />

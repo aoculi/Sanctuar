@@ -20,6 +20,7 @@ import {
   handleCollectionDrop,
   type CollectionTreeNode
 } from '@/lib/collectionUtils'
+import { describeFailure } from '@/lib/errors'
 import { openUrlsInTabs } from '@/lib/tabs'
 import { TRASH_ID } from '@/lib/trash'
 import type { Bookmark } from '@/lib/types'
@@ -125,7 +126,7 @@ export default function CollectionTree({
     try {
       await reorderCollections(result)
     } catch (error) {
-      toast.error(`Failed to move: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to move', error))
     }
     clearDragState()
   }

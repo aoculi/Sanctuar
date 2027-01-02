@@ -1,5 +1,6 @@
 import { Folder, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { describeFailure } from '@/lib/errors'
 
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useCollections } from '@/components/hooks/useCollections'
@@ -42,9 +43,7 @@ export default function CreateCollection() {
       setCollectionName('')
     } catch (error) {
       // The field stays open with the name, to try again
-      toast.error(
-        `Failed to create collection: ${(error as Error).message ?? 'Unknown error'}`
-      )
+      toast.error(describeFailure('Failed to create collection', error))
     } finally {
       isSavingRef.current = false
     }

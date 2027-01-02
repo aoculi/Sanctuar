@@ -9,6 +9,7 @@ import {
   prepareBookmarksForImport,
   processBookmarkImport
 } from '@/lib/bookmarkImport'
+import { describeFailure } from '@/lib/errors'
 import type { Bookmark, Collection } from '@/lib/types'
 import { generateId } from '@/lib/utils'
 import { validateBookmarkInput } from '@/lib/validation'
@@ -170,7 +171,7 @@ export function useBookmarkImport(
       })
       setImportFile(null)
     } catch (error) {
-      const errorMessage = `Import failed: ${(error as Error | undefined)?.message || 'Unknown error'}`
+      const errorMessage = describeFailure('Import failed', error)
       toast.error(errorMessage)
     } finally {
       setIsImporting(false)

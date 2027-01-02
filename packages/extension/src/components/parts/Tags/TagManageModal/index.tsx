@@ -6,6 +6,7 @@ import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useLatest } from '@/components/hooks/useLatest'
 import { useTags } from '@/components/hooks/useTags'
+import { describeFailure } from '@/lib/errors'
 import type { Bookmark, Tag } from '@/lib/types'
 
 import TagItem from '@/components/parts/Tags/TagItem'
@@ -74,7 +75,7 @@ export default function TagManageModal({
       try {
         await setTagOnBookmarks(bookmarkIds, tag.id, !isTagSelected(tag.id))
       } catch (error) {
-        toast.error(`Failed to update tags: ${(error as Error).message}`)
+        toast.error(describeFailure('Failed to update tags', error))
       }
       return
     }
@@ -89,7 +90,7 @@ export default function TagManageModal({
     try {
       await updateBookmark(currentBookmark.id, { tags: newTags })
     } catch (error) {
-      toast.error(`Failed to update tags: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to update tags', error))
     }
   }
 
@@ -110,7 +111,7 @@ export default function TagManageModal({
       try {
         await latest.current.deleteTag(tag.id)
       } catch (error) {
-        toast.error(`Failed to delete tag: ${(error as Error).message}`)
+        toast.error(describeFailure('Failed to delete tag', error))
       }
     }
   }
@@ -119,7 +120,7 @@ export default function TagManageModal({
     try {
       await togglePinTag(tag.id)
     } catch (error) {
-      toast.error(`Failed to update tag: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to update tag', error))
     }
   }
 
@@ -136,7 +137,7 @@ export default function TagManageModal({
         try {
           await setTagOnBookmarks(bookmarkIds, existing.id, true)
         } catch (error) {
-          toast.error(`Failed to add tag: ${(error as Error).message}`)
+          toast.error(describeFailure('Failed to add tag', error))
         }
       } else if (currentBookmark && !isTagSelected(existing.id)) {
         try {
@@ -144,7 +145,7 @@ export default function TagManageModal({
             tags: [...currentBookmark.tags, existing.id]
           })
         } catch (error) {
-          toast.error(`Failed to add tag: ${(error as Error).message}`)
+          toast.error(describeFailure('Failed to add tag', error))
         }
       }
       setSearchQuery('')
@@ -162,7 +163,7 @@ export default function TagManageModal({
       }
       setSearchQuery('')
     } catch (error) {
-      toast.error(`Failed to create tag: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to create tag', error))
     }
   }
 

@@ -36,7 +36,9 @@ function ChangePasswordForm({ onDone }: { onDone: () => void }) {
   const [isSaving, setIsSaving] = useState(false)
   const leave = useCloseGuard({
     hasChanges: Object.values(fields).some(Boolean),
-    isSaving
+    isSaving,
+    // Until it is known which password is the right one
+    mustWait: true
   })
 
   const errors = {

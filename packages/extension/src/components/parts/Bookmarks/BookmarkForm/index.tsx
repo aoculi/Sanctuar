@@ -413,7 +413,6 @@ export default function BookmarkForm({
             variant='ghost'
             color='light'
             onClick={() => leave(onCancel)}
-            disabled={isSubmitting}
           >
             Cancel
           </Button>

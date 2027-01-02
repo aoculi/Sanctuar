@@ -10,6 +10,8 @@ import '@/styles/globals.css'
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      // Try, whatever the browser says: see lib/connection
+      networkMode: 'always',
       staleTime: 0,
       refetchOnWindowFocus: false,
       retry: (failureCount: number): boolean => {
@@ -17,6 +19,7 @@ const queryClient = new QueryClient({
       }
     },
     mutations: {
+      networkMode: 'always',
       retry: 0
     }
   }

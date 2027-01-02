@@ -6,6 +6,7 @@ import { useDeleteWithUndo } from '@/components/hooks/providers/useDeleteWithUnd
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { BOOKMARK_SORTS, type BookmarkSort } from '@/lib/bookmarkSort'
+import { describeFailure } from '@/lib/errors'
 import { recoverFocus } from '@/lib/focus'
 import { TRASH_DAYS } from '@/lib/trash'
 
@@ -91,7 +92,7 @@ export default function BulkActionBar({
       )
       focusSelectAll()
     } catch (error) {
-      toast.error(`Failed to update bookmarks: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to update bookmarks', error))
     }
   }
 

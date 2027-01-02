@@ -11,6 +11,7 @@ import { useLatest } from '@/components/hooks/useLatest'
 import { useNearRows } from '@/components/hooks/useNearRows'
 import { useTags } from '@/components/hooks/useTags'
 import { useTrash } from '@/components/hooks/useTrash'
+import { describeFailure } from '@/lib/errors'
 import { recoverFocus } from '@/lib/focus'
 import { getDaysLeft, TRASH_DAYS } from '@/lib/trash'
 import type { TrashedBookmark } from '@/lib/types'
@@ -103,7 +104,7 @@ export default function TrashView({
       focusRow(index)
     } catch (error) {
       toast.error(
-        `${failed}: ${(error as Error | undefined)?.message || 'Unknown error'}`,
+        describeFailure(failed, error),
         { group: TRASH_TOASTS }
       )
     }

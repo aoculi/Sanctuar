@@ -3,6 +3,7 @@
  */
 
 import type { AuthSession } from '@/components/hooks/providers/useAuthSessionProvider'
+import { reportConnection } from '@/lib/connection'
 import { STORAGE_KEYS } from '@/lib/constants'
 import { storeRefreshedToken } from '@/lib/sessionBootstrap'
 import {
@@ -20,7 +21,8 @@ export type ApiClientOptions = {
   method?: string
   headers?: Record<string, string>
   body?: unknown
-  signal?: AbortSignal
+  /** Give up when the server has been silent for this long */
+  timeoutMs?: number
   /** Let the request finish even if the page closes (the popup does on blur) */
   keepalive?: boolean
   /** Without the token of the stored session: signing in has nothing to do with it */
@@ -39,6 +41,9 @@ export type ApiError = {
   /** Why a token was refused, see packages/api/README.md */
   code?: string
 }
+
+/** Long enough for a slow connection, as it starts again with each byte received */
+const DEFAULT_TIMEOUT_MS = 20_000
 
 /**
  * Create an ApiError object
@@ -89,10 +94,22 @@ async function buildUrl(path: string): Promise<string> {
 /**
  * Parse response body (handles JSON and text)
  * @param response - Fetch response
+ * @param onProgress - Called each time a part of it arrives
  * @returns Parsed data
  */
-async function parseResponseBody(response: Response): Promise<unknown> {
-  const text = await response.text()
+async function parseResponseBody(
+  response: Response,
+  onProgress: () => void
+): Promise<unknown> {
+  const reader = response.body?.getReader()
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  for (;;) {
+    const part = await reader?.read()
+    if (!part || part.done) break
+    onProgress()
+    parts.push(part.value)
+  }
+  const text = await new Blob(parts).text()
   if (text.length === 0) return null
 
   try {
@@ -186,7 +203,13 @@ async function sendRequest<T>(
   options: ApiClientOptions,
   token?: string
 ): Promise<ApiSuccess<T>> {
-  const { method = 'GET', headers = {}, body, signal, keepalive } = options
+  const {
+    method = 'GET',
+    headers = {},
+    body,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    keepalive
+  } = options
 
   const requestHeaders: Record<string, string> = {
     Accept: 'application/json',
@@ -196,18 +219,29 @@ async function sendRequest<T>(
   }
 
   const requestBody = body !== undefined ? JSON.stringify(body) : undefined
+  const silence = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const waitAgain = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => silence.abort(), timeoutMs)
+  }
+
   let response: Response
+  let data: unknown
   try {
     const url = await buildUrl(path)
+    waitAgain()
     response = await fetch(url, {
       method,
       headers: requestHeaders,
       body: requestBody,
-      signal,
+      signal: silence.signal,
       keepalive,
       credentials: 'omit',
       mode: 'cors'
     })
+    waitAgain()
+    data = await parseResponseBody(response, waitAgain)
   } catch (err: unknown) {
     // Check if it's already an ApiError (from getApiUrl)
     if (
@@ -222,12 +256,16 @@ async function sendRequest<T>(
       throw err as ApiError
     }
     // Handle network errors or other unknown errors
-    const errorMessage =
-      err instanceof Error ? err.message : 'Network request failed'
-    throw createApiError(-1, 'Network connection failed', 'NETWORK_ERROR_FAILED')
+    reportConnection(false)
+    throw createApiError(
+      -1,
+      'Network connection failed',
+      'NETWORK_ERROR_FAILED'
+    )
+  } finally {
+    clearTimeout(timer)
   }
-
-  const data = await parseResponseBody(response)
+  reportConnection(true)
 
   if (!response.ok) {
     const errorData = data as {

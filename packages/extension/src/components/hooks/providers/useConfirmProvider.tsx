@@ -7,6 +7,8 @@ import {
   useState
 } from 'react'
 
+import { useLatest } from '@/components/hooks/useLatest'
+
 import Button from '@/components/ui/Button'
 import { Dialog } from '@/components/ui/Dialog'
 
@@ -18,6 +20,8 @@ export type ConfirmOptions = {
   confirmLabel: string
   /** Default: "Cancel" */
   cancelLabel?: string
+  /** Aborted when there is nothing left to ask */
+  signal?: AbortSignal
 }
 
 type Confirm = (options: ConfirmOptions) => Promise<boolean>
@@ -44,6 +48,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     setIsOpen(true)
     return new Promise<boolean>((resolve) => {
       resolveRef.current = resolve
+      nextOptions.signal?.addEventListener('abort', () => {
+        // Unless it is another question by now
+        if (resolveRef.current === resolve) answerRef.current(false)
+      })
     })
   }, [])
 
@@ -52,6 +60,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     resolveRef.current?.(confirmed)
     resolveRef.current = null
   }
+  const answerRef = useLatest(answer)
 
   return (
     <ConfirmContext.Provider value={confirm}>

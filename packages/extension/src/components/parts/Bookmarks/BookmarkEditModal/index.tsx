@@ -1,7 +1,5 @@
-import { useState } from 'react'
-
-import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
+import { useFormSave } from '@/components/hooks/useFormSave'
 import type { Bookmark } from '@/lib/types'
 
 import BookmarkForm, {
@@ -21,40 +19,33 @@ export default function BookmarkEditModal({
   onClose
 }: BookmarkEditModalProps) {
   const { updateBookmark } = useBookmarks()
-  const toast = useToast()
-  const [isSubmitting, setIsSubmitting] = useState(false)
+  const { isSaving, save, close } = useFormSave(onClose)
 
   const handleSubmit = async (data: BookmarkFormData) => {
     if (!bookmark) return
 
-    setIsSubmitting(true)
-    try {
-      await updateBookmark(bookmark.id, {
-        url: data.url,
-        title: data.title,
-        note: data.note,
-        description: data.description || undefined,
-        picture: data.picture,
-        tags: data.tags,
-        collectionId: data.collectionId,
-        hidden: data.hidden
-      })
-      onClose()
-    } catch (error) {
-      toast.error(
-        'Failed to update bookmark: ' +
-          ((error as Error).message ?? 'Unknown error')
-      )
-    } finally {
-      setIsSubmitting(false)
-    }
+    await save(
+      data,
+      () =>
+        updateBookmark(bookmark.id, {
+          url: data.url,
+          title: data.title,
+          note: data.note,
+          description: data.description || undefined,
+          picture: data.picture,
+          tags: data.tags,
+          collectionId: data.collectionId,
+          hidden: data.hidden
+        }),
+      { failed: 'Failed to update bookmark' }
+    )
   }
 
   return (
     <Dialog
       title='Edit Bookmark'
       open={bookmark !== null}
-      onClose={onClose}
+      onClose={close}
       width={420}
       showCloseButton={false}
     >
@@ -73,8 +64,8 @@ export default function BookmarkEditModal({
             }}
             savedUrl={bookmark.url}
             onSubmit={handleSubmit}
-            onCancel={onClose}
-            isSubmitting={isSubmitting}
+            onCancel={close}
+            isSubmitting={isSaving}
             submitLabel='Save'
           />
         </div>

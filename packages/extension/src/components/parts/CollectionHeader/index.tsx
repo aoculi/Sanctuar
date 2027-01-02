@@ -6,6 +6,7 @@ import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useCollections } from '@/components/hooks/useCollections'
 import { useLatest } from '@/components/hooks/useLatest'
+import { describeFailure } from '@/lib/errors'
 import { recoverFocus } from '@/lib/focus'
 
 import ActionBtn from '@/components/ui/ActionBtn'
@@ -113,7 +114,7 @@ export default function CollectionHeader({
       setEditing((now) => (now?.name.trim() === trimmedName ? null : now))
     } catch (error) {
       // The field stays open with the name, to try again
-      toast.error(`Failed to update collection: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to update collection', error))
     } finally {
       isSavingName.current = false
     }
@@ -141,7 +142,7 @@ export default function CollectionHeader({
     try {
       await updateCollection(collection.id, { icon })
     } catch (error) {
-      toast.error(`Failed to update icon: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to update icon', error))
     }
     setIsIconModalOpen(false)
   }
@@ -160,7 +161,7 @@ export default function CollectionHeader({
       onCollectionDeleted?.()
       toast.success('Collection deleted')
     } catch (error) {
-      toast.error(`Failed to delete: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to delete', error))
     }
   }
 

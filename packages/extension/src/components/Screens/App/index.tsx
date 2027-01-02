@@ -33,10 +33,12 @@ import Help from '@/components/parts/Help'
 import HiddenToggle from '@/components/parts/HiddenToggle'
 import LockMessage from '@/components/parts/LockMessage'
 import {
+  ConnectionNotice,
   UnknownSessionNotice,
   UnreadableVaultNotice,
   VaultSizeNotice
 } from '@/components/parts/Notices'
+import SaveStatus from '@/components/parts/SaveStatus'
 import Settings from '@/components/parts/Settings'
 import SmartHeader from '@/components/parts/SmartHeader'
 import Tags from '@/components/parts/Tags'
@@ -200,6 +202,7 @@ function AppContent() {
   return (
     <ConfirmProvider>
       <DeleteWithUndoProvider>
+        <SaveStatus />
         <div className={styles.component}>
           <div className={styles.header}>
             <SmartHeader />
@@ -208,6 +211,7 @@ function AppContent() {
               <ThemeToggle />
             </div>
           </div>
+          <ConnectionNotice />
           <UnknownSessionNotice where='library' />
           <UnreadableVaultNotice />
           <VaultSizeNotice />

@@ -7,6 +7,7 @@ import { useLatest } from '@/components/hooks/useLatest'
 import { useNearRows } from '@/components/hooks/useNearRows'
 import { useTags } from '@/components/hooks/useTags'
 import { sortBookmarks, type BookmarkSort } from '@/lib/bookmarkSort'
+import { describeFailure } from '@/lib/errors'
 import type { Bookmark } from '@/lib/types'
 
 import LibraryRow, {
@@ -93,7 +94,7 @@ export default function BookmarkList({
     try {
       await reorderBookmarks(newIds)
     } catch (error) {
-      toast.error(`Failed to reorder: ${(error as Error).message}`)
+      toast.error(describeFailure('Failed to reorder', error))
     }
     clearDragState()
   }

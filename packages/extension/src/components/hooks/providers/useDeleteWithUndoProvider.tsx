@@ -10,6 +10,7 @@ import {
 import { useToast } from '@/components/hooks/providers/useToastProvider'
 import { useBookmarks } from '@/components/hooks/useBookmarks'
 import { useLatest } from '@/components/hooks/useLatest'
+import { describeFailure } from '@/lib/errors'
 import { recoverFocus } from '@/lib/focus'
 import type { Bookmark } from '@/lib/types'
 
@@ -33,10 +34,6 @@ export function useDeleteWithUndo() {
   }
   return context
 }
-
-// API errors are plain objects, not Error instances
-const errorText = (error: unknown) =>
-  (error as Error | undefined)?.message || 'Unknown error'
 
 /**
  * A provider, since "Undo" has to work after what started the delete is gone:
@@ -82,7 +79,7 @@ export function DeleteWithUndoProvider({ children }: { children: ReactNode }) {
         })
       } catch (error) {
         if (!isMounted.current) return
-        toast.error(`Undo failed: ${errorText(error)}`, {
+        toast.error(describeFailure('Undo failed', error), {
           group: TRASH_TOASTS,
           action: { label: 'Try again', onClick: () => void undo(deleted) }
         })
@@ -101,7 +98,7 @@ export function DeleteWithUndoProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         if (!isMounted.current) return false
         const what = ids.length === 1 ? 'bookmark' : 'bookmarks'
-        toast.error(`Failed to delete ${what}: ${errorText(error)}`, {
+        toast.error(describeFailure(`Failed to delete ${what}`, error), {
           group: TRASH_TOASTS
         })
         return false
