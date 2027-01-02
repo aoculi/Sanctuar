@@ -25,7 +25,7 @@ import { useQueryAuth } from '@/components/hooks/queries/useQueryAuth'
 import { manifestApi } from '@/components/hooks/queries/useQueryVault'
 import { CHANGE_PASSWORD_ERRORS, changePassword } from '@/lib/changePassword'
 import { getPinStoreKey, STORAGE_KEYS } from '@/lib/constants'
-import { saveManifest } from '@/lib/manifest'
+import { encryptManifest, saveManifest } from '@/lib/manifest'
 import { rememberSave } from '@/lib/pendingSave'
 import { setupPin } from '@/lib/pin'
 import { unlock, unlockWithPin, type KeystoreData } from '@/lib/unlock'
@@ -171,10 +171,11 @@ it('does not open a later version with an old key', async () => {
   const now = keystore()
   // Someone with the old key and access to the server puts a vault there
   seedChromeStorage({ [STORAGE_KEYS.KEYSTORE]: old })
-  const { encryptManifest } = await import('@/lib/manifest')
   const forged = await encryptManifest(manifest({ items: [] }), 0)
   seedChromeStorage({ [STORAGE_KEYS.KEYSTORE]: now })
   const { version } = server.overwrite(account().userId, forged)
+  // And another one over it, as the history has no current version
+  server.overwrite(account().userId, { nonce: btoa('x'), ciphertext: 'AAAA' })
   await expect(inspectVersion(version, manifestApi)).rejects.toThrow('decrypt')
 })
 
@@ -246,17 +247,15 @@ describe('at the same time', () => {
   })
 
   it('takes what another device saves meanwhile along', async () => {
-    let other: ReturnType<typeof serverVault> | undefined
-    await save('a', 'b')
-    other = { ...serverVault() }
-    await save('a')
+    const items = [bookmark('a'), bookmark('b')]
+    const other = await encryptManifest(
+      manifest({ items }),
+      serverVault().version + 1
+    )
     server.override = (path) => {
-      if (path === '/auth/rekey' && other) {
-        server.overwrite(account().userId, {
-          nonce: other.nonce,
-          ciphertext: other.ciphertext
-        })
-        other = undefined
+      const isFirst = serverVault().nonce !== other.nonce
+      if (path === '/auth/rekey' && isFirst) {
+        server.overwrite(account().userId, other)
       }
       return undefined
     }
